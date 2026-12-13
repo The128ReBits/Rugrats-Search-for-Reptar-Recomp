@@ -24,6 +24,8 @@
    not dumped yet is written once to textures_dump\ next to the exe under its pack name (15-bit: <hash>.png;
    4/8-bit: <hash>-<palette>.png, palette applied). Colours are the PS1's 5-bit values x 8 (0..248), so an unedited
    dump used as a pack looks exactly like the original. */
+#include "plat.h"
+#ifdef PLAT_D3D11   /* else gpu_none.c stands in (CPU renderer only) */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
@@ -481,3 +483,4 @@ void tex_tag(HwVert *t, int dx0, int dy0, int dx1, int dy1) {
 
 /* save states: VRAM is replaced wholesale on load, so every cached hash is stale */
 void tex_state(StateIO *s) { if (st_loading(s)) epoch++; }
+#endif /* PLAT_D3D11 */

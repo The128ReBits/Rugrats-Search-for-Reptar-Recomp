@@ -14,6 +14,8 @@
    Semi-transparency: modes 0, 1, 3 use dual-source blending (dest factor per pixel, so opaque texels in a
    semi-transparent primitive stay opaque). Mode 2 (subtract) is drawn twice: opaque texels with blending
    off, then semi texels with reverse subtract. The mask check bit (GP0 E6) is not emulated here. */
+#include "plat.h"
+#ifdef PLAT_D3D11   /* else gpu_none.c stands in (CPU renderer only) */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
@@ -1436,3 +1438,4 @@ void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, in
         }
     }
 }
+#endif /* PLAT_D3D11 */

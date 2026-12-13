@@ -5,6 +5,8 @@ usage: python -I build.py <path to .bin> [--out DIR] [--cc clang] [--host win32|
 --host sdl builds with the SDL3 platform layer (runtime/host_sdl.c) instead of host_win32.c; --sdl is the SDL3
 MinGW folder holding include/ lib/ bin/ (default: the newest recomp/thirdparty/sdl3/SDL3-*/x86_64-w64-mingw32).
 --plat posix uses runtime/plat_posix.c (pthreads, the Linux / Android layer) instead of plat_win32.c, to test it here.
+--no-d3d11 (needs --host sdl) leaves out the D3D11 renderer + texture packs (runtime/gpu_none.c stubs, CPU renderer),
+as every non-Windows build does.
 """
 import argparse
 import concurrent.futures
@@ -67,7 +69,10 @@ def main():
     ap.add_argument("--host", choices=sorted(HOST_FILES), default="win32")
     ap.add_argument("--sdl", default="")
     ap.add_argument("--plat", choices=["native", "posix"], default="native")
+    ap.add_argument("--no-d3d11", action="store_true")
     a = ap.parse_args()
+    if a.no_d3d11 and a.host != "sdl":
+        sys.exit("--no-d3d11 needs --host sdl (host_win32.c presents with D3D11 / GDI)")
     disc = os.path.abspath(a.disc)
     out = os.path.abspath(a.out)
     ext, gen, obj = (os.path.join(out, d) for d in ("extract", "gen", "obj"))
@@ -86,6 +91,8 @@ def main():
     srcs = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if f.endswith(".c")]
     if a.plat == "posix":
         common += ["-DPLAT_POSIX", "-pthread"]
+    if a.no_d3d11:
+        common += ["-DPLAT_NO_D3D11"]
     skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
     srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c") and f not in skip]
     sdl = ""
@@ -114,7 +121,14 @@ def main():
     libs = ["-L", os.path.join(sdl, "lib"), "-lSDL3"] if sdl else []
     if a.plat == "posix":
         libs += ["-pthread"]
-    run([cc] + objs + ["-o", exe] + libs + ["-lgdi32", "-luser32", "-lwinmm", "-ld3d11", "-ldxgi", "-ldxguid", "-lhid", "-lsetupapi", "-lwindowscodecs", "-lole32"] + ([] if a.debug else ["-s"]))
+    win = ["-lgdi32", "-luser32", "-lwinmm"]
+    if not a.no_d3d11:
+        win += ["-ld3d11", "-ldxgi", "-ldxguid", "-lwindowscodecs", "-lole32"]
+    if a.host == "win32":
+        win += ["-lhid", "-lsetupapi"]   # pad_dualsense.c
+    if a.plat == "posix" and a.no_d3d11:
+        win = []   # the closest to a Linux build: only SDL3, the C runtime and pthreads (+ kernel32 for discord.c)
+    run([cc] + objs + ["-o", exe] + libs + win + ([] if a.debug else ["-s"]))
 
     if sdl:
         shutil.copy2(os.path.join(sdl, "bin", "SDL3.dll"), out)

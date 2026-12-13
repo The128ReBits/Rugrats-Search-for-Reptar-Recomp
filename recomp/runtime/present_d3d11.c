@@ -1,5 +1,7 @@
 /* D3D11 presentation: flip-model swap chain, one textured triangle, optional vsync / tearing (VRR).
    The host hands over a 32-bit 0x00RRGGBB image and the rectangle to draw it in. */
+#include "plat.h"
+#ifdef PLAT_D3D11   /* else gpu_none.c stands in (CPU renderer only) */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
@@ -471,3 +473,4 @@ void d3d_present_view(void *view, int tw, int th, int sx, int sy, int w, int h, 
     ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)reg_cb, 0, NULL, r, 0, 0);
     draw_present(vs_reg, ps_rgba, (ID3D11ShaderResourceView *)view, dx, dy, dw, dh, smooth, sync, tear);
 }
+#endif /* PLAT_D3D11 */

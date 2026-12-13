@@ -34,6 +34,13 @@ typedef pthread_cond_t plat_cond;
 #define PLAT_COND_INIT PTHREAD_COND_INITIALIZER
 #endif
 
+/* PLAT_D3D11: the D3D11 renderer, its presenter and texture packs are built (gpu_d3d11.c, present_d3d11.c,
+   texpack.c); otherwise gpu_none.c gives their entry points as stubs and the CPU renderer draws. Windows has it
+   unless built with -DPLAT_NO_D3D11 (build.py --no-d3d11, to test the stub build here). */
+#if defined(_WIN32) && !defined(PLAT_NO_D3D11)
+#define PLAT_D3D11 1
+#endif
+
 /* clocks */
 uint64_t plat_ticks(void);        /* high-resolution monotonic counter */
 uint64_t plat_tick_freq(void);    /* plat_ticks per second */
