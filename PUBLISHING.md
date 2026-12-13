@@ -14,7 +14,7 @@ would have to be rewritten and the repo may already be copied). These rules are 
 - save states (`.state`) and memory cards (`.mcd`): they hold the game's RAM (code and data)
 - screenshots, VRAM dumps, recordings, audio/video clips of the game
 - `backup/`, `bench/`, `saves_kept/`, `Rugrats - Test Build/`, `HANDOFF.md` (private dev notes with local paths)
-- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/`, `build_nod3d/` (like `build/`)
+- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/`, `build_nod3d/`, `build_sdlgpu/` (like `build/`)
 - anything with personal info (names, e-mail, local paths)
 - code copied from other projects without checking its licence (PCSX-Redux is GPL: use as a reference only)
 
@@ -22,7 +22,7 @@ would have to be rewritten and the repo may already be copied). These rules are 
 
 `README.md`, `PUBLISHING.md`, `LICENSE`, `Launcher.bat` (starts `recomp/launcher.py`), `.gitignore`,
 `.gitattributes`, and `recomp/` source files (`.c .h .py
-.lua .md .txt`), plus `recomp/mods/<id>/mod.ini` (example mods we wrote: names, addresses and values only;
+.lua .md .txt .hlsl`; shader source we wrote, never compiled shaders: `.spv` files are build output), plus `recomp/mods/<id>/mod.ini` (example mods we wrote: names, addresses and values only;
 never a file from the game, never a mod someone else made without their licence). Example mods may also carry
 `.txt` files we wrote ourselves (e.g. `custom_hint/hint01.txt`); never a file extracted from the disc, an edited
 copy of one, or a `.bps` patch (patches carry the changed game bytes; they belong to mod authors, not this repo). Hardware constants from the psx-spx docs are fine; tables copied out of the game are not.

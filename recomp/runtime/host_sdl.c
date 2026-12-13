@@ -1,8 +1,8 @@
 /* SDL3 platform layer (build.py --host sdl): window, presentation, keyboard + gamepads, audio, frame pacing and the
    test mode, with no Windows calls, as the first step toward Linux / macOS / Android builds. host_win32.c stays the
    default Windows host. Not here yet (2026-12-13): the F1 menu and its Control Bindings editor, the on-screen fps
-   counter and save messages (shown in the window title instead), the D3D11 renderer (CPU renderer only), the
-   automatic frame-rate limiter, bench mode and most RUGRATS_* test scripts (RUGRATS_TEST, _INPUT, _SCRIPT, _STATE,
+   counter and save messages (shown in the window title instead), the D3D11 renderer (builds with --sdlgpu have the
+   SDL_GPU renderer, gpu_sdl.c, shown through a readback for now; others the CPU renderer only), the automatic frame-rate limiter, bench mode and most RUGRATS_* test scripts (RUGRATS_TEST, _INPUT, _SCRIPT, _STATE,
    _TESTBTN, _SHOTFROM and _PACED work). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -32,6 +32,8 @@ static int state_slot = 1;   /* quick save / load slot (F6 cycles) */
 int frame_no;
 static SDL_Window *win;
 static SDL_Renderer *ren;
+static SDL_GPUDevice *gdev;   /* --sdlgpu with the GPU renderer on: the device the window's renderer and gpu_sdl.c share */
+void *host_gpu_device(void) { return gdev; }
 static SDL_Texture *tex;
 static int tex_w, tex_h;
 static uint32_t *fb;
@@ -436,7 +438,19 @@ void host_init(void) {
     window_size(&cw, &ch);
     win = SDL_CreateWindow("Rugrats: Search for Reptar (native, SDL)", cw, ch, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!win) rt_fatal("SDL window: %s\n", SDL_GetError());
-    ren = SDL_CreateRenderer(win, NULL);
+#ifdef PLAT_SDLGPU
+    if (opt.renderer) {   /* SPIR-V shaders (gpu_sdl.hlsl): Vulkan; RUGRATS_GPUDEBUG=1 turns on the validation layers */
+        gdev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, getenv("RUGRATS_GPUDEBUG") != NULL, NULL);
+        if (gdev) ren = SDL_CreateGPURenderer(gdev, win);
+        if (!ren) {
+            rt_logf("gpu: no SDL_GPU device (%s), using the CPU renderer\n", SDL_GetError());
+            if (gdev) SDL_DestroyGPUDevice(gdev);
+            gdev = NULL;
+            opt.renderer = 0;
+        }
+    }
+#endif
+    if (!ren) ren = SDL_CreateRenderer(win, NULL);
     if (!ren) rt_fatal("SDL renderer: %s\n", SDL_GetError());
     rt_logf("present: SDL %d.%d.%d, renderer %s\n", SDL_VERSIONNUM_MAJOR(SDL_GetVersion()),
             SDL_VERSIONNUM_MINOR(SDL_GetVersion()), SDL_VERSIONNUM_MICRO(SDL_GetVersion()), SDL_GetRendererName(ren));
@@ -522,6 +536,22 @@ void host_present(void) {
             SDL_CreateDirectory(p);
             snprintf(p, sizeof p, "%s" SEP "shots" SEP "f%05d.bmp", base_dir, frame_no);
             write_bmp(p);
+            if (getenv("RUGRATS_SHOTHR")) {   /* debug: the whole hi-res VRAM too (hNNNNN.bmp, 15-bit, native size) */
+                const uint16_t *hv = gpu_vram_hr();
+                const int s = gpu_scale(), hw = 1024 * s;
+                SDL_Surface *o = SDL_CreateSurface(1024, 512, SDL_PIXELFORMAT_XRGB8888);
+                if (o && hv) {
+                    for (int y = 0; y < 512; y++)
+                        for (int x = 0; x < 1024; x++) {
+                            uint16_t px = hv[(size_t)y * s * hw + (size_t)x * s];
+                            ((uint32_t *)((uint8_t *)o->pixels + y * o->pitch))[x] =
+                                ((px & 31u) << 19) | (((px >> 5) & 31u) << 11) | (((px >> 10) & 31u) << 3);
+                        }
+                    snprintf(p, sizeof p, "%s" SEP "shots" SEP "h%05d.bmp", base_dir, frame_no);
+                    SDL_SaveBMP(o, p);
+                }
+                if (o) SDL_DestroySurface(o);
+            }
         }
         if (frame_no >= test_frames) { rt_logf("test done at frame %d\n", frame_no); exit(0); }
         if (!test_paced) return;
@@ -579,7 +609,9 @@ int main(int argc, char **argv) {
         if (t && sscanf(t, "%d,%d", &test_frames, &test_every) >= 1 && test_every <= 0) test_every = 60;
         test_paced = getenv("RUGRATS_PACED") != NULL;
     }
-    if (opt.renderer) { rt_logf("gpu: SDL build has no GPU renderer yet, using the CPU renderer\n"); opt.renderer = 0; }
+#ifndef PLAT_SDLGPU
+    if (opt.renderer) { rt_logf("gpu: this build has no GPU renderer, using the CPU renderer (build.py --sdlgpu)\n"); opt.renderer = 0; }
+#endif
     if (argc > 1) snprintf(opt.disc, sizeof opt.disc, "%s", argv[1]);
     if (!opt.disc[0]) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", "Set disc= in rugrats.ini to your Rugrats (USA) .bin file.", NULL);

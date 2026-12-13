@@ -57,6 +57,9 @@ __pycache__/
 *.csv
 *.log
 *.ini
+*.spv
+*.dxil
+*.metallib
 # Example mods are plain text we wrote (no game data): only their mod.ini.
 !/recomp/mods/*/mod.ini
 # Third-party libraries unpacked for local builds (SDL3 dev package): not ours, never published.

@@ -26,7 +26,7 @@ ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=Tr
 
 # Only these files may exist in the repo. Everything else is refused.
 ROOT_FILES = {".gitignore", ".gitattributes", "README.md", "PUBLISHING.md", "LICENSE", "Launcher.bat"}
-SOURCE_EXT = {".c", ".h", ".py", ".lua", ".md", ".txt"}
+SOURCE_EXT = {".c", ".h", ".py", ".lua", ".md", ".txt", ".hlsl"}   # .hlsl: runtime/gpu_sdl.hlsl (compiled by build.py)
 MOD_INI = re.compile(r"recomp/mods/[A-Za-z0-9_.\-]{1,63}/mod\.ini")  # example mods (our own text, MODDING.md)
 MAX_BYTES = 256 * 1024          # most source files are well under 100 KB
 # Hand-written files allowed to be bigger (the content checks below still apply to them).
