@@ -13,8 +13,11 @@
    Object depth (oz, R32_FLOAT, object sort fix + room over object) and the early-Z room pass are ported as in
    gpu_d3d11.c; a run that draws into oz ends the colour render pass and opens one on oz (and back), where D3D11
    switches render targets. oz is MAX / MIN blended: R32_FLOAT blending is optional in Vulkan (desktop GPUs have it;
-   check before mobile). Not here: occlusion boxes (SDL_GPU has no occlusion queries: never "hidden"), MSAA, texture
-   packs. hw_present draws the target straight to the window through the host's SDL GPU renderer (an SDL_Texture
+   check before mobile). Anti-aliasing (opt.msaa) is supersampling, not MSAA (SDL_GPU cannot read multi-sample
+   textures in shaders, which gpu_d3d11.c's MSAA needs for oz, VRAM copies and its resolve): rt / dtex / otex are made
+   F times the scale (msaa 2 / 4 -> F 2, 8 -> F 3; lower when the GPU refuses the size) and drawn as scale s * F;
+   rt1 (scale s) gets the F x F average (ps_res, linear light, like gpu_d3d11.c's resolve) for present and readback.
+   Not here: occlusion boxes (SDL_GPU has no occlusion queries: never "hidden"), texture packs. hw_present draws the target straight to the window through the host's SDL GPU renderer (an SDL_Texture
    wrapping the target, no copy to the CPU). gpu_d3d11.c with RUGRATS_OCCL=0 RUGRATS_MSAA=1 draws the same frames. */
 #include "plat.h"
 #ifdef PLAT_SDLGPU
@@ -67,7 +70,12 @@ static SDL_GPUTexture *rt, *dtex, *scratch;                   /* hi-res VRAM, de
 static int scratch_w, scratch_h;
 static uint16_t *rb_buf;
 static SDL_Texture *ptex;                                     /* the target as a texture of the host's renderer */
-static int S, W, H, ns_req = 1, inited;
+/* S: the scale gpu.c asked for (vertices come in scale-S pixels); F: supersampling factor; SI = S * F: the scale the
+   targets are drawn at, W x H their size; WS x HS = the scale-S size (rt1, readback, present) */
+static int S, F = 1, SI, W, H, WS, HS, ns_req = 1, inited;
+static SDL_GPUTexture *rt1;                                   /* scale-S average of rt (F > 1), else NULL */
+static SDL_GPUShader *vs_r, *fs_r;                            /* resolve (vs_res, ps_res) */
+static SDL_GPUGraphicsPipeline *pipe_res;
 
 #define VB_MAX (1 << 18)
 #define RUN_MAX 16384
@@ -78,13 +86,13 @@ static int nruns, nsegs;
 static int rd_x0 = 1 << 30, rd_y0, rd_x1 = -1, rd_y1;
 static int dirty_y0 = 0, dirty_y1 = 511;
 
-static SDL_GPUShader *make_shader(const char *entry, const unsigned char *code, size_t len, int frag) {
+static SDL_GPUShader *make_shader(const char *entry, const unsigned char *code, size_t len, int frag, int nbuf) {
     SDL_GPUShaderCreateInfo i = { 0 };
     i.code_size = len; i.code = code; i.entrypoint = entry;
     i.format = SDL_GPU_SHADERFORMAT_SPIRV;
     i.stage = frag ? SDL_GPU_SHADERSTAGE_FRAGMENT : SDL_GPU_SHADERSTAGE_VERTEX;
     i.num_samplers = frag ? 1 : 0;          /* oz (combined image sampler, set 2 binding 0) */
-    i.num_storage_buffers = frag ? 1 : 0;   /* native VRAM (set 2 binding 1) */
+    i.num_storage_buffers = (Uint32)nbuf;   /* native VRAM (set 2 binding 1) */
     i.num_uniform_buffers = 1;
     SDL_GPUShader *s = SDL_CreateGPUShader(dev, &i);
     if (!s) rt_logf("sdlgpu: shader %s: %s\n", entry, SDL_GetError());
@@ -100,8 +108,10 @@ static int init_shared(void) {
         rt_logf("sdlgpu: driver %s takes no SPIR-V shaders\n", SDL_GetGPUDeviceDriver(dev));
         return 0;
     }
-    vs = make_shader("vs_main", spv_vs_main, spv_vs_main_len, 0);
-    for (int k = 0; k < NSH; k++) fs[k] = make_shader(sh_src[k].name, sh_src[k].code, sh_src[k].len, 1);
+    vs = make_shader("vs_main", spv_vs_main, spv_vs_main_len, 0, 0);
+    for (int k = 0; k < NSH; k++) fs[k] = make_shader(sh_src[k].name, sh_src[k].code, sh_src[k].len, 1, 1);
+    vs_r = make_shader("vs_res", spv_vs_res, spv_vs_res_len, 0, 0);
+    fs_r = make_shader("ps_res", spv_ps_res, spv_ps_res_len, 1, 0);
     SDL_GPUSamplerCreateInfo sc = { 0 };
     sc.min_filter = sc.mag_filter = SDL_GPU_FILTER_NEAREST;
     sc.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
@@ -141,12 +151,12 @@ static int init_shared(void) {
 
 static SDL_GPUGraphicsPipeline *pipe(int sh, int bl, int ds, int bias) {
     if (!dtex) ds = DS_OFF;
-    if (bias && pipe_bias_s != S) {   /* slope bias per hi-res pixel = slope * S native pixels */
+    if (bias && pipe_bias_s != SI) {   /* slope bias per drawn pixel = slope * SI native pixels */
         for (int a = 0; a < NSH; a++)
             for (int c = 0; c < BL_N; c++)
                 for (int d = 0; d < DS_N; d++)
                     if (pipes[a][c][d][1]) { SDL_ReleaseGPUGraphicsPipeline(dev, pipes[a][c][d][1]); pipes[a][c][d][1] = NULL; }
-        pipe_bias_s = S;
+        pipe_bias_s = SI;
     }
     SDL_GPUGraphicsPipeline **p = &pipes[sh][bl][ds][bias];
     if (*p) return *p;
@@ -193,7 +203,7 @@ static SDL_GPUGraphicsPipeline *pipe(int sh, int bl, int ds, int bias) {
     i.rasterizer_state.enable_depth_clip = false;
     if (bias) {
         i.rasterizer_state.enable_depth_bias = true;
-        i.rasterizer_state.depth_bias_slope_factor = -gpu_depth_slope() * (float)S;
+        i.rasterizer_state.depth_bias_slope_factor = -gpu_depth_slope() * (float)SI;
     }
     i.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUDepthStencilState *d = &i.depth_stencil_state;
@@ -215,7 +225,8 @@ static void free_target(void) {
     if (rt) SDL_ReleaseGPUTexture(dev, rt);
     if (dtex) SDL_ReleaseGPUTexture(dev, dtex);
     if (otex) SDL_ReleaseGPUTexture(dev, otex);
-    otex = NULL;
+    if (rt1) SDL_ReleaseGPUTexture(dev, rt1);
+    otex = rt1 = NULL;
     if (scratch) SDL_ReleaseGPUTexture(dev, scratch);
     if (down) SDL_ReleaseGPUTransferBuffer(dev, down);
     rt = dtex = scratch = NULL; down = NULL;
@@ -231,7 +242,7 @@ static void free_target(void) {
 
 int hw_scale(void) { return S; }
 int hw_samples_req(void) { return ns_req; }
-int hw_samples(void) { return S ? 1 : 0; }
+int hw_samples(void) { return !S ? 0 : F == 1 ? 1 : ns_req < F * F ? ns_req : F * F; }   /* samples per pixel */
 
 void hw_end(void) {
     if (!S) return;
@@ -251,17 +262,13 @@ static void quad(HwVert *o, float x0, float y0, float x1, float y1, uint32_t a0,
     o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; o[3] = c[1]; o[4] = c[3]; o[5] = c[2];
 }
 
-int hw_begin(int s) {
-    const int want = gpu_msaa();
-    if (S == s && rt && ns_req == want) return 1;
-    hw_end();
-    if (!init_shared()) return 0;
-    ns_req = want;   /* MSAA not done here yet: 1 sample whatever is asked */
+/* targets for scale s, supersampling f; 0 = not all made (the caller frees and tries a lower f) */
+static int make_targets(int s, int f) {
     SDL_GPUTextureCreateInfo t = { 0 };
     t.type = SDL_GPU_TEXTURETYPE_2D;
     t.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     t.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    t.width = 1024u * (Uint32)s; t.height = 512u * (Uint32)s;
+    t.width = 1024u * (Uint32)(s * f); t.height = 512u * (Uint32)(s * f);
     t.layer_count_or_depth = 1; t.num_levels = 1;
     t.sample_count = SDL_GPU_SAMPLECOUNT_1;
     rt = SDL_CreateGPUTexture(dev, &t);
@@ -269,14 +276,38 @@ int hw_begin(int s) {
     t.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     t.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     if (SDL_GPUTextureSupportsFormat(dev, t.format, t.type, t.usage)) dtex = SDL_CreateGPUTexture(dev, &t);
-    if (!dtex) rt_logf("sdlgpu: no depth target, depth check off\n");
     if (dtex) {   /* object depth (object sort fix) */
         t.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
         t.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         if (SDL_GPUTextureSupportsFormat(dev, t.format, t.type, t.usage)) otex = SDL_CreateGPUTexture(dev, &t);
-        if (!otex) rt_logf("sdlgpu: no object depth target, object sort fix off\n");
     }
-    S = s; W = 1024 * s; H = 512 * s;
+    if (f > 1) {   /* supersampled: every piece or none (a missing one = memory, try a lower f) */
+        t.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        t.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        t.width = 1024u * (Uint32)s; t.height = 512u * (Uint32)s;
+        rt1 = SDL_CreateGPUTexture(dev, &t);
+        if (!rt1 || !dtex || !otex) { rt_logf("sdlgpu: %dx supersampling targets incomplete (memory?)\n", f); return 0; }
+    }
+    if (!dtex) rt_logf("sdlgpu: no depth target, depth check off\n");
+    else if (!otex) rt_logf("sdlgpu: no object depth target, object sort fix off\n");
+    return 1;
+}
+
+int hw_begin(int s) {
+    const int want = gpu_msaa();
+    if (S == s && rt && ns_req == want) return 1;
+    hw_end();
+    if (!init_shared()) return 0;
+    ns_req = want;
+    int f = want >= 8 ? 3 : want >= 2 ? 2 : 1;
+    if (!vs_r || !fs_r) f = 1;
+    while (!make_targets(s, f)) {
+        free_target();
+        if (f == 1) return 0;
+        rt_logf("sdlgpu: no %dx supersampling at %dx, trying %dx\n", f, s, f - 1);
+        f--;
+    }
+    S = s; F = f; SI = s * f; W = 1024 * SI; H = 512 * SI; WS = 1024 * s; HS = 512 * s;
     nverts = nruns = nsegs = 0;
     rd_x0 = 1 << 30; rd_x1 = -1;
     {   /* clear: colour and depth 0 */
@@ -288,15 +319,17 @@ int hw_begin(int s) {
         d.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE; d.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
         SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cb, &c, 1, dtex ? &d : NULL));
         if (otex) { c.texture = otex; SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cb, &c, 1, NULL)); }
+        if (rt1) { c.texture = rt1; SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cb, &c, 1, NULL)); }
         SDL_SubmitGPUCommandBuffer(cb);
     }
     /* start as a nearest-neighbour copy of the native VRAM */
     dirty_y0 = 0; dirty_y1 = 511;
     HwVert q[6];
-    quad(q, 0, 0, (float)W, (float)H, 0, HWF_BLIT);
+    quad(q, 0, 0, (float)WS, (float)HS, 0, HWF_BLIT);
     hw_add(q, 6, 0, HW_DM_NONE, 0, 0, 1023, 511);
     hw_flush();
-    rt_logf("hwgpu: SDL_GPU renderer at %dx (%dx%d)\n", s, W, H);
+    if (F > 1) rt_logf("hwgpu: SDL_GPU renderer at %dx (%dx%d), %dx%d supersampling (drawn at %dx%d)\n", s, WS, HS, F, F, W, H);
+    else rt_logf("hwgpu: SDL_GPU renderer at %dx (%dx%d)\n", s, W, H);
     return 1;
 }
 
@@ -438,9 +471,11 @@ static void set_pass(SDL_GPUCommandBuffer *cb, int pass, int af) {
     last_pass = pass; last_af = af;
     const int an = gpu_aniso();
     struct { float rt[4]; uint32_t cfg[4]; float ex[4]; uint32_t cf2[4]; uint32_t cf3[4]; } c = {
-        { 2.0f / W, 2.0f / H, 1.0f / S, 0.5f / S }, { (uint32_t)S, (uint32_t)pass, 0, 0 },
-        { gpu_room_obj_k(), 64.0f * S * gpu_depth_slope(), (float)gpu_room_obj_span(), gpu_floor_k() },
-        { (uint32_t)(an > 1 ? an : 1), (uint32_t)aniso_show(), (uint32_t)gpu_propsort(), 0 }, { (uint32_t)af, 0, 0, 0 } };
+        { 2.0f / WS, 2.0f / HS, 1.0f / SI, 0.5f / SI }, { (uint32_t)SI, (uint32_t)pass, 0, 0 },
+        { gpu_room_obj_k(), 64.0f * SI * gpu_depth_slope(), (float)gpu_room_obj_span(), gpu_floor_k() },
+        { (uint32_t)(an > 1 ? an : 1), (uint32_t)aniso_show(), (uint32_t)gpu_propsort(), 0 }, { (uint32_t)af, 0, (uint32_t)F, 0 } };
+    const float hp = 0.5f / (float)F;   /* half a drawn pixel in vertex (scale-S) units */
+    memcpy(&c.cf3[1], &hp, 4);
     float pk = gpu_posed_k(), k = gpu_depth_k(), k2 = gpu_objsort_k();
     memcpy(&c.cf2[3], &pk, 4);
     memcpy(&c.cfg[2], &k, 4);
@@ -525,7 +560,7 @@ void hw_flush(void) {
             for (int i = 0; i < nruns; i++) {
                 int m = runs[i].dm == HW_DM_WNT ? HW_DM_WRITE : runs[i].dm;
                 if (m != HW_DM_WRITE && m != HW_DM_CLEAR) continue;
-                SDL_Rect sc = { runs[i].x0 * S, runs[i].y0 * S, (runs[i].x1 - runs[i].x0 + 1) * S, (runs[i].y1 - runs[i].y0 + 1) * S };
+                SDL_Rect sc = { runs[i].x0 * SI, runs[i].y0 * SI, (runs[i].x1 - runs[i].x0 + 1) * SI, (runs[i].y1 - runs[i].y0 + 1) * SI };
                 if (sc.w <= 0 || sc.h <= 0) continue;
                 if (m == HW_DM_WRITE) BIND(pipe(ez ? SH_PW : SH_MAIN, BL_NONE, DS_PRE, !ez));
                 else BIND(pipe(SH_MAIN, BL_NONE, DS_WRITE, 0));
@@ -549,7 +584,7 @@ void hw_flush(void) {
         const int sh = ez ? (htst ? (room ? SH_RH : SH_H) : obj && ozon ? SH_TOE : room ? SH_R : SH_MAIN)
                           : (htst ? (room ? SH_RH : SH_H) : obj && ozon ? SH_TO : tst ? (room ? SH_RT : SH_TEST) : room ? SH_R : SH_MAIN);
         const int bias = wr && dmode != HW_DM_CLEAR;
-        SDL_Rect sc = { runs[i].x0 * S, runs[i].y0 * S, (runs[i].x1 - runs[i].x0 + 1) * S, (runs[i].y1 - runs[i].y0 + 1) * S };
+        SDL_Rect sc = { runs[i].x0 * SI, runs[i].y0 * SI, (runs[i].x1 - runs[i].x0 + 1) * SI, (runs[i].y1 - runs[i].y0 + 1) * SI };
         if (sc.w <= 0 || sc.h <= 0) continue;
         OPEN(0);
         SDL_SetGPUScissor(rp, &sc);
@@ -607,7 +642,7 @@ static void copy_piece(SDL_GPUCommandBuffer *cb, int sx, int sy, int dx, int dy,
     if (dx + w > 1024) { int a = 1024 - dx; copy_piece(cb, sx, sy, dx, dy, a, h); copy_piece(cb, (sx + a) & 1023, sy, 0, dy, w - a, h); return; }
     if (sy + h > 512) { int a = 512 - sy; copy_piece(cb, sx, sy, dx, dy, w, a); copy_piece(cb, sx, 0, dx, (dy + a) & 511, w, h - a); return; }
     if (dy + h > 512) { int a = 512 - dy; copy_piece(cb, sx, sy, dx, dy, w, a); copy_piece(cb, sx, (sy + a) & 511, dx, 0, w, h - a); return; }
-    const int pw = w * S, ph = h * S;
+    const int pw = w * SI, ph = h * SI;
     if (pw <= 0 || ph <= 0) return;
     if (!scratch || scratch_w < pw || scratch_h < ph) {
         if (scratch) SDL_ReleaseGPUTexture(dev, scratch);
@@ -621,11 +656,11 @@ static void copy_piece(SDL_GPUCommandBuffer *cb, int sx, int sy, int dx, int dy,
         scratch_w = nw; scratch_h = nh;
     }
     /* two copy passes: the second reads what the first wrote */
-    SDL_GPUTextureLocation a = { rt, 0, 0, (Uint32)(sx * S), (Uint32)(sy * S), 0 }, b = { scratch, 0, 0, 0, 0, 0 };
+    SDL_GPUTextureLocation a = { rt, 0, 0, (Uint32)(sx * SI), (Uint32)(sy * SI), 0 }, b = { scratch, 0, 0, 0, 0, 0 };
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
     SDL_CopyGPUTextureToTexture(cp, &a, &b, (Uint32)pw, (Uint32)ph, 1, false);
     SDL_EndGPUCopyPass(cp);
-    SDL_GPUTextureLocation c = { rt, 0, 0, (Uint32)(dx * S), (Uint32)(dy * S), 0 };
+    SDL_GPUTextureLocation c = { rt, 0, 0, (Uint32)(dx * SI), (Uint32)(dy * SI), 0 };
     cp = SDL_BeginGPUCopyPass(cb);
     SDL_CopyGPUTextureToTexture(cp, &b, &c, (Uint32)pw, (Uint32)ph, 1, false);
     SDL_EndGPUCopyPass(cp);
@@ -642,7 +677,48 @@ void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
     hw_mark(dy, dy + h - 1);
 }
 
-/* hi-res rect x, y, w, h of the target -> CPU (RGBA8, row pitch w * 4); waits for the GPU. NULL = failed. */
+/* supersampling: scale-S rect x, y, w, h of rt1 = the F x F average of rt (ps_res); nothing with F 1 */
+static void resolve(SDL_GPUCommandBuffer *cb, int x, int y, int w, int h) {
+    if (F <= 1 || !rt1) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > WS) w = WS - x;
+    if (y + h > HS) h = HS - y;
+    if (w <= 0 || h <= 0) return;
+    if (!pipe_res) {
+        SDL_GPUColorTargetDescription ct = { 0 };
+        ct.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        SDL_GPUGraphicsPipelineCreateInfo i = { 0 };
+        i.vertex_shader = vs_r; i.fragment_shader = fs_r;
+        i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        i.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        i.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        i.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        i.target_info.color_target_descriptions = &ct;
+        i.target_info.num_color_targets = 1;
+        pipe_res = SDL_CreateGPUGraphicsPipeline(dev, &i);
+        if (!pipe_res) { rt_logf("sdlgpu: resolve pipeline: %s\n", SDL_GetError()); return; }
+    }
+    SDL_GPUColorTargetInfo c = { 0 };
+    c.texture = rt1; c.load_op = SDL_GPU_LOADOP_LOAD; c.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cb, &c, 1, NULL);
+    SDL_BindGPUGraphicsPipeline(rp, pipe_res);
+    SDL_GPUTextureSamplerBinding sb = { rt, osamp };
+    SDL_BindGPUFragmentSamplers(rp, 0, &sb, 1);
+    const SDL_GPUViewport vp = { 0, 0, (float)WS, (float)HS, 0, 1 };
+    SDL_SetGPUViewport(rp, &vp);
+    SDL_Rect sc = { x, y, w, h };
+    SDL_SetGPUScissor(rp, &sc);
+    set_pass(cb, 0, 0);   /* cf3.z = F */
+    SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(rp);
+}
+
+/* the scale-S picture: rt1 with supersampling, else rt itself */
+static SDL_GPUTexture *pic(void) { return F > 1 && rt1 ? rt1 : rt; }
+
+/* rect x, y, w, h of the scale-S picture -> CPU (RGBA8, row pitch w * 4), resolved first; waits for the GPU.
+   NULL = failed. */
 static const uint8_t *download(int x, int y, int w, int h) {
     const Uint32 need = (Uint32)w * (Uint32)h * 4u;
     if (!down || down_size < need) {
@@ -655,8 +731,9 @@ static const uint8_t *download(int x, int y, int w, int h) {
     }
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
     if (!cb) return NULL;
+    resolve(cb, x, y, w, h);
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
-    SDL_GPUTextureRegion src = { rt, 0, 0, (Uint32)x, (Uint32)y, 0, (Uint32)w, (Uint32)h, 1 };
+    SDL_GPUTextureRegion src = { pic(), 0, 0, (Uint32)x, (Uint32)y, 0, (Uint32)w, (Uint32)h, 1 };
     SDL_GPUTextureTransferInfo dst = { down, 0, (Uint32)w, (Uint32)h };
     SDL_DownloadFromGPUTexture(cp, &src, &dst);
     SDL_EndGPUCopyPass(cp);
@@ -675,11 +752,11 @@ static inline uint16_t to15(const uint8_t *s) {
 const uint16_t *hw_readback(void) {
     if (!S) return NULL;
     hw_flush();
-    if (!rb_buf) rb_buf = malloc((size_t)W * H * 2);
+    if (!rb_buf) rb_buf = malloc((size_t)WS * HS * 2);
     if (!rb_buf) return NULL;
-    const uint8_t *m = download(0, 0, W, H);
+    const uint8_t *m = download(0, 0, WS, HS);
     if (!m) return NULL;
-    for (size_t i = 0, n = (size_t)W * H; i < n; i++) rb_buf[i] = to15(m + i * 4);
+    for (size_t i = 0, n = (size_t)WS * HS; i < n; i++) rb_buf[i] = to15(m + i * 4);
     SDL_UnmapGPUTransferBuffer(dev, down);
     return rb_buf;
 }
@@ -712,11 +789,11 @@ void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, in
     if (!ren) return;
     if (!ptex) {
         SDL_PropertiesID pr = SDL_CreateProperties();
-        SDL_SetPointerProperty(pr, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, rt);
+        SDL_SetPointerProperty(pr, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, pic());
         SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_ABGR8888);   /* = R8G8B8A8 */
         SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
-        SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, W);
-        SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, H);
+        SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, WS);
+        SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, HS);
         ptex = SDL_CreateTextureWithProperties(ren, pr);
         SDL_DestroyProperties(pr);
         if (!ptex) { rt_logf("sdlgpu: no present texture (%s)\n", SDL_GetError()); return; }
@@ -729,6 +806,10 @@ void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, in
     if (sx + w > 1024) w = 1024 - sx;
     if (sy + h > 512) h = 512 - sy;
     if (w <= 0 || h <= 0) return;
+    if (F > 1) {   /* average only the shown rect */
+        SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
+        if (cb) { resolve(cb, sx * S, sy * S, w * S, h * S); SDL_SubmitGPUCommandBuffer(cb); }
+    }
     SDL_FRect src = { (float)(sx * S), (float)(sy * S), (float)(w * S), (float)(h * S) };
     SDL_FRect dst = { (float)dx, (float)dy, (float)dw, (float)dh };
     SDL_RenderTexture(ren, ptex, &src, &dst);

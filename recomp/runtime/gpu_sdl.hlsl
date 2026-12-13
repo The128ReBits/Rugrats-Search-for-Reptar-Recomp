@@ -7,18 +7,38 @@
    - object depth oz (R32_FLOAT) is read through a combined image sampler (oz + ozs, Load only), so every fragment
      shader has 1 sampler (binding 0) and the VRAM buffer at binding 1 (gpu_sdl.c binds a 1x1 dummy while oz is
      the render target);
-   - not yet: MSAA, texture packs.
+   - anti-aliasing is supersampling (gpu_sdl.c, opt.msaa): the target is drawn at F times the scale, exactly as this
+     renderer would draw scale s * F (cfg.x, rt.z, rt.w, ex.y are per drawn pixel) while vertices stay in scale-s
+     units (rt.x/y = 2 / scale-s size, cf3.y = the half-pixel offset 0.5 / F); ps_res averages F x F pixels down
+     (built with -D RES: the only shaders of that build); not MSAA as gpu_d3d11.c, SDL_GPU cannot read
+     multi-sample textures in shaders;
+   - not yet: texture packs.
    Resource sets as SDL_GPU wants them for SPIR-V: vertex uniforms set 1, fragment samplers then storage buffers set 2,
    fragment uniforms set 3. */
-#define HP 0.5
 #ifdef VS
 #define CSET 1
 #else
 #define CSET 3
 #endif
 /* rt: 2/W, 2/H, 1/s, 0.5/s; cfg: s, pass, depth gap k, objsort k; ex: room-obj k, slope, span, floor k;
-   cf2.x: anisotropic taps (1 = off), cf2.y: show taps, cf2.z: prop sort, cf2.w: posed k; cf3.x: alpha = blend factor */
+   cf2.x: anisotropic taps (1 = off), cf2.y: show taps, cf2.z: prop sort, cf2.w: posed k; cf3.x: alpha = blend factor,
+   cf3.y: half-pixel offset (float, 0.5 / F), cf3.z: supersampling factor F (ps_res) */
 [[vk::binding(0, CSET)]] cbuffer C { float4 rt; uint4 cfg; float4 ex; uint4 cf2; uint4 cf3; };
+#ifdef RES
+/* supersampling resolve into the scale-s target: average of the F x F drawn pixels, colour in linear light, alpha =
+   the mask bit averaged (as gpu_d3d11.c ps_res); full-screen triangle, viewport / scissor give the rect */
+float4 vs_res(uint id : SV_VertexID) : SV_Position {
+  float2 t = float2((id << 1) & 2, id & 2); return float4(t * float2(2, -2) + float2(-1, 1), 0, 1); }
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float4> hr;
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState hrs;
+float4 ps_res(float4 p : SV_Position) : SV_Target0 {
+  int f = int(cf3.z); int2 b = int2(p.xy) * f;
+  float3 c = float3(0, 0, 0); float a = 0;
+  for (int y = 0; y < f; y++) for (int x = 0; x < f; x++) {
+    float4 s = hr.Load(int3(b + int2(x, y), 0)); c += pow(max(s.rgb, 0.0), 2.2); a += s.a; }
+  float n = float(f * f);
+  return float4(pow(max(c / n, 0.0), 1.0 / 2.2), a / n); }
+#else
 struct VI { [[vk::location(0)]] float2 p : POS; [[vk::location(1)]] float3 c : COLOR0; [[vk::location(2)]] float2 t : TEXCOORD0;
             [[vk::location(3)]] uint4 a : ATTR0; [[vk::location(4)]] float z : DEPTH0; [[vk::location(5)]] float zn : DEPTH1;
             [[vk::location(6)]] float pw : DEPTH2; [[vk::location(7)]] uint2 r : ATTR1; };
@@ -26,7 +46,7 @@ struct P { float4 p : SV_Position; [[vk::location(0)]] noperspective float3 c : 
            [[vk::location(2)]] nointerpolation uint4 a : ATTR0; [[vk::location(3)]] noperspective float zn : DEPTH1;
            [[vk::location(4)]] nointerpolation uint2 r : ATTR1; };
 /* +0.5: the pixel centre of hi-res pixel X lands on software coordinate X (same coverage and attributes) */
-P vs_main(VI i) { P o; o.p = float4((i.p.x + HP) * rt.x - 1, 1 - (i.p.y + HP) * rt.y, i.z, 1);
+P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x + hp) * rt.x - 1, 1 - (i.p.y + hp) * rt.y, i.z, 1);
   float w = i.pw > 0 ? i.pw : 1.0;
   o.c = i.c; o.tw = float3(i.t * w, w); o.a = i.a; o.zn = i.zn; o.r = i.r; return o; }
 
@@ -213,3 +233,4 @@ O shade(P i) {
   }
   return o;
 }
+#endif /* RES */

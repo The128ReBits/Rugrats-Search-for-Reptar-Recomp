@@ -65,7 +65,8 @@ def find_sdl():
 
 SDLGPU_SHADERS = [("vs_main", "vs_6_0")] + [(e, "ps_6_0") for e in (
     "ps_main", "ps_test", "ps_h", "ps_to", "ps_ow", "ps_oc", "ps_och", "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
-    "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome")]   # same order as gpu_sdl.c SH_*
+    "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome")] + [("vs_res", "vs_6_0"), ("ps_res", "ps_6_0")]
+# (same order as gpu_sdl.c SH_*; the *_res supersampling resolve shaders are built with -D RES)
 
 
 def find_dxc(given):
@@ -91,6 +92,8 @@ def build_shaders(dxc, out_dir):
         cmd = [dxc, "-nologo", "-spirv", "-fspv-target-env=vulkan1.0", "-O3", "-T", prof, "-E", entry]
         if prof.startswith("vs"):
             cmd += ["-D", "VS"]   # (no -fvk-invert-y: SDL_GPU already gives Vulkan the D3D y direction)
+        if entry.endswith("_res"):
+            cmd += ["-D", "RES"]
         run(cmd + [src, "-Fo", spv])
         data = open(spv, "rb").read()
         lines.append(f"static const unsigned char spv_{entry}[] = {{")
