@@ -1,6 +1,9 @@
 """Build a native Windows executable from Rugrats: Search for Reptar (USA) disc image.
 
-usage: python -I build.py <path to .bin> [--out DIR] [--cc clang]
+usage: python -I build.py <path to .bin> [--out DIR] [--cc clang] [--host win32|sdl] [--sdl DIR]
+
+--host sdl builds with the SDL3 platform layer (runtime/host_sdl.c) instead of host_win32.c; --sdl is the SDL3
+MinGW folder holding include/ lib/ bin/ (default: the newest recomp/thirdparty/sdl3/SDL3-*/x86_64-w64-mingw32).
 """
 import argparse
 import concurrent.futures
@@ -12,6 +15,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HERE, "tools")
 RUNTIME = os.path.join(HERE, "runtime")
+# platform layers: each build compiles exactly one (both define main)
+HOST_FILES = {"win32": ["host_win32.c", "pad_dualsense.c"], "sdl": ["host_sdl.c"]}
 
 
 FPS_INI = """; Frames per second during gameplay (menus and cutscenes keep their own rate).
@@ -42,12 +47,24 @@ def find_cc(name):
     sys.exit(f"C compiler '{name}' not found; pass --cc")
 
 
+def find_sdl():
+    root = os.path.join(HERE, "thirdparty", "sdl3")
+    cands = sorted(d for d in (os.listdir(root) if os.path.isdir(root) else []) if d.startswith("SDL3-"))
+    for d in reversed(cands):
+        p = os.path.join(root, d, "x86_64-w64-mingw32")
+        if os.path.isfile(os.path.join(p, "include", "SDL3", "SDL.h")):
+            return p
+    sys.exit("SDL3 not found: unpack SDL3-devel-<version>-mingw.zip into recomp/thirdparty/sdl3/ or pass --sdl")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("disc")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(HERE), "build"))
     ap.add_argument("--cc", default="clang")
     ap.add_argument("--debug", action="store_true")
+    ap.add_argument("--host", choices=sorted(HOST_FILES), default="win32")
+    ap.add_argument("--sdl", default="")
     a = ap.parse_args()
     disc = os.path.abspath(a.disc)
     out = os.path.abspath(a.out)
@@ -65,7 +82,12 @@ def main():
     opt = ["-O0", "-g"] if a.debug else ["-O2"]
     common = ["-std=c11", "-I", RUNTIME, "-I", gen, "-w", "-fwrapv", "-fno-strict-aliasing"] + opt
     srcs = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if f.endswith(".c")]
-    srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c")]
+    skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
+    srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c") and f not in skip]
+    sdl = ""
+    if a.host == "sdl":
+        sdl = os.path.abspath(a.sdl) if a.sdl else find_sdl()
+        common += ["-I", os.path.join(sdl, "include")]
 
     def compile_one(src):
         o = os.path.join(obj, os.path.basename(src) + ".o")
@@ -85,8 +107,11 @@ def main():
             objs.append(o)
 
     exe = os.path.join(out, "Rugrats.exe")
-    run([cc] + objs + ["-o", exe, "-lgdi32", "-luser32", "-lwinmm", "-ld3d11", "-ldxgi", "-ldxguid", "-lhid", "-lsetupapi", "-lwindowscodecs", "-lole32"] + ([] if a.debug else ["-s"]))
+    libs = ["-L", os.path.join(sdl, "lib"), "-lSDL3"] if sdl else []
+    run([cc] + objs + ["-o", exe] + libs + ["-lgdi32", "-luser32", "-lwinmm", "-ld3d11", "-ldxgi", "-ldxguid", "-lhid", "-lsetupapi", "-lwindowscodecs", "-lole32"] + ([] if a.debug else ["-s"]))
 
+    if sdl:
+        shutil.copy2(os.path.join(sdl, "bin", "SDL3.dll"), out)
     ini = os.path.join(out, "rugrats.ini")
     if not os.path.exists(ini):
         with open(ini, "w") as f:

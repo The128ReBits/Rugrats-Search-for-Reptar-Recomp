@@ -1,0 +1,25 @@
+/* Host code shared by every platform layer (host_win32.c, host_sdl.c): rugrats.ini reading, the options it sets,
+   RUGRATS_* option overrides, and the 15/24-bit -> 32-bit frame conversion. No OS calls in here. */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+/* rugrats.ini, read once by ini_open (the file is not kept open). Same rules as Windows' GetPrivateProfile*:
+   section and key names ignore case, the first matching key wins, a missing key gives the default, ini_int reads
+   the leading number (sign and 0x hex allowed, an empty value gives the default, other text 0), ini_str strips one
+   pair of quotes. recomp/runtime tests: checked against GetPrivateProfile* on real and odd ini files (2026-12-13). */
+void ini_open(const char *path);
+int ini_int(const char *sec, const char *key, int def);
+void ini_str(const char *sec, const char *key, const char *def, char *out, size_t n);
+
+/* every opt.* field rugrats.ini sets (ini_open first); the host reads its own keys (bindings, slot, fps counter) */
+void config_load(void);
+/* RUGRATS_* environment overrides of opt.* (debug and tests) */
+void config_env(void);
+
+/* the PS1 display area as 0x00RRGGBB into *fb (grown as needed): internal resolution for 15-bit frames, native for
+   24-bit movie frames, a native-size black frame when the display is off */
+void host_frame_rgb32(uint32_t **fb, size_t *cap, int *fb_w, int *fb_h);
+
+/* 1 = this frame is shown 4:3 inside the 16:9 window (Stretch 2D Off while a movie plays) */
+int frame_43(void);

@@ -13,6 +13,7 @@
 static int state_slot = 1; /* quick save / load slot (F6 cycles, F1 menu row) */
 static int show_fps;        /* on-screen FPS counter (F3, F1 row) */
 #include "pad_dualsense.h"
+#include "host_common.h"
 
 void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off);
 const uint16_t *gpu_present_hr(int *x, int *y, int *w, int *h, int *late);
@@ -422,7 +423,6 @@ int hooks_movie_active(void);
 /* 1 = this frame is shown 4:3 inside the 16:9 window: Stretch 2D Off while a movie plays (8008b448: logo movies,
    title attract demos, credits). Movie frames are MDEC pictures uploaded straight into VRAM, which the layer squeeze
    (gpu.c sq_*) can't reach; the picture fills the display area, so showing it 4:3 (black bars) is exact. */
-int frame_43(void) { return opt.widescreen && !opt.stretch2d && hooks_movie_active(); }
 static void frame_rect(int cw, int ch, int *x, int *y, int *w, int *h) {
     double aspect = opt.widescreen && !frame_43() ? 16.0 / 9.0 : 4.0 / 3.0;
     {   /* debug: RUGRATS_FRAMELOG=1 logs each change of the shown aspect */
@@ -632,60 +632,7 @@ void host_init(void) {
     audio_init();
 }
 
-static void convert_frame(void) {
-    int x, y, w, h, is24, off;
-    gpu_display(&x, &y, &w, &h, &is24, &off);
-    if (w > 640) w = 640;
-    if (h > 480) h = 480;
-    static uint32_t lut[32768];
-    if (!lut[32767]) /* 15-bit BGR -> 0x00RRGGBB */
-        for (int p = 0; p < 32768; p++)
-            lut[p] = ((uint32_t)(p & 31) << 19) | ((uint32_t)((p >> 5) & 31) << 11) | ((uint32_t)((p >> 10) & 31) << 3);
-    /* display off (e.g. between movies): a native-size black frame. Before 2026-11-07 this read the whole GPU picture
-       back first (~50 ms at 9x) and cleared/uploaded a 9x-sized frame, which set off the auto frame-rate limiter and
-       made the next movies judder at 84-114 fps. */
-    if (off) {
-        if ((size_t)w * h > fb_cap) { uint32_t *n = realloc(fb, (size_t)w * h * 4); if (!n) return; fb = n; fb_cap = (size_t)w * h; }
-        fb_w = w; fb_h = h;
-        memset(fb, 0, (size_t)w * h * 4);
-        return;
-    }
-    int s = is24 ? 1 : gpu_scale(); /* 24-bit (movie) frames come from native VRAM */
-    size_t need = (size_t)w * s * h * s;
-    if (need > fb_cap) {
-        uint32_t *n = realloc(fb, need * 4);
-        if (!n) { s = 1; } else { fb = n; fb_cap = need; }
-    }
-    if (!is24 && (s > 1 || gpu_hw_on())) { /* the GPU renderer's target also at 1x (native VRAM is not kept) */
-        int hw = 1024 * s, hh = 512 * s;
-        fb_w = w * s; fb_h = h * s;
-        const uint16_t *hv = gpu_vram_hr();
-        for (int yy = 0; yy < fb_h; yy++) {
-            uint32_t *d = fb + (size_t)yy * fb_w;
-            const uint16_t *src = hv + (size_t)((y * s + yy) % hh) * hw;
-            int sx = x * s;
-            if (sx + fb_w <= hw) for (int xx = 0; xx < fb_w; xx++) d[xx] = lut[src[sx + xx] & 0x7FFF];
-            else for (int xx = 0; xx < fb_w; xx++) d[xx] = lut[src[(sx + xx) % hw] & 0x7FFF];
-        }
-        return;
-    }
-    fb_w = w; fb_h = h;
-    if (off) { memset(fb, 0, (size_t)w * h * 4); return; }
-    for (int yy = 0; yy < h; yy++) {
-        uint32_t *d = fb + yy * w;
-        int vy = (y + yy) & 511;
-        if (!is24) {
-            for (int xx = 0; xx < w; xx++) d[xx] = lut[vram[vy * 1024 + ((x + xx) & 1023)] & 0x7FFF];
-        } else {
-            const uint8_t *src = (const uint8_t *)&vram[vy * 1024];
-            for (int xx = 0; xx < w; xx++) {
-                int bo = (x * 2 + xx * 3) & 2047;
-                uint32_t r = src[bo], gg = src[(bo + 1) & 2047], b = src[(bo + 2) & 2047];
-                d[xx] = (r << 16) | (gg << 8) | b;
-            }
-        }
-    }
-}
+static void convert_frame(void) { host_frame_rgb32(&fb, &fb_cap, &fb_w, &fb_h); }
 
 int host_quit_requested(void) { return quit; }
 
@@ -2871,93 +2818,12 @@ static void load_config(void) {
     const char *ini = ini_path;
     exe_dir(dir, sizeof dir);
     snprintf(ini_path, sizeof ini_path, "%s\\rugrats.ini", dir);
-    opt.volume = GetPrivateProfileIntA("audio", "volume", 100, ini);
-    opt.vol_music = GetPrivateProfileIntA("audio", "music", 100, ini);
-    opt.vol_sfx = GetPrivateProfileIntA("audio", "sfx", 100, ini);
-    opt.vol_voice = GetPrivateProfileIntA("audio", "dialogue", 100, ini);
-    { int *vv[3] = { &opt.vol_music, &opt.vol_sfx, &opt.vol_voice };
-      for (int i = 0; i < 3; i++) { if (*vv[i] < 0) *vv[i] = 0; if (*vv[i] > 100) *vv[i] = 100; } }
-    opt.fullscreen = GetPrivateProfileIntA("video", "fullscreen", 0, ini);
-    opt.vsync = GetPrivateProfileIntA("video", "vsync", 1, ini);
-    opt.smooth = GetPrivateProfileIntA("video", "smooth", 0, ini);
-    opt.aa = GetPrivateProfileIntA("video", "aa", 1, ini);   /* 0 off, 1 downsample (default), 2 + FXAA */
-    if (opt.aa < 0 || opt.aa > 2) opt.aa = 1;
-    opt.aniso = GetPrivateProfileIntA("video", "aniso", 16, ini);   /* 1 off, 2 / 4 / 8 / 16 (default) */
-    if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 16;
-    opt.msaa = GetPrivateProfileIntA("video", "msaa", 1, ini);   /* 1 off (default), 2 / 4 / 8 */
-    if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1;
-    opt.internal = GetPrivateProfileIntA("video", "internal", 2, ini);
-    opt.subpixel = GetPrivateProfileIntA("video", "subpixel", 1, ini); /* 0 off, 1 near only (default), 2 on */
-    if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 1;
-    opt.renderer = GetPrivateProfileIntA("video", "renderer", 1, ini) != 0;
-    opt.late_present = GetPrivateProfileIntA("video", "overlap", 0, ini) != 0;
+    ini_open(ini);
+    config_load();   /* host_common.c */
     show_fps = GetPrivateProfileIntA("video", "fps_counter", 0, ini) != 0;
-    opt.analog_move = GetPrivateProfileIntA("input", "analog_move", 1, ini) != 0;
-    opt.rcam = GetPrivateProfileIntA("input", "rstick_camera", 1, ini);
-    if (opt.rcam < 0 || opt.rcam > 2) opt.rcam = 1;
-    opt.rcam_invert = GetPrivateProfileIntA("input", "rstick_invert", 0, ini) != 0;
-    opt.golf_aim = GetPrivateProfileIntA("game", "golf_aim", 100, ini);
-    opt.chatter = GetPrivateProfileIntA("audio", "chatter", 0, ini);
-    if (opt.chatter < 0 || opt.chatter > 3) opt.chatter = 0;
-    opt.note_fade = GetPrivateProfileIntA("audio", "note_fade", 1, ini) != 0;
-    opt.cine_music = GetPrivateProfileIntA("audio", "cine_music", 1, ini) != 0;
-    opt.voice_restore = GetPrivateProfileIntA("audio", "voice_restore", 1, ini) != 0;
-    opt.voice_hub = GetPrivateProfileIntA("audio", "voice_hub", 1, ini) != 0;
-    opt.voice_golf = GetPrivateProfileIntA("audio", "voice_golf", 1, ini) != 0;
-    opt.view_ext = GetPrivateProfileIntA("video", "view_ext", 2, ini);   /* default Medium (user 2026-11-18) */
-    if (opt.view_ext < 0 || opt.view_ext > 3) opt.view_ext = 2;
-    opt.bar_roar = GetPrivateProfileIntA("audio", "bar_roar", 1, ini);
-    if (opt.bar_roar < 0 || opt.bar_roar > 2) opt.bar_roar = 1;
-    opt.wall_bonk = GetPrivateProfileIntA("game", "wall_bonk", 1, ini) != 0;
-    opt.shot_walk = GetPrivateProfileIntA("game", "shot_walk", 1, ini) != 0;
-    opt.circus_jump = GetPrivateProfileIntA("game", "circus_jump", 1, ini) != 0;
-    opt.cut_smooth = GetPrivateProfileIntA("video", "cut_smooth", 1, ini) != 0;
-    /* "Let There Be Light" Fixes; an ini from before the merge (2026-11-19) may only have the old Ceiling Fan key */
-    opt.light_fixes = GetPrivateProfileIntA("game", "light_fixes", GetPrivateProfileIntA("game", "fan_still", 1, ini), ini) != 0;
-    opt.fan_still = opt.night_furn = opt.hedge_leaves = opt.kitchen_arch = opt.ltbl_stairs = 1;
-    opt.final_level = GetPrivateProfileIntA("game", "final_level", 1, ini) != 0;
-    opt.hub_world = GetPrivateProfileIntA("game", "hub_world", 1, ini) != 0;
-    opt.cookie_fixes = GetPrivateProfileIntA("game", "cookie_fixes", 1, ini) != 0;
-    opt.egg_fixes = GetPrivateProfileIntA("game", "egg_fixes", 1, ini) != 0;
-    opt.golf_fixes = GetPrivateProfileIntA("game", "golf_fixes", 1, ini) != 0;
-    /* Minor Fixes (2026-12-02): Character Turning + Armchair Cushion; an ini from before has the two old keys */
-    opt.minor_fixes = GetPrivateProfileIntA("game", "minor_fixes",
-        GetPrivateProfileIntA("game", "npc_turn", 1, ini) && GetPrivateProfileIntA("game", "chair_cushion", 1, ini), ini) != 0;
-    opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.portrait = opt.garage_opener = opt.toy_land = opt.minor_fixes;
-    opt.no_timers = GetPrivateProfileIntA("game", "no_timers", 0, ini) != 0;
-    opt.rcam_override = GetPrivateProfileIntA("input", "rcam_override", 0, ini) != 0;
-    opt.first_person = GetPrivateProfileIntA("input", "first_person", 0, ini) != 0;
-    opt.fp_limbs = GetPrivateProfileIntA("input", "fp_limbs", 0, ini) != 0;
     bind_load(ini);
-    if (opt.golf_aim < 0) opt.golf_aim = 0;
-    if (opt.golf_aim > 400) opt.golf_aim = 400;
-    opt.skip_intro = GetPrivateProfileIntA("game", "skip_intro", 0, ini) != 0;
-    opt.tex_dump = GetPrivateProfileIntA("textures", "dump", 0, ini) != 0;
-    opt.discord = GetPrivateProfileIntA("discord", "enabled", 1, ini) != 0;
-    GetPrivateProfileStringA("discord", "client_id", "", opt.discord_id, sizeof opt.discord_id, ini);
-    GetPrivateProfileStringA("discord", "image", "", opt.discord_image, sizeof opt.discord_image, ini);
     state_slot = GetPrivateProfileIntA("game", "slot", 1, ini);
     if (state_slot < 1 || state_slot > STATE_SLOTS) state_slot = 1;
-    GetPrivateProfileStringA("game", "disc", "", opt.disc, sizeof opt.disc, ini);
-    opt.widescreen = GetPrivateProfileIntA("video", "widescreen", 1, ini);
-    opt.stretch2d = GetPrivateProfileIntA("video", "stretch2d", 1, ini) != 0;
-    opt.widecull = GetPrivateProfileIntA("video", "widecull", 1, ini) != 0;
-    {   /* Renderer Fixes (one row since 2026-11-26): an ini from before has the three parts as separate keys; off if any was off */
-        const int old3 = GetPrivateProfileIntA("video", "depthfix", 1, ini) && GetPrivateProfileIntA("video", "dupfix", 1, ini) &&
-                         GetPrivateProfileIntA("video", "objsort", 1, ini);
-        opt.render_fixes = GetPrivateProfileIntA("video", "render_fixes", old3, ini) != 0;
-        opt.depthfix = opt.dupfix = opt.objsort = opt.render_fixes;
-    }
-    opt.perspective = GetPrivateProfileIntA("video", "perspective", 1, ini) != 0;
-    opt.dither = GetPrivateProfileIntA("video", "dither", 1, ini);
-    if (opt.dither < 0 || opt.dither > 2) opt.dither = 1;
-    opt.scale = GetPrivateProfileIntA("video", "scale", 3, ini);
-    opt.fps = GetPrivateProfileIntA("video", "fps", 60, ini);
-    if (opt.fps < 30) opt.fps = 30;
-    if (opt.fps > 360) opt.fps = 360;
-    opt.overclock = GetPrivateProfileIntA("video", "overclock", 4, ini);
-    opt.fixed_timestep = GetPrivateProfileIntA("video", "realtime_step", 1, ini);
-    if (opt.scale < 1) opt.scale = 1;
     snprintf(opt.saves, sizeof opt.saves, "%s\\saves", dir);
     CreateDirectoryA(opt.saves, NULL);
 }
@@ -3009,61 +2875,7 @@ int main(int argc, char **argv) {
     mods_init(dir, ini_path);
     {
         const char *e;
-        if ((e = getenv("RUGRATS_FPS"))) opt.fps = atoi(e);
-        if ((e = getenv("RUGRATS_OC"))) opt.overclock = atoi(e);
-        if ((e = getenv("RUGRATS_STEP"))) opt.fixed_timestep = atoi(e);
-        if ((e = getenv("RUGRATS_RES"))) opt.internal = atoi(e);
-        if ((e = getenv("RUGRATS_SUBPX"))) { opt.subpixel = atoi(e); if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 1; }
-        if ((e = getenv("RUGRATS_RENDERER"))) opt.renderer = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_WIDECULL"))) opt.widecull = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_STRETCH2D"))) opt.stretch2d = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_RENDERFIXES"))) opt.render_fixes = opt.depthfix = opt.dupfix = opt.objsort = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_DEPTHFIX"))) opt.depthfix = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_DUPFIX"))) opt.dupfix = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_OBJSORT"))) opt.objsort = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_PERSP"))) opt.perspective = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_MSAA"))) { opt.msaa = atoi(e); if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1; }
-        if ((e = getenv("RUGRATS_ANISO"))) { opt.aniso = atoi(e); if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 1; }
-        if ((e = getenv("RUGRATS_AA"))) { opt.aa = atoi(e); if (opt.aa < 0 || opt.aa > 2) opt.aa = 1; }
-        if ((e = getenv("RUGRATS_DITHER"))) { opt.dither = atoi(e); if (opt.dither < 0 || opt.dither > 2) opt.dither = 1; }
-        if ((e = getenv("RUGRATS_OVERLAP"))) opt.late_present = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_RCAM"))) opt.rcam = atoi(e);
-        if ((e = getenv("RUGRATS_ANALOG"))) opt.analog_move = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_GOLFAIM"))) opt.golf_aim = atoi(e);
-        if ((e = getenv("RUGRATS_CHATTER"))) opt.chatter = atoi(e) & 3;
-        if ((e = getenv("RUGRATS_NOTEFADE"))) opt.note_fade = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_CINEMUSIC"))) opt.cine_music = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_RESTORE"))) opt.voice_restore = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_HUBLINES"))) opt.voice_hub = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_GOLFVOX"))) opt.voice_golf = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_VIEWEXT"))) opt.view_ext = atoi(e) & 3;
-        if ((e = getenv("RUGRATS_BARROAR"))) { opt.bar_roar = atoi(e); if (opt.bar_roar < 0 || opt.bar_roar > 2) opt.bar_roar = 1; }
-        if ((e = getenv("RUGRATS_RCAMOVR"))) opt.rcam_override = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_FIRSTPERSON"))) opt.first_person = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_FPLIMBS"))) opt.fp_limbs = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_GOLFFIXES"))) opt.golf_fixes = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_MINORFIXES"))) opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.portrait = opt.garage_opener = opt.toy_land = opt.minor_fixes = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;      /* debug: one part alone */
-        if ((e = getenv("RUGRATS_CIRCUSJUMP"))) opt.circus_jump = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_CUTSMOOTHOPT"))) opt.cut_smooth = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_LIGHTFIXES"))) opt.light_fixes = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_CUSHION"))) opt.chair_cushion = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_BANISTER"))) opt.banister_cap = atoi(e) != 0;   /* debug: one part alone */
-        if ((e = getenv("RUGRATS_DRAWERTOP"))) opt.drawer_top = atoi(e) != 0;   /* debug: one part alone */
-        if ((e = getenv("RUGRATS_FLOWERS"))) opt.flower_fix = atoi(e) != 0;   /* debug: one part alone */
-        if ((e = getenv("RUGRATS_PORTRAIT"))) opt.portrait = atoi(e) != 0;   /* debug: one part alone */
-        if ((e = getenv("RUGRATS_GARAGE"))) opt.garage_opener = atoi(e) != 0;   /* debug: one part alone */
-        if ((e = getenv("RUGRATS_TOYLAND"))) opt.toy_land = atoi(e) != 0;      /* debug: one part alone */
-        if ((e = getenv("RUGRATS_FANSTILL"))) opt.fan_still = atoi(e) != 0;     /* debug: one part alone */
-        if ((e = getenv("RUGRATS_NIGHTFURN"))) opt.night_furn = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_HEDGELEAVES"))) opt.hedge_leaves = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_KITCHENARCH"))) opt.kitchen_arch = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_LTBLSTAIRS"))) opt.ltbl_stairs = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_FINALLEVEL"))) opt.final_level = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_VOLS"))) sscanf(e, "%d,%d,%d", &opt.vol_music, &opt.vol_sfx, &opt.vol_voice); /* music,sfx,dialogue */
-        if ((e = getenv("RUGRATS_SKIPINTRO"))) opt.skip_intro = atoi(e) != 0;
+        config_env();   /* host_common.c: RUGRATS_* option overrides */
         const char *t = getenv("RUGRATS_TEST");
         if (t && sscanf(t, "%d,%d", &test_frames, &test_every) >= 1 && test_every <= 0) test_every = 60;
         test_paced = getenv("RUGRATS_PACED") != NULL;
