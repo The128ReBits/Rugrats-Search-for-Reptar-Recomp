@@ -86,7 +86,8 @@ APK_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
   <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
   <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
-  <application android:label="Rugrats" android:allowBackup="false" android:extractNativeLibs="false"
+  <application android:label="Rugrats" android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:extractNativeLibs="false"
       android:hardwareAccelerated="true" android:isGame="true" android:appCategory="game"
       android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:enableOnBackInvokedCallback="false">
     <activity android:name="org.libsdl.app.SDLActivity" android:label="Rugrats" android:exported="true"
@@ -153,9 +154,16 @@ def make_apk(out, a):
     man = os.path.join(work, "AndroidManifest.xml")
     with open(man, "w", encoding="utf-8") as f:
         f.write(APK_MANIFEST)
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    import app_icon   # launcher icon, drawn in code (tools/app_icon.py)
+    res = os.path.join(work, "res")
+    shutil.rmtree(res, ignore_errors=True)
+    app_icon.write_res(res)
+    flat = os.path.join(work, "res.zip")
+    run([os.path.join(bt, "aapt2" + exe), "compile", "--dir", res, "-o", flat])
     base = os.path.join(work, "base.apk")
     run([os.path.join(bt, "aapt2" + exe), "link", "-o", base, "-I", jar, "--manifest", man,
-         "--min-sdk-version", str(ANDROID_API), "--target-sdk-version", str(ANDROID_TARGET)])
+         "--min-sdk-version", str(ANDROID_API), "--target-sdk-version", str(ANDROID_TARGET), flat])
     raw = os.path.join(work, "unaligned.apk")
     with zipfile.ZipFile(base) as zi, zipfile.ZipFile(raw, "w") as zo:
         for i in zi.infolist():
