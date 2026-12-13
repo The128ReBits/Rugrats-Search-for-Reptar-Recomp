@@ -322,128 +322,322 @@ static int touch_hit(const TouchBtn *b, float x, float y, float grow) {
 }
 
 /* ---- pause menu ---------------------------------------------------------------- */
-/* Opened by the small MENU button at the top centre (touch pad shown), F1, or a gamepad's Guide / L3+R3. The game
-   is paused while it is open (menu_loop: host_present does not return). Main page: Resume, Save state, Load state,
-   the slot, Settings. Settings: the options that work live in this host, saved to rugrats.ini at once (ini_set).
-   Touch: tap a row (on a setting: left third = previous value, else next); drag to scroll. Keys / d-pad: up / down,
-   left / right change, Enter / Cross picks, Esc / Circle / F1 back. Mouse on the desktop like a finger. */
-static int menu_open, menu_page, menu_sel = -1, int_pending;
+/* Opened by the small MENU button at the top centre (touch pad shown), F1, Android back, or a gamepad's Guide / L3+R3.
+   The game is paused while it is open (menu_loop: host_present does not return). Main page: Resume, Save state,
+   Load state, the slot, Settings (and Quit on the desktop). Settings has the F1 menu's pages, built from the same
+   rows (menu_items.h, shared with host_win32.c): each change applies at once and is written to rugrats.ini
+   (ini_set; tests only with RUGRATS_MENU_SAVE, as on Windows). The Game/Input page leads to Mods and Control
+   Bindings, the Debug page to Level Select. Touch: tap a row (on a setting: left third = previous value, else next);
+   drag to scroll; the hint under the list explains the last row touched. Keys / d-pad: up / down, left / right
+   change, Enter / Cross picks, Esc / Circle / F1 back. The mouse acts as a finger on the desktop. */
+static int menu_open, menu_page, menu_tab, menu_sel = -1, menu_kb;   /* menu_kb: keys / d-pad in use (selection shown) */
+static uint64_t menu_opened;
 static float menu_scroll;
 static struct { int down, moved; float x0, y0, s0; } mtouch;
-static const char *const m_off_on[] = { "Off", "On" };
-static const char *const m_filt[] = { "Sharp", "Smooth" };
-static const char *const m_aa[] = { "Off", "Downsample", "DS + FXAA" };   /* short: label + value share a row */
-static const char *const m_aniso[] = { "Off", "2x", "4x", "8x", "16x" };
-static const char *const m_dither[] = { "Original", "Off", "Full colour" };
-static const char *const m_subpx[] = { "Off", "Near only", "On" };
-static const char *const m_rcam[] = { "Off", "On", "Auto-center" };
-static const char *const m_inv[] = { "Normal", "Inverted" };
-static const int mv_bool[] = { 0, 1 }, mv_fps[] = { 60, 75, 100, 120, 144, 150, 240 },
-                 mv_res[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, mv_aa[] = { 0, 1, 2 }, mv_aniso[] = { 1, 2, 4, 8, 16 },
-                 mv_dither[] = { 1, 0, 2 }, mv_three[] = { 0, 1, 2 },
-                 mv_vol[] = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
-typedef struct {
-    const char *label; int *val; const int *vals; int n; const char *const *names; const char *fmt;
-    const char *sec, *key;
-} MenuSet;
-static MenuSet msets[] = {
-    { "Widescreen", &opt.widescreen, mv_bool, 2, m_off_on, NULL, "video", "widescreen" },
-    { "Stretch 2D", &opt.stretch2d, mv_bool, 2, m_off_on, NULL, "video", "stretch2d" },
-    { "Frame rate", &opt.fps, mv_fps, 7, NULL, "%d fps", "video", "fps" },
-    { "VSync", &opt.vsync, mv_bool, 2, m_off_on, NULL, "video", "vsync" },
-    { "FPS counter", &show_fps, mv_bool, 2, m_off_on, NULL, "video", "fps_counter" },
-    { "Resolution", &int_pending, mv_res, 9, NULL, "%dx", "video", "internal" },   /* after a restart */
-    { "Filter", &opt.smooth, mv_bool, 2, m_filt, NULL, "video", "smooth" },
-    { "Anti-aliasing", &opt.aa, mv_aa, 3, m_aa, NULL, "video", "aa" },
-    { "Anisotropic filter", &opt.aniso, mv_aniso, 5, m_aniso, NULL, "video", "aniso" },
-    { "Dithering", &opt.dither, mv_dither, 3, m_dither, NULL, "video", "dither" },
-    { "Sub-pixel 3D", &opt.subpixel, mv_three, 3, m_subpx, NULL, "video", "subpixel" },
-    { "Volume", &opt.volume, mv_vol, 11, NULL, "%d%%", "audio", "volume" },
-    { "Music", &opt.vol_music, mv_vol, 11, NULL, "%d%%", "audio", "music" },
-    { "Sound effects", &opt.vol_sfx, mv_vol, 11, NULL, "%d%%", "audio", "sfx" },
-    { "Dialogue", &opt.vol_voice, mv_vol, 11, NULL, "%d%%", "audio", "dialogue" },
-    { "Analog movement", &opt.analog_move, mv_bool, 2, m_off_on, NULL, "input", "analog_move" },
-    { "Camera stick", &opt.rcam, mv_three, 3, m_rcam, NULL, "input", "rstick_camera" },
-    { "Camera up/down", &opt.rcam_invert, mv_bool, 2, m_inv, NULL, "input", "rstick_invert" },
-};
-enum { MSET_N = (int)(sizeof msets / sizeof msets[0]), MAIN_N = 5 };
+enum { MP_MAIN, MP_TABS, MP_PAGE, MP_MODS, MP_BINDS, MP_LEVELS };
+#ifdef __ANDROID__
+enum { MAIN_N = 5 };
+#else
+enum { MAIN_N = 6 };   /* + Quit */
+#endif
 static void say(const char *m);
-static int menu_rows(void) { return menu_page ? MSET_N + 1 : MAIN_N; }   /* settings: row 0 = Back */
+static void update_title(void);
+static void set_fullscreen(int on);
+static void window_size(int *w, int *h);
+static void menu_set_open(int on);
+static void menu_go(int page);
+int hooks_gameplay(void);
+void hooks_level_request(int db);
 
-/* panel and row geometry for the current window */
-static void menu_geom(float *px, float *py, float *pw, float *ph, float *rh, float *ly) {
+/* host parts of the shared rows (menu_items.h lists them) */
+static int want_fs;
+static const char *const rend_names[] = { "CPU", "GPU (SDL_GPU)" };
+static void ap_window(void) {
+#ifndef __ANDROID__
+    if (!fullscreen) { int w, h; window_size(&w, &h); SDL_SetWindowSize(win, w, h); }
+#endif
+}
+#ifndef __ANDROID__
+static void ap_fs(void) { set_fullscreen(want_fs); opt.fullscreen = want_fs; }
+#endif
+static void ap_title(void) { update_title(); }
+static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
+static void show_vsync(int v, char *out, int n) {
+    if (!v) snprintf(out, n, "Off");
+    else if (display_hz > 0) snprintf(out, n, "On (%d Hz)", display_hz);
+    else snprintf(out, n, "On");
+}
+static void ac_resume(void) { menu_set_open(0); }
+static void ac_levels(void) { menu_go(MP_LEVELS); }
+static void ac_mods(void) { menu_go(MP_MODS); }
+static void ac_binds(void) { menu_go(MP_BINDS); }
+static void ac_qsave(void) { state_request(1, state_slot); menu_set_open(0); }
+static void ac_qload(void) { state_request(0, state_slot); menu_set_open(0); }
+static void ac_quit(void) { quit = 1; }
+#ifdef __ANDROID__
+#define MENU_NO_WINDOW
+#define MENU_NO_DISCORD
+#endif
+#include "menu_items.h"
+#define MENU_N ((int)(sizeof menu_items / sizeof menu_items[0]))
+
+static int menu_saves(void) { return !test_frames || getenv("RUGRATS_MENU_SAVE") != NULL; }   /* tests keep the ini */
+
+/* one tab's rows (MP_PAGE) */
+static int page_items[MENU_N], page_n;
+static void page_build(void) {
+    page_n = 0;
+    for (int i = 0; i < MENU_N; i++) if (menu_items[i].tab == menu_tab) page_items[page_n++] = i;
+}
+static int item_index(const MenuItem *it) {
+    int i = 0;
+    while (i < it->nvals && it->vals[i] != *it->val) i++;
+    return i < it->nvals ? i : -1;
+}
+static void item_text(const MenuItem *it, char *o, int n) {
+    int i = item_index(it);
+    if (it->show) it->show(*it->val, o, n);
+    else if (it->names && i >= 0) snprintf(o, n, "%s", it->names[i]);
+    else snprintf(o, n, it->fmt ? it->fmt : "%d", *it->val);
+}
+static void item_step(MenuItem *it, int dir) {
+    int old = *it->val, i = item_index(it);
+    if (i < 0) {   /* a value from the ini that is not in the list: snap to the next listed one */
+        i = 0;
+        while (i < it->nvals - 1 && it->vals[i] < old) i++;
+        if (dir > 0) dir = 0;
+    }
+    i = ((i + dir) % it->nvals + it->nvals) % it->nvals;
+    *it->val = it->vals[i];
+    if (*it->val != old && it->apply) it->apply();
+    if (it->key && menu_saves()) {
+        char b[16];
+        snprintf(b, sizeof b, "%d", *it->val);
+        if (!ini_set(ini_path, it->sec, it->key, b)) rt_logf("menu: could not write %s\n", ini_path);
+    }
+}
+
+/* Mods page: mods.c's list, a tap switches one (RAM patches apply at the next vblank); saved when the page closes */
+static int mod_dirty;
+/* Control Bindings page: one row per PS1 button with a key cell and a controller cell, then Reset. A tap on a cell
+   waits for the key / button (any tap or Esc cancels); an action that had it gets this one's old one (swap). */
+static const char *const pb_names[PB_N] = { "A / Cross", "B / Circle", "X / Square", "Y / Triangle", "LB / L1",
+    "RB / R1", "LT / L2", "RT / R2", "Back / Share", "Start", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right" };
+static const char *const ba_names[BA_N] = { "Up", "Down", "Left", "Right", "Cross", "Circle", "Square", "Triangle",
+    "L1", "R1", "L2", "R2", "Start", "Select" };
+static int bnd_col, bnd_wait, bnd_dirty;   /* bnd_wait: 1 key, 2 controller button */
+static const char *bnd_msg;
+static int sc_to_vk(SDL_Scancode sc) {
+    for (int vk = 1; vk < 255; vk++) if (vk_to_sc(vk) == sc) return vk;
+    return 0;
+}
+static void bind_save(void) {
+    if (!menu_saves()) return;
+    for (int a = 0; a < BA_N; a++) {
+        char k[32], v[16];
+        snprintf(k, sizeof k, "key_%s", bind_def[a].ini);
+        snprintf(v, sizeof v, "%d", sc_to_vk(bind_key[a]));
+        ini_set(ini_path, "bindings", k, v);
+        snprintf(k, sizeof k, "pad_%s", bind_def[a].ini);
+        ini_set(ini_path, "bindings", k, pb_ini[bind_pad[a]]);
+    }
+}
+static void bind_key_got(SDL_Scancode sc) {
+    int vk = sc_to_vk(sc);
+    if (!vk || vk == 'J' || vk == 'L' || vk == 'I' || vk == 'K') { bnd_msg = "That key can't be bound (J/L/I/K = camera). Try another."; return; }
+    int a = menu_sel - 1;
+    for (int o = 0; o < BA_N; o++) if (o != a && bind_key[o] == sc) bind_key[o] = bind_key[a];
+    bind_key[a] = sc;
+    bnd_wait = 0; bnd_dirty = 1; bnd_msg = NULL;
+}
+static void bind_pad_got(int pb) {
+    int a = menu_sel - 1;
+    for (int o = 0; o < BA_N; o++) if (o != a && bind_pad[o] == pb) bind_pad[o] = bind_pad[a];
+    bind_pad[a] = pb;
+    bnd_wait = 0; bnd_dirty = 1; bnd_msg = NULL;
+}
+
+/* Level Select page (lvl_list in menu_items.h) */
+static const char *lvl_err;
+
+static void menu_leave_page(void) {   /* saves what a page keeps until it closes */
+    if (menu_page == MP_MODS && mod_dirty) { if (menu_saves()) mods_save(); mod_dirty = 0; update_title(); }
+    if (menu_page == MP_BINDS && bnd_dirty) { bind_save(); bnd_dirty = 0; }
+    bnd_wait = 0; bnd_msg = NULL; lvl_err = NULL;
+}
+static void menu_go(int page) {
+    menu_leave_page();
+    menu_page = page;
+    menu_scroll = 0;
+    menu_sel = menu_kb ? 0 : -1;   /* keys / d-pad: the selection goes to the first row */
+    if (page == MP_PAGE) page_build();
+    if (test_frames) rt_logf("menu: page %d tab %d at frame %d\n", page, menu_tab, frame_no);
+    if (page == MP_LEVELS && menu_sel >= 0)
+        for (int i = 0; i < LVL_N; i++) if (lvl_list[i].db == hooks_level) menu_sel = 1 + i;
+}
+static void menu_back(void) {
+    int p = menu_page, tab = menu_tab;
+    if (p == MP_MAIN) { menu_set_open(0); return; }
+    int sel = menu_sel;
+    if (p == MP_TABS) menu_go(MP_MAIN);
+    else if (p == MP_PAGE) menu_go(MP_TABS);
+    else { menu_tab = p == MP_LEVELS ? T_DEBUG : T_GAME; menu_go(MP_PAGE); }
+    if (menu_kb && sel >= 0) {   /* back on the row that led here */
+        if (p == MP_TABS) menu_sel = 4;
+        else if (p == MP_PAGE) menu_sel = 1 + tab;
+        else for (int i = 0; i < page_n; i++)
+            if (menu_items[page_items[i]].apply == (p == MP_MODS ? ac_mods : p == MP_BINDS ? ac_binds : ac_levels)) menu_sel = 1 + i;
+    }
+}
+static int menu_rows(void) {
+    switch (menu_page) {
+    case MP_MAIN: return MAIN_N;
+    case MP_TABS: return 1 + T_COUNT;
+    case MP_PAGE: return 1 + page_n;
+    case MP_MODS: return 1 + mods_count();
+    case MP_BINDS: return 1 + BA_N + 1;
+    default: return 1 + LVL_N;
+    }
+}
+static const char *menu_title(void) {
+    switch (menu_page) {
+    case MP_MAIN: return "Paused";
+    case MP_TABS: return "Settings";
+    case MP_PAGE: return tab_names[menu_tab];
+    case MP_MODS: return "Mods";
+    case MP_BINDS: return "Control Bindings";
+    default: return "Level Select";
+    }
+}
+/* the explanation under the list: the selected row's (else the page's) */
+static const char *menu_hint(void) {
+    static char b[600];
+    int r = menu_sel;
+    switch (menu_page) {
+    case MP_MAIN: {
+        static const char *const h[] = { "Back to the game.", "Save the game right here (during gameplay). Keyboard: F5.",
+            "Go back to the save in this slot. Keyboard: F7.", "Slot for save / load state. Keyboard: F6 next slot.",
+            "All the options of the F1 menu.", "Close Rugrats." };
+        return r >= 0 && r < MAIN_N ? h[r] : "";
+    }
+    case MP_TABS: return "Changes apply at once and are saved to rugrats.ini.";
+    case MP_PAGE: return r >= 1 && r <= page_n ? menu_items[page_items[r - 1]].hint : "";
+    case MP_MODS:
+        if (!mods_count()) return "No mods installed. Add mods with the launcher, or put them in the mods folder (MODDING.md).";
+        if (r < 1) return "Tap a mod to turn it on or off. Cheats and RAM patches take effect right away.";
+        snprintf(b, sizeof b, "%s%s%s%s%s", mods_error(r - 1) ? mods_error(r - 1) : "", mods_error(r - 1) ? "   " : "",
+                 mods_author(r - 1)[0] ? "by " : "", mods_author(r - 1), mods_author(r - 1)[0] ? "   " : "");
+        snprintf(b + strlen(b), sizeof b - strlen(b), "%s", mods_desc(r - 1));
+        return b;
+    case MP_BINDS:
+        if (bnd_msg) return bnd_msg;
+        if (bnd_wait == 1) return "Press a key... (Esc or a tap cancels)";
+        if (bnd_wait == 2) return "Press a controller button... (Guide / L3 / R3 or a tap cancels)";
+        return "Tap a key or controller cell, then press the new key or button. An action that had it gets the old one.";
+    default:
+        return lvl_err ? lvl_err : "Jump to any level during gameplay. The level you leave is not saved.";
+    }
+}
+
+/* panel and row geometry: title row, the list (rows rh high, scrolled), then the hint (HINT_LINES lines) */
+enum { HINT_LINES = 5 };
+static float hint_scale(float rh) { float s = SDL_roundf(rh * 0.22f / 8); return s < 1 ? 1 : s; }
+static void menu_geom(float *px, float *py, float *pw, float *ph, float *rh, float *ly, float *lb) {
     float u = t_u > 0 ? t_u : (float)th;
     *rh = 0.105f * u;
-    *pw = tw * 0.9f < 1.25f * u ? tw * 0.9f : 1.25f * u;
+    *pw = tw * 0.92f < 1.3f * u ? tw * 0.92f : 1.3f * u;
     *px = (tw - *pw) / 2;
-    float want = *rh * (menu_rows() + 1.4f);
-    *ph = want < th * 0.92f ? want : th * 0.92f;
+    float hh = HINT_LINES * 10 * hint_scale(*rh) + *rh * 0.3f;
+    float want = *rh * 1.3f + *rh * menu_rows() + hh;
+    *ph = want < th * 0.94f ? want : th * 0.94f;
     *py = (th - *ph) / 2;
-    *ly = *py + *rh * 1.2f;   /* first row (under the title) */
+    *ly = *py + *rh * 1.2f;
+    *lb = *py + *ph - hh;
 }
 static float menu_max_scroll(void) {
-    float px, py, pw, ph, rh, ly;
-    menu_geom(&px, &py, &pw, &ph, &rh, &ly);
-    float m = menu_rows() * rh - (py + ph - ly - rh * 0.2f);
+    float px, py, pw, ph, rh, ly, lb;
+    menu_geom(&px, &py, &pw, &ph, &rh, &ly, &lb);
+    float m = menu_rows() * rh - (lb - ly);
     return m > 0 ? m : 0;
 }
 static void menu_set_open(int on) {
     if (on == menu_open) return;
+    if (!on) menu_leave_page();
     menu_open = on;
-    menu_page = 0;
+    menu_page = MP_MAIN;
     menu_scroll = 0;
     mtouch.down = 0;
     for (int i = 0; i < TF_MAX; i++) tfing[i].on = 0;   /* nothing held from before / during the menu */
-    if (on) { int_pending = opt.internal; menu_sel = -1; }
+    if (on) { want_fs = fullscreen; dbg_sync(); menu_sel = -1; menu_kb = 0; menu_opened = SDL_GetTicks(); }
     else pad_block = 1;
 }
-static void slot_text(char *o, int n) {
-    snprintf(o, n, "%d  %s", state_slot, state_slot_exists(state_slot) ? "(used)" : "(empty)");
-}
-static void set_text(const MenuSet *m, char *o, int n) {
-    int v = *m->val, k = 0;
-    while (k < m->n - 1 && m->vals[k] != v) k++;
-    if (m->names) snprintf(o, n, "%s", m->names[k]);
-    else snprintf(o, n, m->fmt, v);
-    if (m->val == &int_pending && v != opt.internal) snprintf(o + strlen(o), n - strlen(o), " (restart)");
-}
-static void set_step(MenuSet *m, int d) {
-    int k = 0;
-    while (k < m->n - 1 && m->vals[k] != *m->val) k++;
-    k = (k + d + m->n) % m->n;
-    *m->val = m->vals[k];
-    char b[16];
-    snprintf(b, sizeof b, "%d", *m->val);
-    if (!ini_set(ini_path, m->sec, m->key, b)) rt_logf("menu: could not write %s\n", ini_path);
-}
-/* row r activated; d = -1 previous / +1 next value (choices), 0 = pick */
-static void menu_do(int r, int d) {
-    if (!menu_page) {
+static void slot_text(char *o, int n) { show_slot(state_slot, o, n); }
+
+/* row r activated: d = -1 previous / +1 next value (settings), 0 = pick; x01 = where across the row (touch, 0..1;
+   -1 = keys), for the bindings' two cells */
+static void menu_do(int r, int d, float x01) {
+    switch (menu_page) {
+    case MP_MAIN:
         switch (r) {
         case 0: menu_set_open(0); break;
-        case 1: if (!d) { state_request(1, state_slot); menu_set_open(0); } break;
+        case 1: if (!d) ac_qsave(); break;
         case 2:
             if (d) break;
             if (!state_slot_exists(state_slot)) { say("That slot is empty"); break; }
-            state_request(0, state_slot); menu_set_open(0); break;
+            ac_qload(); break;
         case 3: {
             state_slot = (state_slot - 1 + (d < 0 ? STATE_SLOTS - 1 : 1)) % STATE_SLOTS + 1;
             char b[8];
             snprintf(b, sizeof b, "%d", state_slot);
-            ini_set(ini_path, "game", "slot", b);
+            if (menu_saves()) ini_set(ini_path, "game", "slot", b);
             break;
         }
-        case 4: if (!d) { menu_page = 1; menu_scroll = 0; menu_sel = menu_sel >= 0 ? 0 : -1; } break;
+        case 4: if (!d) menu_go(MP_TABS); break;
+        case 5: if (!d) ac_quit(); break;
         }
         return;
+    case MP_TABS:
+        if (d) return;
+        if (r == 0) { menu_back(); return; }
+        menu_tab = r - 1;
+        menu_go(MP_PAGE);
+        return;
+    default: break;
     }
-    if (r == 0) { if (!d) { menu_page = 0; menu_scroll = 0; menu_sel = menu_sel >= 0 ? 4 : -1; } return; }
-    set_step(&msets[r - 1], d ? d : 1);
+    if (r == 0) { if (!d) menu_back(); return; }
+    if (menu_page == MP_PAGE) {
+        MenuItem *it = &menu_items[page_items[r - 1]];
+        if (it->kind == MI_ACTION) { if (!d && it->apply) it->apply(); }
+        else item_step(it, d ? d : 1);
+    } else if (menu_page == MP_MODS) {
+        if (mods_toggle(r - 1)) { mod_dirty = 1; update_title(); }
+    } else if (menu_page == MP_BINDS) {
+        bnd_msg = NULL;
+        if (bnd_wait) { bnd_wait = 0; return; }
+        if (r == BA_N + 1) {
+            if (d) return;
+            for (int a = 0; a < BA_N; a++) { bind_key[a] = vk_to_sc(bind_def[a].vk); bind_pad[a] = bind_def[a].pad; }
+            bnd_dirty = 1;
+            bnd_msg = "All keys and buttons are back to the defaults.";
+            return;
+        }
+        if (d) { bnd_col = d > 0; return; }
+        if (x01 >= 0) { if (x01 < 0.34f) return; bnd_col = x01 >= 0.67f; }
+        bnd_wait = bnd_col ? 2 : 1;
+    } else {   /* levels */
+        if (d) return;
+        if (!hooks_gameplay()) { lvl_err = "Start or load a game first (works during gameplay only)."; return; }
+        hooks_level_request(lvl_list[r - 1].db);
+        char m[96];
+        snprintf(m, sizeof m, "Going to %s", lvl_list[r - 1].name);
+        say(m);
+        menu_set_open(0);
+    }
 }
 /* a finger (or the mouse) in the menu: 0 down, 1 move, 2 up */
 static void menu_touch(int what, float x, float y) {
-    float px, py, pw, ph, rh, ly;
-    menu_geom(&px, &py, &pw, &ph, &rh, &ly);
+    float px, py, pw, ph, rh, ly, lb;
+    menu_geom(&px, &py, &pw, &ph, &rh, &ly, &lb);
     if (what == 0) { mtouch.down = 1; mtouch.moved = 0; mtouch.x0 = x; mtouch.y0 = y; mtouch.s0 = menu_scroll; return; }
     if (!mtouch.down) return;
     if (what == 1) {
@@ -458,33 +652,49 @@ static void menu_touch(int what, float x, float y) {
     }
     mtouch.down = 0;
     if (mtouch.moved) return;
-    if (x < px || x > px + pw || y < py || y > py + ph) {   /* outside the panel: back / close */
-        if (menu_page) menu_do(0, 0); else menu_set_open(0);
-        return;
-    }
-    if (y < ly) return;
+    if (menu_page == MP_BINDS && bnd_wait) { bnd_wait = 0; return; }   /* a tap cancels the wait */
+    if (x < px || x > px + pw || y < py || y > py + ph) { menu_back(); return; }   /* outside the panel */
+    if (y < ly || y >= lb) return;
     int r = (int)((y - ly + menu_scroll) / rh);
     if (r < 0 || r >= menu_rows()) return;
-    menu_sel = -1;
-    int choice = (!menu_page && r == 3) || (menu_page && r > 0);
-    menu_do(r, choice ? (x < px + pw / 3 ? -1 : 1) : 0);
+    menu_sel = r;   /* touch: the row's hint shows, no highlight (menu_kb 0) */
+    menu_kb = 0;
+    int choice = (menu_page == MP_MAIN && r == 3) || (menu_page == MP_PAGE && r > 0 && menu_items[page_items[r - 1]].kind == MI_CHOICE);
+    menu_do(r, choice ? (x < px + pw / 3 ? -1 : 1) : 0, (x - px) / pw);
 }
 /* keys and the d-pad: 0 up, 1 down, 2 left, 3 right, 4 pick, 5 back */
 static void menu_nav(int k) {
     int n = menu_rows();
-    if (menu_sel < 0) menu_sel = 0;
+    if (menu_page == MP_BINDS && bnd_wait) { if (k == 5) bnd_wait = 0; return; }
+    if (!menu_kb || menu_sel < 0 || menu_sel >= n) { menu_kb = 1; if (menu_sel < 0 || menu_sel >= n) menu_sel = 0; if (k != 5) k = -1; }   /* first key: show the selection */
     else if (k == 0) menu_sel = (menu_sel + n - 1) % n;
     else if (k == 1) menu_sel = (menu_sel + 1) % n;
-    if (k == 2 || k == 3) menu_do(menu_sel, k == 2 ? -1 : 1);
-    if (k == 4) menu_do(menu_sel, 0);
-    if (k == 5) { if (menu_page) menu_do(0, 0); else menu_set_open(0); }
+    if (k == 2 || k == 3) {
+        int choice = (menu_page == MP_MAIN && menu_sel == 3) || menu_page == MP_BINDS ||
+                     (menu_page == MP_PAGE && menu_sel > 0 && menu_items[page_items[menu_sel - 1]].kind == MI_CHOICE);
+        if (choice) menu_do(menu_sel, k == 2 ? -1 : 1, -1);
+    }
+    if (k == 4) menu_do(menu_sel, 0, -1);
+    if (k == 5) menu_back();
     if (menu_open && menu_sel >= 0) {   /* keep the selection in view */
-        float px, py, pw, ph, rh, ly;
-        menu_geom(&px, &py, &pw, &ph, &rh, &ly);
-        float top = menu_sel * rh, view = py + ph - ly - rh * 0.2f;
+        float px, py, pw, ph, rh, ly, lb;
+        menu_geom(&px, &py, &pw, &ph, &rh, &ly, &lb);
+        float top = menu_sel * rh, view = lb - ly;
         if (top < menu_scroll) menu_scroll = top;
         if (top + rh > menu_scroll + view) menu_scroll = top + rh - view;
     }
+}
+/* a controller button while the bindings wait for one (SDL button -> PB_*); -1 = not one we bind */
+static int pb_from_sdl(int b) {
+    switch (b) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return PB_CROSS;      case SDL_GAMEPAD_BUTTON_EAST: return PB_CIRCLE;
+    case SDL_GAMEPAD_BUTTON_WEST: return PB_SQUARE;      case SDL_GAMEPAD_BUTTON_NORTH: return PB_TRIANGLE;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return PB_L1; case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return PB_R1;
+    case SDL_GAMEPAD_BUTTON_BACK: return PB_SELECT;      case SDL_GAMEPAD_BUTTON_START: return PB_START;
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return PB_UP;       case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return PB_DOWN;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return PB_LEFT;   case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return PB_RIGHT;
+    }
+    return -1;
 }
 
 /* the MENU button (top centre) */
@@ -625,11 +835,34 @@ static float text_scale(float px) {   /* font scale for text about px pixels hig
     return s < 1 ? 1 : s;
 }
 
+/* hint text wrapped into at most HINT_LINES lines of w characters ("..." when it does not fit) */
+static void hint_draw(SDL_Renderer *r, const char *h, float x, float y, float s, int w) {
+    char line[256];
+    for (int ln = 0; ln < HINT_LINES && *h; ln++) {
+        while (*h == ' ') h++;
+        int n = (int)strlen(h);
+        if (n > w) {
+            n = w;
+            while (n > 0 && h[n] != ' ') n--;
+            if (n == 0) n = w;
+        }
+        if (n > (int)sizeof line - 4) n = (int)sizeof line - 4;
+        memcpy(line, h, n);
+        line[n] = 0;
+        if (ln == HINT_LINES - 1 && h[n]) { if (n > w - 3) line[w - 3] = 0; strcat(line, "..."); }
+        text(r, x, y + ln * 10 * s + 5 * s, s, -1, line, 190);
+        h += n;
+    }
+}
+
+static const char *toast_text(void);
+static uint64_t msg_said;   /* when say() last ran */
 static void menu_draw(SDL_Renderer *r) {
-    float px, py, pw, ph, rh, ly;
-    menu_geom(&px, &py, &pw, &ph, &rh, &ly);
+    float px, py, pw, ph, rh, ly, lb;
+    menu_geom(&px, &py, &pw, &ph, &rh, &ly, &lb);
     const SDL_FColor dim = { 0, 0, 0, 0.6f }, panel = { 0.07f, 0.06f, 0.11f, 0.94f },
-                     edge = { 0.545f, 0.361f, 0.965f, 1 }, row = { 1, 1, 1, 0.06f }, sel = { 0.545f, 0.361f, 0.965f, 0.45f };
+                     edge = { 0.545f, 0.361f, 0.965f, 1 }, row = { 1, 1, 1, 0.06f }, sel = { 0.545f, 0.361f, 0.965f, 0.45f },
+                     cell = { 1, 1, 1, 0.1f }, wait = { 0.545f, 0.361f, 0.965f, 0.8f };
     tvn = 0;
     tv_rect(tw / 2.0f, th / 2.0f, tw / 2.0f, th / 2.0f, dim);
     tv_rect(px + pw / 2, py + ph / 2, pw / 2, ph / 2, panel);
@@ -638,48 +871,100 @@ static void menu_draw(SDL_Renderer *r) {
     tv_line(px + pw, py, px + pw, py + ph, lw, edge);
     tv_line(px + pw, py + ph, px, py + ph, lw, edge);
     tv_line(px, py + ph, px, py, lw, edge);
+    tv_line(px + rh * 0.3f, lb + rh * 0.05f, px + pw - rh * 0.3f, lb + rh * 0.05f, 1, row);   /* hint divider */
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(r, NULL, tv, tvn, NULL, 0);
-    float ts = text_scale(rh * 0.36f), hs = text_scale(rh * 0.5f), pad = rh * 0.35f;
-    text(r, px + pw / 2, py + rh * 0.6f, hs, 0, menu_page ? "Settings" : "Paused", 255);
-    SDL_Rect clip = { (int)px, (int)(ly - 1), (int)pw, (int)(py + ph - ly - rh * 0.2f) + 2 };
+    float ts = text_scale(rh * 0.34f), hs = text_scale(rh * 0.5f), pad = rh * 0.3f;
+    text(r, px + pw / 2, py + rh * 0.6f, hs, 0, menu_title(), 255);
+    SDL_Rect clip = { (int)px, (int)ly - 1, (int)pw, (int)(lb - ly) + 2 };
     SDL_SetRenderClipRect(r, &clip);
     text_clip = clip;
+    const int n = menu_rows();
+    const float c1 = px + pw * 0.34f, c2 = px + pw * 0.67f, g = rh * 0.08f;   /* bindings cells */
     tvn = 0;
-    for (int i = 0; i < menu_rows(); i++) {
+    for (int i = 0; i < n; i++) {
         float y = ly + i * rh - menu_scroll;
-        if (y + rh < ly || y > py + ph) continue;
-        tv_rect(px + pw / 2, y + rh / 2, pw / 2 - pad / 2, rh / 2 - rh * 0.06f, i == menu_sel ? sel : row);
+        if (y + rh < ly || y > lb) continue;
+        tv_rect(px + pw / 2, y + rh / 2, pw / 2 - pad / 2, rh / 2 - rh * 0.06f, menu_kb && i == menu_sel ? sel : row);
+        if (menu_page == MP_BINDS && i >= 1 && i <= BA_N)
+            for (int c = 0; c < 2; c++) {
+                float a = c ? c2 + g : c1, b = c ? px + pw - pad : c2 - g;
+                int on = i == menu_sel && bnd_col == c && (menu_kb || bnd_wait);
+                tv_rect((a + b) / 2, y + rh / 2, (b - a) / 2, rh / 2 - rh * 0.14f, on && bnd_wait ? wait : cell);
+            }
     }
     SDL_RenderGeometry(r, NULL, tv, tvn, NULL, 0);
-    for (int i = 0; i < menu_rows(); i++) {
+    for (int i = 0; i < n; i++) {
         float y = ly + i * rh - menu_scroll + rh / 2;
-        if (y + rh < ly || y - rh > py + ph) continue;
-        char v[64] = "";
-        const char *label;
-        if (!menu_page) {
-            static const char *const mainl[MAIN_N] = { "Resume", "Save state", "Load state", "Slot", "Settings  >" };
+        if (y + rh < ly || y - rh > lb) continue;
+        char v[96] = "", lab[96];
+        const char *label = lab;
+        int arrows = 0;
+        lab[0] = 0;
+        if (i == 0 && menu_page != MP_MAIN) label = "<  Back";
+        else switch (menu_page) {
+        case MP_MAIN: {
+            static const char *const mainl[] = { "Resume", "Save state", "Load state", "Slot", "Settings  >", "Quit game" };
             label = mainl[i];
-            if (i == 3) slot_text(v, sizeof v);
-        } else if (i == 0) {
-            label = "<  Back";
-        } else {
-            label = msets[i - 1].label;
-            set_text(&msets[i - 1], v, sizeof v);
+            if (i == 3) { slot_text(v, sizeof v); arrows = 1; }
+            break;
         }
-        text(r, px + pad, y, ts, -1, label, 255);
-        if (v[0]) {
-            char b[80];
-            snprintf(b, sizeof b, "< %s >", v);
-            text(r, px + pw - pad, y, ts, 1, b, 210);
+        case MP_TABS: snprintf(lab, sizeof lab, "%s  >", tab_names[i - 1]); break;
+        case MP_PAGE: {
+            const MenuItem *it = &menu_items[page_items[i - 1]];
+            label = it->label;
+            if (it->kind == MI_CHOICE) { item_text(it, v, sizeof v); arrows = 1; }
+            break;
         }
+        case MP_MODS:
+            label = mods_name(i - 1);
+            snprintf(v, sizeof v, "%s", mods_error(i - 1) ? "Error" : mods_enabled(i - 1) ? "On" : "Off");
+            break;
+        case MP_BINDS:
+            if (i == BA_N + 1) { label = "Reset to defaults"; break; }
+            label = ba_names[i - 1];
+            for (int c = 0; c < 2; c++) {
+                char b[64];
+                int on = i == menu_sel && bnd_col == c && bnd_wait;
+                if (on) snprintf(b, sizeof b, "%s", c ? "Press..." : "Press...");
+                else if (c) snprintf(b, sizeof b, "%s", pb_names[bind_pad[i - 1]]);
+                else snprintf(b, sizeof b, "%s", SDL_GetScancodeName(bind_key[i - 1]));
+                float a = c ? c2 + g : c1, e = c ? px + pw - pad : c2 - g;
+                float cs = ts, w = 8 * cs * (float)strlen(b);
+                while (cs > 1 && w > e - a - g) { cs -= 1; w = 8 * cs * (float)strlen(b); }   /* shrink to fit the cell */
+                text(r, (a + e) / 2, y, cs, 0, b, 220);
+            }
+            break;
+        default:
+            label = lvl_list[i - 1].name;
+            if (lvl_list[i - 1].db == hooks_level) snprintf(v, sizeof v, "current");
+            break;
+        }
+        char b[120] = "";
+        if (v[0]) snprintf(b, sizeof b, arrows ? "< %s >" : "%s", v);
+        /* label left, value right; when both do not fit, the label gets a smaller font first, then the value */
+        float ls = ts, vs = ts, room = pw - 2 * pad - (b[0] ? pad : 0);
+        if (menu_page == MP_BINDS) room = c1 - px - pad;
+        else room -= 8 * vs * (float)strlen(b);
+        while (ls > 1 && 8 * ls * (float)strlen(label) > room) ls -= 1;
+        while (b[0] && vs > 1 && 8 * ls * (float)strlen(label) + 8 * vs * (float)strlen(b) > pw - 3 * pad) vs -= 1;
+        text(r, px + pad, y, ls, -1, label, 255);
+        if (b[0]) text(r, px + pw - pad, y, vs, 1, b, 210);
     }
     text_clip.w = 0;
     SDL_SetRenderClipRect(r, NULL);
+    if (menu_max_scroll() > 0) {   /* scroll position: a thin bar at the right edge of the list */
+        float tot = n * rh, view = lb - ly, b0 = ly + view * menu_scroll / tot, b1 = ly + view * (menu_scroll + view) / tot;
+        SDL_FRect bar = { px + pw - pad * 0.45f, b0, 3, b1 - b0 };
+        SDL_SetRenderDrawColor(r, 200, 190, 230, 160);
+        SDL_RenderFillRect(r, &bar);
+    }
+    float s = hint_scale(rh);
+    const char *h = toast_text() && msg_said > menu_opened ? toast_text() : menu_hint();   /* a message from the menu */
+    hint_draw(r, h, px + pad, lb + rh * 0.2f, s, (int)((pw - 2 * pad) / (8 * s)));
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
 
-static const char *toast_text(void);
 static int fps_shown;
 static void pad_draw(SDL_Renderer *r);
 
@@ -691,7 +976,7 @@ static void touch_draw(SDL_Renderer *r, int cw, int ch) {
     if (!menu_open && !touch_visible()) return;   /* desktop without touch: messages and fps stay in the title */
     float ts = text_scale(t_u * 0.032f);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    const char *m = toast_text();
+    const char *m = menu_open ? NULL : toast_text();   /* the menu shows its own in the hint area */
     if (m) {
         SDL_FRect bg = { tw / 2.0f - 8 * ts * (strlen(m) + 2) / 2, menu_open ? th - 22 * ts : t_u * 0.13f,
                          8 * ts * (strlen(m) + 2), 16 * ts };   /* under the menu panel while it is open */
@@ -877,7 +1162,8 @@ static char title_msg[128];
 
 static void say(const char *m) {   /* short message for 3 s: window title; on screen with the touch pad / menu */
     snprintf(title_msg, sizeof title_msg, "%s", m);
-    msg_until = SDL_GetTicks() + 3000;
+    msg_said = SDL_GetTicks();
+    msg_until = msg_said + 3000;
 }
 static const char *toast_text(void) { return SDL_GetTicks() < msg_until && title_msg[0] ? title_msg : NULL; }
 
@@ -921,6 +1207,11 @@ static void on_key(const SDL_KeyboardEvent *k) {
     if (k->repeat) return;
     SDL_Keycode c = k->key;
     if ((c == SDLK_RETURN && (k->mod & SDL_KMOD_ALT)) || c == SDLK_F11) { set_fullscreen(!fullscreen); return; }
+    if (menu_open && menu_page == MP_BINDS && bnd_wait) {   /* the bindings page waits for a key */
+        if (c == SDLK_ESCAPE || bnd_wait == 2) bnd_wait = c == SDLK_ESCAPE ? 0 : bnd_wait;
+        else bind_key_got(k->scancode);
+        return;
+    }
     if (c == SDLK_F1) { menu_set_open(!menu_open); return; }
     if (menu_open) {
         if (c == SDLK_UP) menu_nav(0);
@@ -986,9 +1277,19 @@ static void pump(void) {
                 if (menu_scroll > menu_max_scroll()) menu_scroll = menu_max_scroll();
             }
             break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:   /* L2 / R2 are axes: bindable while the bindings page waits */
+            if (menu_open && menu_page == MP_BINDS && bnd_wait == 2 && e.gaxis.value > 12900 &&
+                (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
+                bind_pad_got(e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? PB_L2 : PB_R2);
+            break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
             SDL_Gamepad *g = SDL_GetGamepadFromID(e.gbutton.which);
             int b = e.gbutton.button;
+            if (menu_open && menu_page == MP_BINDS && bnd_wait) {   /* the bindings page waits for a button */
+                if (b == SDL_GAMEPAD_BUTTON_GUIDE || b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) bnd_wait = 0;
+                else if (bnd_wait == 2 && pb_from_sdl(b) >= 0) bind_pad_got(pb_from_sdl(b));
+                break;
+            }
             if (b == SDL_GAMEPAD_BUTTON_GUIDE || ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) && g &&
                 SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK) && SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_STICK))) {
                 menu_set_open(!menu_open);
@@ -1129,12 +1430,12 @@ static void write_bmp(const char *path) {
 static void touch_script(void) {   /* RUGRATS_TOUCHIN=<frame>:<x0>:<y0>:<x1>:<y1>:<frames held>,...: a scripted finger (window
                             0..1), down at x0 y0, moved to x1 y1 a frame later, lifted after the held frames (tests;
                             frames as the shot numbers count them, not the clock a state load restores) */
-        static float tin[8][6]; static int ntin = -1, tst[8];
+        static float tin[32][6]; static int ntin = -1, tst[32];
         if (ntin < 0) {
             ntin = 0;
             const char *e = getenv("RUGRATS_TOUCHIN");
             int used = 0;
-            while (e && *e && ntin < 8 && sscanf(e, "%f:%f:%f:%f:%f:%f%n", &tin[ntin][0], &tin[ntin][1], &tin[ntin][2],
+            while (e && *e && ntin < 32 && sscanf(e, "%f:%f:%f:%f:%f:%f%n", &tin[ntin][0], &tin[ntin][1], &tin[ntin][2],
                                                   &tin[ntin][3], &tin[ntin][4], &tin[ntin][5], &used) == 6) {
                 ntin++;
                 e += used;
