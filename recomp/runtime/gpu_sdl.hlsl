@@ -4,16 +4,16 @@
    - native VRAM is a read-only storage buffer (two 16-bit pixels per uint), not an R16_UINT texture;
    - SDL_GPU has no dual-source blending: the blend factor of a semi-transparent pixel goes out in alpha (cf3.x = 1,
      colour draw, alpha not written) and the mask bit is written by a second draw (cf3.x = 0, alpha only), gpu_sdl.c;
-   - object depth oz (R32_FLOAT) is read through a combined image sampler (oz + ozs, Load only), so every fragment
-     shader has 1 sampler (binding 0) and the VRAM buffer at binding 1 (gpu_sdl.c binds a 1x1 dummy while oz is
-     the render target);
+   - object depth oz (R32_FLOAT) is read through a combined image sampler (oz + ozs, Load only; gpu_sdl.c binds a
+     1x1 dummy while oz is the render target), the texture pack atlas through another (ta + tsl, bilinear), so every
+     fragment shader has 2 samplers (bindings 0, 1) and 2 storage buffers: native VRAM (2) and the texture pack
+     records (3, StructuredBuffer<float4> instead of D3D11's Buffer<float4>);
    - anti-aliasing is supersampling (gpu_sdl.c, opt.msaa): the target is drawn at F times the scale, exactly as this
      renderer would draw scale s * F (cfg.x, rt.z, rt.w, ex.y are per drawn pixel) while vertices stay in scale-s
      units (rt.x/y = 2 / scale-s size, cf3.y = the half-pixel offset 0.5 / F); ps_res averages F x F pixels down
      (built with -D RES: the only shaders of that build); not MSAA as gpu_d3d11.c, SDL_GPU cannot read
      multi-sample textures in shaders;
    - the aa present filters (area downscale, FXAA) are present_d3d11.c's, built with -D PRES;
-   - not yet: texture packs.
    Resource sets as SDL_GPU wants them for SPIR-V: vertex uniforms set 1, fragment samplers then storage buffers set 2,
    fragment uniforms set 3. */
 #ifdef VS
@@ -117,7 +117,10 @@ P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x + hp) * rt
 
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float> oz;
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ozs;
-[[vk::binding(1, 2)]] StructuredBuffer<uint> vr;
+[[vk::combinedImageSampler]] [[vk::binding(1, 2)]] Texture2DArray<float4> ta;
+[[vk::combinedImageSampler]] [[vk::binding(1, 2)]] SamplerState tsl;
+[[vk::binding(2, 2)]] StructuredBuffer<uint> vr;
+[[vk::binding(3, 2)]] StructuredBuffer<float4> rb;
 float OZL(float2 p) { return oz.Load(int3(int2(p), 0)); }
 uint V(int x, int y) { uint i = uint(y & 511) * 1024u + uint(x & 1023); return (vr[i >> 1] >> ((i & 1u) * 16u)) & 0xFFFFu; }
 float4 C15(uint c) { return float4(float(c & 31u), float((c >> 5) & 31u), float((c >> 10) & 31u),
@@ -239,15 +242,20 @@ O shade(P i) {
   int d = (fl & 128u) != 0 ? DT[(np.y & 3) * 4 + (np.x & 3)] : 0;
   uint px;
   float3 fc = i.c.rgb;
+  bool rep = i.r.x != 0u; float4 rc = float4(0, 0, 0, 0);   /* texture pack replacement (texpack.c) */
   if ((fl & 4u) != 0) {
-    int u, v; uint lim = i.a.w;
+    int u, v; uint lim = i.a.w; float fu, fv;   /* fu, fv: position inside the texel (0..1), replacements only */
     if ((fl & 512u) != 0) {
       int ou = int(floor(tt.x + 0.25 * rt.z)), ov = int(floor(tt.y + 0.25 * rt.z));
       u = int(lim & 255u) + ((fl & 1024u) != 0 ? -ou : ou);
       v = int((lim >> 8) & 255u) + ((fl & 2048u) != 0 ? -ov : ov);
+      fu = saturate(tt.x - float(ou) + 0.5 * rt.z); fv = saturate(tt.y - float(ov) + 0.5 * rt.z);
+      if ((fl & 1024u) != 0) fu = 1.0 - fu;
+      if ((fl & 2048u) != 0) fv = 1.0 - fv;
     } else {
       u = clamp(int(floor(tt.x + rt.w)), int(lim & 255u), int((lim >> 16) & 255u));
       v = clamp(int(floor(tt.y + rt.w)), int((lim >> 8) & 255u), int(lim >> 24));
+      fu = frac(tt.x + rt.w); fv = frac(tt.y + rt.w);
     }
     uint tp = i.a.y;
     int twmx = int((tp >> 8) & 31u), twmy = int((tp >> 13) & 31u), twox = int((tp >> 18) & 31u), twoy = int((tp >> 23) & 31u);
@@ -259,7 +267,16 @@ O shade(P i) {
     if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }
     else if (depth == 1u) { uint w = V(tpx + (u >> 1), tpy + v); t = V(cx + int((w >> ((u & 1) * 8)) & 255u), cy); }
     else t = V(tpx + u, tpy + v);
-    if (t == 0u) discard;
+    /* replacement: the texel position inside the block -> the same spot of its picture in the atlas (gpu_d3d11.c) */
+    if (rep) {
+      uint id = i.r.x & 0xFFFFu; float kk = depth == 0u ? 4.0 : depth == 1u ? 2.0 : 1.0;
+      float rx = float(i.r.y & 1023u), ry = float((i.r.y >> 10) & 511u), rh = float((i.r.y >> 19) & 1023u), rw = float(i.r.x >> 16);
+      float2 n = float2((float(tpx) + (float(u) + fu) / kk - rx) / rw, (float(tpy + v) + fv - ry) / rh);
+      float4 ra = rb[id * 2u], rq = rb[id * 2u + 1u];
+      float2 uv = clamp(ra.xy + saturate(n) * ra.zw, ra.xy + rq.yz, ra.xy + ra.zw - rq.yz);
+      rc = ta.SampleLevel(tsl, float3(uv, rq.x), 0);
+      if (rc.a < 0.5) discard;
+    } else if (t == 0u) discard;
     else if (an > 1u && (fl & 512u) == 0u) {
       float3 acc = float3(0, 0, 0); float n = 0;
       [loop] for (uint k = 0; k < an; k++) {
@@ -289,7 +306,8 @@ O shade(P i) {
   if (cfg.y == 1u && semi) discard;
   if (cfg.y == 2u && !semi) discard;
   o.c = C15(px);
-  if ((fl & 16384u) != 0 && (fl & 8u) == 0) o.c.rgb = saturate(fc / 248.0);
+  if (rep) { float3 c8 = rc.rgb * 255.0; o.c.rgb = saturate(((fl & 8u) != 0 ? c8 : c8 * i.c.rgb / 128.0) / 248.0); }
+  else if ((fl & 16384u) != 0 && (fl & 8u) == 0) o.c.rgb = saturate(fc / 248.0);
   if (cfg.y == 0u && semi) {
     uint m = (fl >> 5) & 3u;
     if (m == 0u) { o.c.rgb *= 0.5; o.f = float4(0.5, 0.5, 0.5, 0.5); }

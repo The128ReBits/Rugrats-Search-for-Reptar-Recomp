@@ -17,26 +17,36 @@
    cache), the pack entry is found (exact palette first), and the vertex gets the record id + block rect. The pixel
    shader maps the texel position inside the block onto the record's rect in a texture atlas (Texture2DArray of
    4096x4096 RGBA8 slices, shelf packed, never evicted) and samples it bilinear. Blocks inside the current drawing
-   area are never replaced (render-to-texture). CPU renderer: no replacements. PNGs are decoded with Windows' WIC
-   (no image library in the repo) the first time they are drawn.
+   area are never replaced (render-to-texture). CPU renderer: no replacements. PNGs are decoded the first time they
+   are drawn, with Windows' WIC (D3D11 builds) or SDL's own PNG reader (SDL_GPU builds; no image library in the
+   repo).
+
+   Renderers: D3D11 (gpu_d3d11.c, the atlas code at the end of this file) and SDL_GPU (gpu_sdl.c, which owns the
+   atlas texture and record buffer there). Both draw with the same record layout; the backend is texb_grow (atlas
+   to n slices, keeping the old ones) and texb_put (one RGBA8 rect into a slice); tex_recs hands SDL_GPU the
+   records after a change.
 
    Dump mode (F1 Game > "Dump textures", ini [textures] dump, RUGRATS_TEXDUMP=1): each texture drawn with a palette
    not dumped yet is written once to textures_dump\ next to the exe under its pack name (15-bit: <hash>.png;
    4/8-bit: <hash>-<palette>.png, palette applied). Colours are the PS1's 5-bit values x 8 (0..248), so an unedited
    dump used as a pack looks exactly like the original. */
 #include "plat.h"
-#ifdef PLAT_D3D11   /* else gpu_none.c stands in (CPU renderer only) */
+#if defined(PLAT_D3D11) || defined(PLAT_SDLGPU)   /* else gpu_none.c stands in (CPU renderer only) */
+#ifdef PLAT_D3D11
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
 #include <wincodec.h>
 #include <d3d11.h>
+#include "present_d3d11.h"
+#else
+#include <SDL3/SDL.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "hw.h"
 #include "gpu_d3d11.h"
-#include "present_d3d11.h"
 #include "savestate.h"
 #include "plat.h"
 
@@ -157,6 +167,11 @@ void tex_init(int dump) {
 void tex_set_dump(int on) { dump_on = on; if (on) rt_logf("textures: dump mode on -> %s\n", dump_dir); }
 int tex_count(void) { return n_ent; }
 
+/* atlas backend (D3D11: below; SDL_GPU: gpu_sdl.c) */
+int texb_grow(int n);
+int texb_put(int sl, int x, int y, int w, int h, const uint8_t *rgba);
+
+#ifdef PLAT_D3D11
 /* ---- WIC (PNG read / write) ---- */
 static IWICImagingFactory *wic;
 static int wic_init(void) {
@@ -219,41 +234,79 @@ static int png_save(const char *path, const uint8_t *bgra, UINT w, UINT h) {
     if (st) IWICStream_Release(st);
     return ok;
 }
+#else
+/* ---- SDL (PNG read / write): RGBA bytes in, BGRA bytes out, as the WIC pair above ---- */
+typedef unsigned int UINT;
+static uint8_t *png_load(const char *path, UINT *w, UINT *h) {
+    SDL_Surface *s = SDL_LoadPNG(path), *c = NULL;
+    uint8_t *buf = NULL;
+    if (s && (c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ABGR8888)) && c->w > 0 && c->h > 0 && c->w <= 4096 && c->h <= 4096 &&
+        (buf = malloc((size_t)c->w * c->h * 4)) != NULL) {
+        for (int y = 0; y < c->h; y++) memcpy(buf + (size_t)y * c->w * 4, (const uint8_t *)c->pixels + (size_t)y * c->pitch, (size_t)c->w * 4);
+        *w = (UINT)c->w; *h = (UINT)c->h;
+    }
+    SDL_DestroySurface(c);
+    SDL_DestroySurface(s);
+    return buf;
+}
+static int png_save(const char *path, const uint8_t *bgra, UINT w, UINT h) {
+    SDL_Surface *s = SDL_CreateSurfaceFrom((int)w, (int)h, SDL_PIXELFORMAT_ARGB8888, (void *)bgra, (int)w * 4);   /* B G R A bytes */
+    int ok = s && SDL_SavePNG(s, path);
+    SDL_DestroySurface(s);
+    return ok;
+}
+#endif
 
 /* ---- atlas + records (GPU) ---- */
 #define ATLAS 4096
 #define SLICES_MAX 8
 #define REC_MAX 4096
-static ID3D11Texture2D *atlas;
-static ID3D11ShaderResourceView *atlas_srv;
 static int slices;
 static struct { int x, y, h; } shelf[SLICES_MAX];   /* open shelf per slice: cursor x, its top, its height */
 static float recs[REC_MAX * 2][4];                  /* per record: atlas rect (normalized), {slice, half texel} */
 static int n_rec = 1;                               /* 0 = no replacement */
+static int rec_dirty, atlas_full_logged;
+
+/* SDL_GPU (gpu_sdl.c, before its draws): the records when they changed since the last call, else NULL */
+const float *tex_recs(size_t *size) {
+    if (n_rec <= 1 || !rec_dirty || !slices) return NULL;
+    rec_dirty = 0;
+    *size = sizeof recs;
+    return &recs[0][0];
+}
+
+static int atlas_grow(void) {
+    if (slices >= SLICES_MAX || !texb_grow(slices + 1)) return 0;
+    shelf[slices].x = shelf[slices].y = shelf[slices].h = 0;
+    slices++;
+    rt_logf("textures: atlas now %d slice%s of %dx%d\n", slices, slices == 1 ? "" : "s", ATLAS, ATLAS);
+    return 1;
+}
+
+#ifdef PLAT_D3D11
+static ID3D11Texture2D *atlas;
+static ID3D11ShaderResourceView *atlas_srv;
 static ID3D11Buffer *rec_buf;
 static ID3D11ShaderResourceView *rec_srv;
 static ID3D11SamplerState *samp;
-static int rec_dirty, atlas_full_logged;
-
-static int atlas_grow(void) {
+/* atlas of n slices (one more than now), the old slices copied over */
+int texb_grow(int n) {
     ID3D11Device *dev = d3d_device();
     ID3D11DeviceContext *ctx = d3d_context();
-    if (!dev || !ctx || slices >= SLICES_MAX) return 0;
+    if (!dev || !ctx) return 0;
     D3D11_TEXTURE2D_DESC t = { 0 };
-    t.Width = t.Height = ATLAS; t.MipLevels = 1; t.ArraySize = (UINT)slices + 1;
+    t.Width = t.Height = ATLAS; t.MipLevels = 1; t.ArraySize = (UINT)n;
     t.Format = DXGI_FORMAT_R8G8B8A8_UNORM; t.SampleDesc.Count = 1;
     t.Usage = D3D11_USAGE_DEFAULT; t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     ID3D11Texture2D *nt = NULL;
     ID3D11ShaderResourceView *ns = NULL;
     if (FAILED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &nt))) return 0;
     if (FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)nt, NULL, &ns))) { ID3D11Texture2D_Release(nt); return 0; }
-    for (int s = 0; s < slices; s++)
+    for (int s = 0; s < n - 1; s++)
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)nt, (UINT)s, 0, 0, 0, (ID3D11Resource *)atlas, (UINT)s, NULL);
     if (atlas_srv) ID3D11ShaderResourceView_Release(atlas_srv);
     if (atlas) ID3D11Texture2D_Release(atlas);
     atlas = nt; atlas_srv = ns;
-    shelf[slices].x = shelf[slices].y = shelf[slices].h = 0;
-    slices++;
     if (!samp) {
         D3D11_SAMPLER_DESC sd = { 0 };
         sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -270,9 +323,25 @@ static int atlas_grow(void) {
         vd.Buffer.NumElements = REC_MAX * 2;
         if (rec_buf) ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)rec_buf, &vd, &rec_srv);
     }
-    rt_logf("textures: atlas now %d slice%s of %dx%d\n", slices, slices == 1 ? "" : "s", ATLAS, ATLAS);
     return samp && rec_srv;
 }
+int texb_put(int sl, int x, int y, int w, int h, const uint8_t *rgba) {
+    D3D11_BOX box = { (UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1 };
+    ID3D11DeviceContext_UpdateSubresource(d3d_context(), (ID3D11Resource *)atlas, (UINT)sl, &box, rgba, (UINT)w * 4, 0);
+    return 1;
+}
+
+/* gpu_d3d11.c hw_flush: before the draws */
+void tex_bind(void *context) {
+    ID3D11DeviceContext *ctx = context;
+    if (n_rec <= 1 || !atlas_srv || !rec_srv) return;
+    if (rec_dirty) { ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)rec_buf, 0, NULL, recs, 0, 0); rec_dirty = 0; }
+    ID3D11ShaderResourceView *v[2] = { atlas_srv, rec_srv };
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 2, v);
+    ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &samp);
+}
+#endif
+
 static int atlas_alloc(int w, int h, int *sl, int *x, int *y) {
     w += 2; h += 2;   /* 1 px border: bilinear never reaches a neighbour */
     for (int pass = 0; pass < 2; pass++) {
@@ -313,8 +382,7 @@ static void load_entry(Entry *e) {
         memcpy(d, d + 4, 4);
         memcpy(d + (size_t)(w + 1) * 4, d + (size_t)w * 4, 4);
     }
-    D3D11_BOX box = { (UINT)x - 1, (UINT)y - 1, 0, (UINT)x + w + 1, (UINT)y + h + 1, 1 };
-    ID3D11DeviceContext_UpdateSubresource(d3d_context(), (ID3D11Resource *)atlas, (UINT)sl, &box, b, (w + 2) * 4, 0);
+    texb_put(sl, x - 1, y - 1, (int)w + 2, (int)h + 2, b);
     free(b);
     free(px);
     int r = n_rec++;
@@ -323,17 +391,7 @@ static void load_entry(Entry *e) {
     recs[r * 2 + 1][0] = (float)sl; recs[r * 2 + 1][1] = 0.5f / ATLAS; recs[r * 2 + 1][2] = 0.5f / ATLAS; recs[r * 2 + 1][3] = 0;
     rec_dirty = 1;
     e->rec = r;
-    rt_logf("textures: loaded %s (%ux%u) -> atlas slice %d\n", strrchr(e->path, '\\') ? strrchr(e->path, '\\') + 1 : e->path, w, h, sl);
-}
-
-/* gpu_d3d11.c hw_flush: before the draws */
-void tex_bind(void *context) {
-    ID3D11DeviceContext *ctx = context;
-    if (n_rec <= 1 || !atlas_srv || !rec_srv) return;
-    if (rec_dirty) { ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)rec_buf, 0, NULL, recs, 0, 0); rec_dirty = 0; }
-    ID3D11ShaderResourceView *v[2] = { atlas_srv, rec_srv };
-    ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 2, v);
-    ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &samp);
+    rt_logf("textures: loaded %s (%ux%u) -> atlas slice %d\n", strrchr(e->path, PLAT_SEPC) ? strrchr(e->path, PLAT_SEPC) + 1 : e->path, w, h, sl);
 }
 
 /* ---- VRAM change tracking: a generation counter per 16x16-word cell, bumped by uploads, fills, copies ---- */
@@ -483,4 +541,4 @@ void tex_tag(HwVert *t, int dx0, int dy0, int dx1, int dy1) {
 
 /* save states: VRAM is replaced wholesale on load, so every cached hash is stale */
 void tex_state(StateIO *s) { if (st_loading(s)) epoch++; }
-#endif /* PLAT_D3D11 */
+#endif /* PLAT_D3D11 || PLAT_SDLGPU */

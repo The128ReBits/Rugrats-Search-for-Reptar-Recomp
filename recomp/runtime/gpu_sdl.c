@@ -17,7 +17,9 @@
    textures in shaders, which gpu_d3d11.c's MSAA needs for oz, VRAM copies and its resolve): rt / dtex / otex are made
    F times the scale (msaa 2 / 4 -> F 2, 8 -> F 3; lower when the GPU refuses the size) and drawn as scale s * F;
    rt1 (scale s) gets the F x F average (ps_res, linear light, like gpu_d3d11.c's resolve) for present and readback.
-   Not here: occlusion boxes (SDL_GPU has no occlusion queries: never "hidden"), texture packs. hw_present draws the target straight to the window through the host's SDL GPU renderer (an SDL_Texture
+   Texture packs: texpack.c (shared with D3D11) tags the triangles and loads the pictures; the atlas (2D array,
+   texb_grow / texb_put) and the record buffer (tex_recs) live here.
+   Not here: occlusion boxes (SDL_GPU has no occlusion queries: never "hidden"). hw_present draws the target straight to the window through the host's SDL GPU renderer (an SDL_Texture
    wrapping the target, no copy to the CPU). gpu_d3d11.c with RUGRATS_OCCL=0 RUGRATS_MSAA=1 draws the same frames. */
 #include "plat.h"
 #ifdef PLAT_SDLGPU
@@ -80,7 +82,14 @@ static SDL_GPUGraphicsPipeline *pipe_res;
    ar / fx are shown 1:1 by the host's renderer through their SDL_Textures */
 static SDL_GPUShader *vs_p, *fs_area, *fs_fxaa;
 static SDL_GPUGraphicsPipeline *pipe_area, *pipe_fxaa;
-static SDL_GPUSampler *lsamp;                                 /* linear (FXAA reads between texels) */
+static SDL_GPUSampler *lsamp;                                 /* linear (FXAA, texture pack atlas) */
+/* texture packs (texpack.c): atlas = 2D array of 4096 x 4096 RGBA8 slices, recbuf = its records (2 float4 each) */
+#define TEX_ATLAS 4096
+#define TEX_RECS_SIZE (4096 * 2 * 16)
+static SDL_GPUTexture *atlas, *adummy;
+static SDL_GPUBuffer *recbuf;
+static int atlas_n;
+const float *tex_recs(size_t *size);
 static SDL_GPUTexture *fx, *ar;
 static SDL_Texture *fx_ptex, *ar_ptex;
 static int fx_w, fx_h, ar_w, ar_h;
@@ -94,17 +103,66 @@ static int nruns, nsegs;
 static int rd_x0 = 1 << 30, rd_y0, rd_x1 = -1, rd_y1;
 static int dirty_y0 = 0, dirty_y1 = 511;
 
-static SDL_GPUShader *make_shader(const char *entry, const unsigned char *code, size_t len, int frag, int nbuf) {
+static SDL_GPUShader *make_shader(const char *entry, const unsigned char *code, size_t len, int frag, int nsamp, int nbuf) {
     SDL_GPUShaderCreateInfo i = { 0 };
     i.code_size = len; i.code = code; i.entrypoint = entry;
     i.format = SDL_GPU_SHADERFORMAT_SPIRV;
     i.stage = frag ? SDL_GPU_SHADERSTAGE_FRAGMENT : SDL_GPU_SHADERSTAGE_VERTEX;
-    i.num_samplers = frag ? 1 : 0;          /* oz (combined image sampler, set 2 binding 0) */
-    i.num_storage_buffers = (Uint32)nbuf;   /* native VRAM (set 2 binding 1) */
+    i.num_samplers = (Uint32)nsamp;         /* main shaders: oz, texture pack atlas (set 2 bindings 0, 1) */
+    i.num_storage_buffers = (Uint32)nbuf;   /* main shaders: native VRAM, texture pack records (bindings 2, 3) */
     i.num_uniform_buffers = 1;
     SDL_GPUShader *s = SDL_CreateGPUShader(dev, &i);
     if (!s) rt_logf("sdlgpu: shader %s: %s\n", entry, SDL_GetError());
     return s;
+}
+
+/* texpack.c backend: the atlas becomes n slices (the old ones copied over) */
+int texb_grow(int n) {
+    if (!dev || inited <= 0) return 0;
+    SDL_GPUTextureCreateInfo t = { 0 };
+    t.type = SDL_GPU_TEXTURETYPE_2D_ARRAY; t.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    t.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    t.width = t.height = TEX_ATLAS; t.layer_count_or_depth = (Uint32)n; t.num_levels = 1;
+    t.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture *nt = SDL_CreateGPUTexture(dev, &t);
+    if (!nt) { rt_logf("sdlgpu: no texture atlas of %d slices (%s)\n", n, SDL_GetError()); return 0; }
+    if (atlas) {
+        SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
+        if (!cb) { SDL_ReleaseGPUTexture(dev, nt); return 0; }
+        SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
+        for (int s = 0; s < atlas_n && s < n; s++) {
+            SDL_GPUTextureLocation a = { atlas, 0, (Uint32)s, 0, 0, 0 }, b = { nt, 0, (Uint32)s, 0, 0, 0 };
+            SDL_CopyGPUTextureToTexture(cp, &a, &b, TEX_ATLAS, TEX_ATLAS, 1, false);
+        }
+        SDL_EndGPUCopyPass(cp);
+        SDL_SubmitGPUCommandBuffer(cb);
+        SDL_ReleaseGPUTexture(dev, atlas);   /* freed by SDL once the GPU is done with it */
+    }
+    atlas = nt; atlas_n = n;
+    return 1;
+}
+/* texpack.c backend: an RGBA8 rect (pitch w * 4) into slice sl at x, y */
+int texb_put(int sl, int x, int y, int w, int h, const uint8_t *rgba) {
+    if (!atlas || w <= 0 || h <= 0) return 0;
+    SDL_GPUTransferBufferCreateInfo ti = { 0 };
+    ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD; ti.size = (Uint32)w * (Uint32)h * 4u;
+    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &ti);
+    if (!tb) return 0;
+    uint8_t *m = SDL_MapGPUTransferBuffer(dev, tb, false);
+    if (!m) { SDL_ReleaseGPUTransferBuffer(dev, tb); return 0; }
+    memcpy(m, rgba, ti.size);
+    SDL_UnmapGPUTransferBuffer(dev, tb);
+    SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
+    if (cb) {
+        SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
+        SDL_GPUTextureTransferInfo src = { tb, 0, (Uint32)w, (Uint32)h };
+        SDL_GPUTextureRegion dst = { atlas, 0, (Uint32)sl, (Uint32)x, (Uint32)y, 0, (Uint32)w, (Uint32)h, 1 };
+        SDL_UploadToGPUTexture(cp, &src, &dst, false);
+        SDL_EndGPUCopyPass(cp);
+        SDL_SubmitGPUCommandBuffer(cb);
+    }
+    SDL_ReleaseGPUTransferBuffer(dev, tb);   /* freed by SDL after the upload */
+    return cb != NULL;
 }
 
 static int init_shared(void) {
@@ -116,13 +174,13 @@ static int init_shared(void) {
         rt_logf("sdlgpu: driver %s takes no SPIR-V shaders\n", SDL_GetGPUDeviceDriver(dev));
         return 0;
     }
-    vs = make_shader("vs_main", spv_vs_main, spv_vs_main_len, 0, 0);
-    for (int k = 0; k < NSH; k++) fs[k] = make_shader(sh_src[k].name, sh_src[k].code, sh_src[k].len, 1, 1);
-    vs_r = make_shader("vs_res", spv_vs_res, spv_vs_res_len, 0, 0);
-    fs_r = make_shader("ps_res", spv_ps_res, spv_ps_res_len, 1, 0);
-    vs_p = make_shader("vs_pres", spv_vs_pres, spv_vs_pres_len, 0, 0);
-    fs_area = make_shader("ps_area", spv_ps_area, spv_ps_area_len, 1, 0);
-    fs_fxaa = make_shader("ps_fxaa", spv_ps_fxaa, spv_ps_fxaa_len, 1, 0);
+    vs = make_shader("vs_main", spv_vs_main, spv_vs_main_len, 0, 0, 0);
+    for (int k = 0; k < NSH; k++) fs[k] = make_shader(sh_src[k].name, sh_src[k].code, sh_src[k].len, 1, 2, 2);
+    vs_r = make_shader("vs_res", spv_vs_res, spv_vs_res_len, 0, 0, 0);
+    fs_r = make_shader("ps_res", spv_ps_res, spv_ps_res_len, 1, 1, 0);
+    vs_p = make_shader("vs_pres", spv_vs_pres, spv_vs_pres_len, 0, 0, 0);
+    fs_area = make_shader("ps_area", spv_ps_area, spv_ps_area_len, 1, 1, 0);
+    fs_fxaa = make_shader("ps_fxaa", spv_ps_fxaa, spv_ps_fxaa_len, 1, 1, 0);
     SDL_GPUSamplerCreateInfo sc = { 0 };
     sc.min_filter = sc.mag_filter = SDL_GPU_FILTER_NEAREST;
     sc.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
@@ -147,13 +205,18 @@ static int init_shared(void) {
     vbuf = SDL_CreateGPUBuffer(dev, &b);
     b.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ; b.size = sizeof vram;
     vrbuf = SDL_CreateGPUBuffer(dev, &b);
+    b.size = TEX_RECS_SIZE;
+    recbuf = SDL_CreateGPUBuffer(dev, &b);
+    tc.type = SDL_GPU_TEXTURETYPE_2D_ARRAY; tc.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tc.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    adummy = SDL_CreateGPUTexture(dev, &tc);   /* bound while no pack picture is loaded (never sampled then) */
     SDL_GPUTransferBufferCreateInfo t = { 0 };
     t.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD; t.size = VB_MAX * sizeof(HwVert);
     vup = SDL_CreateGPUTransferBuffer(dev, &t);
     t.size = sizeof vram;
     vrup = SDL_CreateGPUTransferBuffer(dev, &t);
     verts = malloc(VB_MAX * sizeof(HwVert));
-    if (!vs || !fs[SH_MAIN] || !fs[SH_TEST] || !fs[SH_H] || !osamp || !odummy || !vbuf || !vrbuf || !vup || !vrup || !verts) {
+    if (!vs || !fs[SH_MAIN] || !fs[SH_TEST] || !fs[SH_H] || !osamp || !lsamp || !odummy || !adummy || !recbuf || !vbuf || !vrbuf || !vup || !vrup || !verts) {
         rt_logf("sdlgpu: setup failed (%s)\n", SDL_GetError());
         return 0;
     }
@@ -456,9 +519,9 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
     memcpy(verts + nverts, v, (size_t)n * sizeof *v);
     int semi = 0;
     for (int k = 0; k < n; k++) {
-        verts[nverts + k].rep = verts[nverts + k].rrect = 0;   /* no texture packs here */
         semi |= (v[k].flags & HWF_SEMI) != 0;
     }
+    for (int t = 0; t + 3 <= n; t += 3) tex_tag(verts + nverts + t, cx0, cy0, cx1, cy1);   /* texture packs; also clears rep for all */
     if (join) {
         runs[K].n += n;
         runs[K].semi |= semi;
@@ -541,7 +604,26 @@ void hw_flush(void) {
         SDL_GPUBufferRegion dr = { vbuf, 0, (Uint32)nverts * (Uint32)sizeof(HwVert) };
         SDL_UploadToGPUBuffer(cp, &src, &dr, false);
     }
+    {   /* texture pack records, when texpack.c added some */
+        size_t rsz = 0;
+        const float *r = tex_recs(&rsz);
+        if (r && rsz <= TEX_RECS_SIZE) {
+            SDL_GPUTransferBufferCreateInfo ti = { 0 };
+            ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD; ti.size = (Uint32)rsz;
+            SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &ti);
+            uint8_t *m = tb ? SDL_MapGPUTransferBuffer(dev, tb, false) : NULL;
+            if (m) {
+                memcpy(m, r, rsz);
+                SDL_UnmapGPUTransferBuffer(dev, tb);
+                SDL_GPUTransferBufferLocation src = { tb, 0 };
+                SDL_GPUBufferRegion dr = { recbuf, 0, (Uint32)rsz };
+                SDL_UploadToGPUBuffer(cp, &src, &dr, false);
+            }
+            if (tb) SDL_ReleaseGPUTransferBuffer(dev, tb);
+        }
+    }
     SDL_EndGPUCopyPass(cp);
+    SDL_GPUBuffer *const fbufs[2] = { vrbuf, recbuf };
 
     /* render passes: colour (rt) or object depth (oz); oz is read (t1 in D3D11) only while colour is drawn */
     SDL_GPURenderPass *rp = NULL;
@@ -558,9 +640,9 @@ void hw_flush(void) {
         d_.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE; d_.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE; \
         rp = SDL_BeginGPURenderPass(cb, &c_, 1, dtex ? &d_ : NULL); \
         SDL_BindGPUVertexBuffers(rp, 0, &vbb, 1); \
-        SDL_GPUTextureSamplerBinding sb_ = { !(z) && otex ? otex : odummy, osamp }; \
-        SDL_BindGPUFragmentSamplers(rp, 0, &sb_, 1); \
-        SDL_BindGPUFragmentStorageBuffers(rp, 0, &vrbuf, 1); \
+        SDL_GPUTextureSamplerBinding sb_[2] = { { !(z) && otex ? otex : odummy, osamp }, { atlas ? atlas : adummy, lsamp } }; \
+        SDL_BindGPUFragmentSamplers(rp, 0, sb_, 2); \
+        SDL_BindGPUFragmentStorageBuffers(rp, 0, fbufs, 2); \
         SDL_SetGPUViewport(rp, &vp); \
         set_pass(cb, last_pass, last_af); \
         bound = NULL; on_oz = (z); } } while (0)

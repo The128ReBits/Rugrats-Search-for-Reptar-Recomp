@@ -2,17 +2,16 @@
    gpu_d3d11.c and texpack.c give the rest of the runtime, as stubs. hw_begin says "not available", so gpu.c draws
    with the CPU renderer (gpu_set_scale) and never calls the other hw_* functions; texture packs need the GPU
    renderer, so a pack folder counts 0 textures and dump mode does nothing. A portable GPU renderer (SDL_GPU or
-   OpenGL ES) would replace this file. Compiles to nothing when PLAT_D3D11 is set (plat.h); with PLAT_SDLGPU
-   (build.py --sdlgpu) gpu_sdl.c gives the hw_* part and only the texture pack stubs here are used. */
+   OpenGL ES) would replace this file. Compiles to nothing when PLAT_D3D11 is set (plat.h) or PLAT_SDLGPU (build.py
+   --sdlgpu: gpu_sdl.c gives the hw_* part, texpack.c the texture packs). */
 #include "plat.h"
-#ifndef PLAT_D3D11
+#if !defined(PLAT_D3D11) && !defined(PLAT_SDLGPU)
 #include <stddef.h>
 #include "hw.h"
 #include "gpu_d3d11.h"
 #include "savestate.h"
 
 /* ---- gpu_d3d11.c ---- */
-#ifndef PLAT_SDLGPU
 int hw_begin(int s) { (void)s; return 0; }
 void hw_end(void) {}
 int hw_scale(void) { return 0; }
@@ -38,7 +37,6 @@ int hw_occl_hidden(uint32_t id, int hold) { (void)id; (void)hold; return 0; }
 int hw_occl_seen(uint32_t id, int age) { (void)id; (void)age; return 0; }
 void hw_occl_reset(void) {}
 double hw_gpu_ms(void) { return 0; }
-#endif /* PLAT_SDLGPU */
 
 /* ---- texpack.c ---- */
 int tex_add_folder(const char *dir) {
