@@ -2,7 +2,7 @@
    test mode, with no Windows calls, as the first step toward Linux / macOS / Android builds. host_win32.c stays the
    default Windows host. Not here yet (2026-12-13): the F1 menu and its Control Bindings editor, the on-screen fps
    counter and save messages (shown in the window title instead), the D3D11 renderer (builds with --sdlgpu have the
-   SDL_GPU renderer, gpu_sdl.c, shown through a readback for now; others the CPU renderer only), the automatic frame-rate limiter, bench mode and most RUGRATS_* test scripts (RUGRATS_TEST, _INPUT, _SCRIPT, _STATE,
+   SDL_GPU renderer, gpu_sdl.c, drawn straight to the window; others the CPU renderer only), the automatic frame-rate limiter, bench mode and most RUGRATS_* test scripts (RUGRATS_TEST, _INPUT, _SCRIPT, _STATE,
    _TESTBTN, _SHOTFROM and _PACED work). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -34,6 +34,11 @@ static SDL_Window *win;
 static SDL_Renderer *ren;
 static SDL_GPUDevice *gdev;   /* --sdlgpu with the GPU renderer on: the device the window's renderer and gpu_sdl.c share */
 void *host_gpu_device(void) { return gdev; }
+void *host_gpu_renderer(void) { return gdev ? ren : NULL; }
+void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off);
+const uint16_t *gpu_present_hr(int *x, int *y, int *w, int *h, int *late);
+void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear);
+static int fb_fresh;   /* fb holds this frame (else host_frame_rgb32 before a test shot) */
 static SDL_Texture *tex;
 static int tex_w, tex_h;
 static uint32_t *fb;
@@ -469,29 +474,69 @@ static int want_vsync(void) {
     return abs(display_hz - PRESENT_FPS) <= 1;
 }
 
+/* the letterboxed picture rect in a cw x ch window */
+static SDL_FRect frame_dst(int cw, int ch) {
+    double aspect = opt.widescreen && !frame_43() ? 16.0 / 9.0 : 4.0 / 3.0;
+    float w = (float)cw, h = (float)(cw / aspect);
+    if (h > ch) { h = (float)ch; w = (float)(ch * aspect); }
+    SDL_FRect dst = { (cw - w) / 2, (ch - h) / 2, w, h };
+    return dst;
+}
+
+/* debug: RUGRATS_SHOTWIN=1 (test mode) also saves what goes to the window as shots/wNNNNN.bmp, read back from the
+   renderer before the present (checks the direct GPU path) */
+static void win_shot(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("RUGRATS_SHOTWIN") != NULL;
+    if (!on || !test_frames || (frame_no + 1) % test_every) return;
+    SDL_Surface *sf = SDL_RenderReadPixels(ren, NULL);
+    if (!sf) return;
+    char p[1200];
+    snprintf(p, sizeof p, "%s" SEP "shots", base_dir);
+    SDL_CreateDirectory(p);
+    snprintf(p, sizeof p, "%s" SEP "shots" SEP "w%05d.bmp", base_dir, frame_no + 1);
+    SDL_SaveBMP(sf, p);
+    SDL_DestroySurface(sf);
+}
+
 static void show(void) {
+    int cw = 0, ch = 0;
+    SDL_GetCurrentRenderOutputSize(ren, &cw, &ch);
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    SDL_FRect dst = frame_dst(cw, ch);
+    fb_fresh = 0;
+    {   /* GPU renderer (gpu_sdl.c): its target goes to the window as is, no copy to the CPU (host_win32.c direct_frame) */
+        int vx, vy, vw, vh, is24, off, late;
+        gpu_display(&vx, &vy, &vw, &vh, &is24, &off);
+        if (gdev && gpu_hw_on() && !is24 && !off) {
+            if (vw > 640) vw = 640;
+            if (vh > 480) vh = 480;
+            if (!gpu_present_hr(&vx, &vy, &vw, &vh, &late)) {
+                hw_present(vx, vy, vw, vh, (int)dst.x, (int)dst.y, (int)dst.w, (int)dst.h, opt.smooth | ((opt.aa & 3) << 1), 0, 0);
+                win_shot();
+                SDL_RenderPresent(ren);
+                return;
+            }
+        }
+    }
     host_frame_rgb32(&fb, &fb_cap, &fb_w, &fb_h);
+    fb_fresh = 1;
     if (!tex || tex_w != fb_w || tex_h != fb_h) {
         if (tex) SDL_DestroyTexture(tex);
         tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, fb_w, fb_h);
         tex_w = fb_w; tex_h = fb_h;
     }
-    if (!tex) return;
+    if (!tex) { SDL_RenderPresent(ren); return; }
     SDL_SetTextureScaleMode(tex, opt.smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     SDL_UpdateTexture(tex, NULL, fb, fb_w * 4);
-    int cw = 0, ch = 0;
-    SDL_GetCurrentRenderOutputSize(ren, &cw, &ch);
-    double aspect = opt.widescreen && !frame_43() ? 16.0 / 9.0 : 4.0 / 3.0;
-    float w = (float)cw, h = (float)(cw / aspect);
-    if (h > ch) { h = (float)ch; w = (float)(ch * aspect); }
-    SDL_FRect dst = { (cw - w) / 2, (ch - h) / 2, w, h };
-    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-    SDL_RenderClear(ren);
     SDL_RenderTexture(ren, tex, NULL, &dst);
+    win_shot();
     SDL_RenderPresent(ren);
 }
 
 static void write_bmp(const char *path) {
+    if (!fb_fresh) { host_frame_rgb32(&fb, &fb_cap, &fb_w, &fb_h); fb_fresh = 1; }   /* direct GPU frame: read it back */
     SDL_Surface *s = SDL_CreateSurfaceFrom(fb_w, fb_h, SDL_PIXELFORMAT_XRGB8888, fb, fb_w * 4);
     if (!s) return;
     SDL_SaveBMP(s, path);

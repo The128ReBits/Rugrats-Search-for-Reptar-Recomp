@@ -11,7 +11,8 @@
    mask (alpha only, no blend); a run without any is one plain draw. Mode 2 (subtract) is drawn as in gpu_d3d11.c.
 
    First version (2026-12-13): no object depth (oz: object sort fix, room over object), no early-Z, no occlusion
-   boxes, no MSAA, no texture packs; hw_present only flushes (host_sdl.c shows the picture through hw_readback).
+   boxes, no MSAA, no texture packs. hw_present draws the target straight to the window through the host's SDL GPU
+   renderer (an SDL_Texture wrapping the target, no copy to the CPU).
    gpu_d3d11.c with RUGRATS_OBJSORT=0 RUGRATS_EARLYZ=0 RUGRATS_MSAA=1 draws the same frames. */
 #include "plat.h"
 #ifdef PLAT_SDLGPU
@@ -24,6 +25,7 @@
 
 void rt_logf(const char *fmt, ...);
 void *host_gpu_device(void);   /* host_sdl.c: the SDL_GPUDevice the window's renderer uses, NULL = none */
+void *host_gpu_renderer(void); /* host_sdl.c: that SDL_Renderer (hw_present draws with it) */
 extern uint16_t vram[512 * 1024];
 int gpu_msaa(void);
 int gpu_room_test(void);
@@ -50,6 +52,7 @@ static uint32_t down_size;
 static SDL_GPUTexture *rt, *dtex, *scratch;                   /* hi-res VRAM, depth, copy scratch */
 static int scratch_w, scratch_h;
 static uint16_t *rb_buf;
+static SDL_Texture *ptex;                                     /* the target as a texture of the host's renderer */
 static int S, W, H, ns_req = 1, inited;
 
 #define VB_MAX (1 << 18)
@@ -172,6 +175,8 @@ static SDL_GPUGraphicsPipeline *pipe(int sh, int bl, int ds, int bias) {
 }
 
 static void free_target(void) {
+    if (ptex) SDL_DestroyTexture(ptex);
+    ptex = NULL;
     if (rt) SDL_ReleaseGPUTexture(dev, rt);
     if (dtex) SDL_ReleaseGPUTexture(dev, dtex);
     if (scratch) SDL_ReleaseGPUTexture(dev, scratch);
@@ -608,10 +613,39 @@ int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out) {
     return 1;
 }
 
-/* host_sdl.c shows the picture through hw_readback for now; a direct present comes later */
+/* the native display rect sx, sy, w, h of the target into the window rect dx, dy, dw, dh (the host clears and
+   presents around it). smooth: bit 0 = linear, bits 1-2 = anti-aliasing mode (D3D_AA): here the pixel-art scaler
+   (sharp pixels, no uneven widths; the area / FXAA filters of present_d3d11.c are not ported). The target holds
+   5-bit value / 31: colour mod 248 shows 31 as 248 like the PS1 (present_d3d11.c * 248 / 255). sync / tear: the
+   host sets the renderer's VSync. A rect past the VRAM edge is clamped. */
 void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear) {
-    (void)sx; (void)sy; (void)w; (void)h; (void)dx; (void)dy; (void)dw; (void)dh; (void)smooth; (void)sync; (void)tear;
+    (void)sync; (void)tear;
+    if (!S) return;
     hw_flush();
+    SDL_Renderer *ren = (SDL_Renderer *)host_gpu_renderer();
+    if (!ren) return;
+    if (!ptex) {
+        SDL_PropertiesID pr = SDL_CreateProperties();
+        SDL_SetPointerProperty(pr, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, rt);
+        SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_ABGR8888);   /* = R8G8B8A8 */
+        SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+        SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, W);
+        SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, H);
+        ptex = SDL_CreateTextureWithProperties(ren, pr);
+        SDL_DestroyProperties(pr);
+        if (!ptex) { rt_logf("sdlgpu: no present texture (%s)\n", SDL_GetError()); return; }
+        SDL_SetTextureBlendMode(ptex, SDL_BLENDMODE_NONE);   /* alpha is the mask bit */
+        SDL_SetTextureColorMod(ptex, 248, 248, 248);
+    }
+    SDL_SetTextureScaleMode(ptex, (smooth & 1) ? SDL_SCALEMODE_LINEAR : (smooth & 6) ? SDL_SCALEMODE_PIXELART : SDL_SCALEMODE_NEAREST);
+    if (sx < 0) sx = 0;
+    if (sy < 0) sy = 0;
+    if (sx + w > 1024) w = 1024 - sx;
+    if (sy + h > 512) h = 512 - sy;
+    if (w <= 0 || h <= 0) return;
+    SDL_FRect src = { (float)(sx * S), (float)(sy * S), (float)(w * S), (float)(h * S) };
+    SDL_FRect dst = { (float)dx, (float)dy, (float)dw, (float)dh };
+    SDL_RenderTexture(ren, ptex, &src, &dst);
 }
 
 /* occlusion boxes need the early-Z room pass (not here): never hidden, as gpu_d3d11.c without results */
