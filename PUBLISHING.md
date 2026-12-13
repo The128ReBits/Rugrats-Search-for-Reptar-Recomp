@@ -14,7 +14,7 @@ would have to be rewritten and the repo may already be copied). These rules are 
 - save states (`.state`) and memory cards (`.mcd`): they hold the game's RAM (code and data)
 - screenshots, VRAM dumps, recordings, audio/video clips of the game
 - `backup/`, `bench/`, `saves_kept/`, `Rugrats - Test Build/`, `HANDOFF.md` (private dev notes with local paths)
-- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/`, `build_nod3d/`, `build_sdlgpu/`, `build_android/` (like `build/`); `recomp/thirdparty/` also holds the Android NDK and SDL3 source / Android build (not ours)
+- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/`, `build_nod3d/`, `build_sdlgpu/`, `build_android/` (like `build/`); `recomp/thirdparty/` also holds the Android NDK, SDK, JDK and SDL3 source / Android build (not ours) and the APK signing key (`android-keystore/`: private, never share)
 - anything with personal info (names, e-mail, local paths)
 - code copied from other projects without checking its licence (PCSX-Redux is GPL: use as a reference only)
 

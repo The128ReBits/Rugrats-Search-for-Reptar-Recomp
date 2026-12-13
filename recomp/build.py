@@ -16,7 +16,9 @@ which signs with the dxil.dll next to it (--dxc-dxil, else the newest Windows Ki
 --target android cross-compiles for arm64 Android (= --host sdl --plat posix --sdlgpu, Vulkan only) with the NDK's
 clang (--ndk, else the newest recomp/thirdparty/android-ndk/android-ndk-*) against SDL3 built for Android (--sdl,
 else recomp/thirdparty/sdl3-android/arm64-v8a: include/ lib/libSDL3.so) into <out>/libmain.so, the library SDL's
-Java activity loads; packaging it as an APK is separate.
+Java activity loads, then packages <out>/Rugrats.apk (see make_apk) with the Android SDK (--android-sdk, else
+recomp/thirdparty/android-sdk: platforms/android-35, build-tools/<ver>), a JDK (--jdk, else recomp/thirdparty/jdk/jdk-*)
+and SDL's Java code (--sdl-src, else recomp/thirdparty/sdl3-src/SDL3-*). No Gradle.
 """
 import argparse
 import concurrent.futures
@@ -71,6 +73,113 @@ def find_ndk(given):
     if not cands:
         sys.exit("Android NDK not found: unpack it into recomp/thirdparty/android-ndk/ or pass --ndk")
     return os.path.join(root, cands[-1])
+
+
+ANDROID_TARGET = 35   # the platform android.jar the APK compiles against and targets
+APK_PACKAGE = "recomp.rugrats"
+APK_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{APK_PACKAGE}"
+    android:versionCode="1" android:versionName="1.0" android:installLocation="auto">
+  <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true"/>
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+  <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
+  <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+  <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
+  <application android:label="Rugrats" android:allowBackup="false" android:extractNativeLibs="false"
+      android:hardwareAccelerated="true" android:isGame="true" android:appCategory="game"
+      android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:enableOnBackInvokedCallback="false">
+    <activity android:name="org.libsdl.app.SDLActivity" android:label="Rugrats" android:exported="true"
+        android:alwaysRetainTaskState="true" android:launchMode="singleInstance"
+        android:screenOrientation="sensorLandscape" android:preferMinimalPostProcessing="true"
+        android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
+"""
+
+
+def newest(root, prefix=""):
+    cands = sorted(d for d in (os.listdir(root) if os.path.isdir(root) else []) if d.startswith(prefix))
+    return os.path.join(root, cands[-1]) if cands else ""
+
+
+def make_apk(out, a):
+    """Package <out>/libmain.so + libSDL3.so into <out>/Rugrats.apk with the SDK's own tools (no Gradle): SDL's Java
+    activity (from the SDL3 source) is compiled with javac and d8, the manifest linked with aapt2, the libraries
+    stored uncompressed and 16 KB aligned (zipalign -P 16), then signed with a local key made on first use.
+    Returns the APK path, or "" when a tool is missing."""
+    import secrets
+    import zipfile
+    tp = os.path.join(HERE, "thirdparty")
+    sdk = a.android_sdk or os.path.join(tp, "android-sdk")
+    jdk = a.jdk or newest(os.path.join(tp, "jdk"), "jdk-")
+    src = a.sdl_src or newest(os.path.join(tp, "sdl3-src"), "SDL3-")
+    jar = os.path.join(sdk, "platforms", f"android-{ANDROID_TARGET}", "android.jar")
+    bt = newest(os.path.join(sdk, "build-tools"))
+    java_dir = os.path.join(src, "android-project", "app", "src", "main", "java")
+    for what, p in (("android.jar", jar), ("build-tools", bt), ("JDK", jdk), ("SDL3 source Java", java_dir)):
+        if not p or not os.path.exists(p):
+            print(f"APK skipped: no {what} ({p or 'not found'}); pass --android-sdk / --jdk / --sdl-src")
+            return ""
+    exe = ".exe" if os.name == "nt" else ""
+    java, javac, keytool = (os.path.join(jdk, "bin", n + exe) for n in ("java", "javac", "keytool"))
+    work = os.path.join(out, "apk")
+    if os.path.isdir(work):
+        shutil.rmtree(work)
+    cls, dex = os.path.join(work, "classes"), os.path.join(work, "dex")
+    os.makedirs(cls)
+    os.makedirs(dex)
+    lst = os.path.join(work, "sources.txt")
+    with open(lst, "w", encoding="utf-8") as f:
+        f.writelines('"%s"\n' % os.path.join(r, n).replace("\\", "/") for r, _, fs in os.walk(java_dir)
+                     for n in fs if n.endswith(".java"))
+    run([javac, "-source", "8", "-target", "8", "-bootclasspath", jar, "-Xlint:-options", "-nowarn", "-encoding", "UTF-8",
+         "-d", cls, "@" + lst])
+    cjar = os.path.join(work, "classes.jar")
+    with zipfile.ZipFile(cjar, "w") as z:
+        for r, _, fs in os.walk(cls):
+            for f in fs:
+                z.write(os.path.join(r, f), os.path.relpath(os.path.join(r, f), cls).replace(os.sep, "/"))
+    run([java, "-cp", os.path.join(bt, "lib", "d8.jar"), "com.android.tools.r8.D8", "--release",
+         "--min-api", str(ANDROID_API), "--lib", jar, "--output", dex, cjar])
+    man = os.path.join(work, "AndroidManifest.xml")
+    with open(man, "w", encoding="utf-8") as f:
+        f.write(APK_MANIFEST)
+    base = os.path.join(work, "base.apk")
+    run([os.path.join(bt, "aapt2" + exe), "link", "-o", base, "-I", jar, "--manifest", man,
+         "--min-sdk-version", str(ANDROID_API), "--target-sdk-version", str(ANDROID_TARGET)])
+    raw = os.path.join(work, "unaligned.apk")
+    with zipfile.ZipFile(base) as zi, zipfile.ZipFile(raw, "w") as zo:
+        for i in zi.infolist():
+            zo.writestr(i, zi.read(i))
+        zo.write(os.path.join(dex, "classes.dex"), "classes.dex", zipfile.ZIP_DEFLATED)
+        for lib in ("libmain.so", "libSDL3.so"):   # stored: loaded straight from the APK (extractNativeLibs=false)
+            zo.write(os.path.join(out, lib), "lib/arm64-v8a/" + lib, zipfile.ZIP_STORED)
+    aligned = os.path.join(work, "aligned.apk")
+    run([os.path.join(bt, "zipalign" + exe), "-f", "-P", "16", "4", raw, aligned])
+    # The signing key stays on this machine (git-ignored thirdparty/); a new key would force an uninstall, which
+    # deletes the app's folder (saves, ini) on the device, so it is made once and kept.
+    kdir = os.path.join(tp, "android-keystore")
+    ks, kp = os.path.join(kdir, "rugrats.keystore"), os.path.join(kdir, "rugrats.keystore.pass")
+    if not os.path.exists(ks):
+        os.makedirs(kdir, exist_ok=True)
+        with open(kp, "w") as f:
+            f.write(secrets.token_urlsafe(24))
+        run([keytool, "-genkeypair", "-keystore", ks, "-storetype", "PKCS12", "-alias", "rugrats", "-keyalg", "RSA",
+             "-keysize", "3072", "-validity", "10000", "-dname", "CN=Rugrats recomp", "-storepass:file", kp])
+    apk = os.path.join(out, "Rugrats.apk")
+    run([java, "-jar", os.path.join(bt, "lib", "apksigner.jar"), "sign", "--ks", ks, "--ks-pass", "file:" + kp,
+         "--min-sdk-version", str(ANDROID_API), "--out", apk, aligned])
+    run([java, "-jar", os.path.join(bt, "lib", "apksigner.jar"), "verify", "--min-sdk-version", str(ANDROID_API), apk])
+    return apk
 
 
 def find_sdl():
@@ -166,6 +275,9 @@ def main():
     ap.add_argument("--dxc-dxil", default="")
     ap.add_argument("--target", choices=["native", "android"], default="native")
     ap.add_argument("--ndk", default="")
+    ap.add_argument("--android-sdk", default="")
+    ap.add_argument("--jdk", default="")
+    ap.add_argument("--sdl-src", default="")
     a = ap.parse_args()
     android = a.target == "android"
     if android:
@@ -252,12 +364,14 @@ def main():
     if a.plat == "posix" and a.no_d3d11:
         win = []   # the closest to a Linux build: only SDL3, the C runtime and pthreads (+ kernel32 for discord.c)
     if android:   # a shared library for SDL's Java activity (SDL_main); the C runtime and libm come with the NDK
-        win = [f"--target=aarch64-linux-android{ANDROID_API}", "-shared", "-Wl,--no-undefined", "-landroid", "-llog", "-lm"]
+        win = [f"--target=aarch64-linux-android{ANDROID_API}", "-shared", "-Wl,--no-undefined", "-landroid", "-llog", "-lm",
+               "-Wl,-z,max-page-size=16384"]   # 16 KB pages (Android 15+ devices may use them)
     run([cc] + objs + ["-o", exe] + libs + win + ([] if a.debug else ["-s"]))
 
     if android:
         shutil.copy2(os.path.join(sdl, "lib", "libSDL3.so"), out)
-        print(f"\nbuilt {exe} (+ libSDL3.so; no APK yet)")
+        apk = make_apk(out, a)
+        print(f"\nbuilt {exe} (+ libSDL3.so)" + (f"\napk   {apk}" if apk else "; no APK (see above)"))
         return
     if sdl:
         shutil.copy2(os.path.join(sdl, "bin", "SDL3.dll"), out)
