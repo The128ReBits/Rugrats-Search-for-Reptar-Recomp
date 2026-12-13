@@ -12,6 +12,7 @@
      units (rt.x/y = 2 / scale-s size, cf3.y = the half-pixel offset 0.5 / F); ps_res averages F x F pixels down
      (built with -D RES: the only shaders of that build); not MSAA as gpu_d3d11.c, SDL_GPU cannot read
      multi-sample textures in shaders;
+   - the aa present filters (area downscale, FXAA) are present_d3d11.c's, built with -D PRES;
    - not yet: texture packs.
    Resource sets as SDL_GPU wants them for SPIR-V: vertex uniforms set 1, fragment samplers then storage buffers set 2,
    fragment uniforms set 3. */
@@ -23,6 +24,70 @@
 /* rt: 2/W, 2/H, 1/s, 0.5/s; cfg: s, pass, depth gap k, objsort k; ex: room-obj k, slope, span, floor k;
    cf2.x: anisotropic taps (1 = off), cf2.y: show taps, cf2.z: prop sort, cf2.w: posed k; cf3.x: alpha = blend factor,
    cf3.y: half-pixel offset (float, 0.5 / F), cf3.z: supersampling factor F (ps_res) */
+#ifdef PRES
+/* present filters (gpu_sdl.c hw_present, opt.aa): area downscale and FXAA of present_d3d11.c, copied from its
+   shader_src (keep in step), drawn into gpu_sdl.c's own textures that the host's renderer then shows 1:1. Built
+   with -D PRES. sa = source region in texels, sb = destination size and texture size, sm.x = smooth, sm.y = colour
+   conversion (2: rgb * 248/255, the target's 5-bit / 31; 0 as is) */
+[[vk::binding(0, CSET)]] cbuffer A { float4 sa; float4 sb; uint4 sm; };
+struct V { float4 p : SV_Position; [[vk::location(0)]] float2 t : TEXCOORD0; };
+V vs_pres(uint id : SV_VertexID) {
+  V o; float2 t = float2((id << 1) & 2, id & 2);
+  o.t = t; o.p = float4(t * float2(2, -2) + float2(-1, 1), 0, 1); return o; }
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D tx;
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ss;
+float3 cv(float3 c) { return sm.y == 1u ? c.bgr * (248.0 / 255.0) : sm.y == 2u ? c * (248.0 / 255.0) : c; }
+float3 ld(int x, int y) { return cv(tx.Load(int3(int2(sa.xy) + int2(clamp(x, 0, int(sa.z) - 1), clamp(y, 0, int(sa.w) - 1)), 0)).rgb); }
+void rng(float s, float r, out int k0, out int k1) {
+  if (r > 1.0) { k0 = int(floor(s - 0.5 * r)); k1 = int(ceil(s + 0.5 * r)) - 1; }
+  else if (sm.x == 0u) { k0 = k1 = int(floor(s)); }
+  else { k0 = int(floor(s - 0.5)); k1 = k0 + 1; }
+  k1 = min(k1, k0 + 31); }
+float wt(int k, float s, float r) {
+  if (r > 1.0) return max(0.0, min(float(k) + 1.0, s + 0.5 * r) - max(float(k), s - 0.5 * r));
+  if (sm.x == 0u) return 1.0;
+  return max(0.0, 1.0 - abs(float(k) + 0.5 - s)); }
+float4 ps_area(V i) : SV_Target {
+  float2 r = sa.zw / sb.xy, s = i.t * sa.zw;
+  int x0, x1, y0, y1; rng(s.x, r.x, x0, x1); rng(s.y, r.y, y0, y1);
+  float3 acc = 0; float tw = 0;
+  [loop] for (int y = y0; y <= y1; y++) { float wy = wt(y, s.y, r.y);
+    [loop] for (int x = x0; x <= x1; x++) { float w = wy * wt(x, s.x, r.x);
+      acc += pow(max(ld(x, y), 0.0), 2.2) * w; tw += w; } }
+  return float4(pow(max(acc / max(tw, 1e-6), 0.0), 1.0 / 2.2), 1); }
+float3 fs(float2 p) { return cv(tx.SampleLevel(ss, (sa.xy + clamp(p, 0.5, sa.zw - 0.5)) / sb.zw, 0).rgb); }
+float lu(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+float fl(float2 p) { return lu(fs(p)); }
+static const float FQ[12] = { 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0, 8.0 };
+float4 ps_fxaa(V i) : SV_Target {
+  float2 p = i.p.xy;
+  float3 cM = fs(p); float lM = lu(cM);
+  float lN = fl(p + float2(0, -1)), lS = fl(p + float2(0, 1)), lE = fl(p + float2(1, 0)), lW = fl(p + float2(-1, 0));
+  float mx = max(lM, max(max(lN, lS), max(lE, lW))), mn = min(lM, min(min(lN, lS), min(lE, lW))), rg = mx - mn;
+  if (rg < max(0.0312, mx * 0.125)) return float4(cM, 1);
+  float lNW = fl(p + float2(-1, -1)), lNE = fl(p + float2(1, -1)), lSW = fl(p + float2(-1, 1)), lSE = fl(p + float2(1, 1));
+  float lNS = lN + lS, lWE = lW + lE;
+  float eH = abs(-2 * lW + lNW + lSW) + 2 * abs(-2 * lM + lNS) + abs(-2 * lE + lNE + lSE);
+  float eV = abs(-2 * lN + lNW + lNE) + 2 * abs(-2 * lM + lWE) + abs(-2 * lS + lSW + lSE);
+  bool hor = eH >= eV;
+  float l1 = hor ? lN : lW, l2 = hor ? lS : lE, g1 = l1 - lM, g2 = l2 - lM;
+  bool st1 = abs(g1) >= abs(g2); float gs = 0.25 * max(abs(g1), abs(g2));
+  float stp = st1 ? -1.0 : 1.0, la = st1 ? 0.5 * (l1 + lM) : 0.5 * (l2 + lM);
+  float2 c = p, off = hor ? float2(1, 0) : float2(0, 1);
+  if (hor) c.y += 0.5 * stp; else c.x += 0.5 * stp;
+  float2 u1 = c - off, u2 = c + off;
+  float e1 = fl(u1) - la, e2 = fl(u2) - la; bool d1 = abs(e1) >= gs, d2 = abs(e2) >= gs;
+  [loop] for (int k = 0; k < 12 && !(d1 && d2); k++) {
+    if (!d1) { u1 -= off * FQ[k]; e1 = fl(u1) - la; d1 = abs(e1) >= gs; }
+    if (!d2) { u2 += off * FQ[k]; e2 = fl(u2) - la; d2 = abs(e2) >= gs; } }
+  float t1 = hor ? p.x - u1.x : p.y - u1.y, t2 = hor ? u2.x - p.x : u2.y - p.y;
+  bool n1 = t1 < t2; float dm = min(t1, t2), len = t1 + t2;
+  float po = ((n1 ? e1 : e2) < 0) != (lM < la) ? 0.5 - dm / len : 0.0;
+  float lA = (2 * (lNS + lWE) + lNW + lNE + lSW + lSE) / 12.0, sp = saturate(abs(lA - lM) / rg);
+  float sp2 = (-2 * sp + 3) * sp * sp; po = max(po, sp2 * sp2 * 0.5);
+  if (hor) p.y += po * stp; else p.x += po * stp;
+  return float4(fs(p), 1); }
+#else
 [[vk::binding(0, CSET)]] cbuffer C { float4 rt; uint4 cfg; float4 ex; uint4 cf2; uint4 cf3; };
 #ifdef RES
 /* supersampling resolve into the scale-s target: average of the F x F drawn pixels, colour in linear light, alpha =
@@ -234,3 +299,4 @@ O shade(P i) {
   return o;
 }
 #endif /* RES */
+#endif /* PRES */

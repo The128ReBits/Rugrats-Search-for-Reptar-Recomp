@@ -76,6 +76,14 @@ static int S, F = 1, SI, W, H, WS, HS, ns_req = 1, inited;
 static SDL_GPUTexture *rt1;                                   /* scale-S average of rt (F > 1), else NULL */
 static SDL_GPUShader *vs_r, *fs_r;                            /* resolve (vs_res, ps_res) */
 static SDL_GPUGraphicsPipeline *pipe_res;
+/* present filters (opt.aa, present_d3d11.c aa_present): FXAA into fx (source size), area into ar (window rect size);
+   ar / fx are shown 1:1 by the host's renderer through their SDL_Textures */
+static SDL_GPUShader *vs_p, *fs_area, *fs_fxaa;
+static SDL_GPUGraphicsPipeline *pipe_area, *pipe_fxaa;
+static SDL_GPUSampler *lsamp;                                 /* linear (FXAA reads between texels) */
+static SDL_GPUTexture *fx, *ar;
+static SDL_Texture *fx_ptex, *ar_ptex;
+static int fx_w, fx_h, ar_w, ar_h;
 
 #define VB_MAX (1 << 18)
 #define RUN_MAX 16384
@@ -112,11 +120,16 @@ static int init_shared(void) {
     for (int k = 0; k < NSH; k++) fs[k] = make_shader(sh_src[k].name, sh_src[k].code, sh_src[k].len, 1, 1);
     vs_r = make_shader("vs_res", spv_vs_res, spv_vs_res_len, 0, 0);
     fs_r = make_shader("ps_res", spv_ps_res, spv_ps_res_len, 1, 0);
+    vs_p = make_shader("vs_pres", spv_vs_pres, spv_vs_pres_len, 0, 0);
+    fs_area = make_shader("ps_area", spv_ps_area, spv_ps_area_len, 1, 0);
+    fs_fxaa = make_shader("ps_fxaa", spv_ps_fxaa, spv_ps_fxaa_len, 1, 0);
     SDL_GPUSamplerCreateInfo sc = { 0 };
     sc.min_filter = sc.mag_filter = SDL_GPU_FILTER_NEAREST;
     sc.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
     sc.address_mode_u = sc.address_mode_v = sc.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     osamp = SDL_CreateGPUSampler(dev, &sc);
+    sc.min_filter = sc.mag_filter = SDL_GPU_FILTER_LINEAR;
+    lsamp = SDL_CreateGPUSampler(dev, &sc);
     SDL_GPUTextureCreateInfo tc = { 0 };
     tc.type = SDL_GPU_TEXTURETYPE_2D; tc.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
     tc.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -219,9 +232,19 @@ static SDL_GPUGraphicsPipeline *pipe(int sh, int bl, int ds, int bias) {
     return *p;
 }
 
+static void free_aa(void) {
+    if (fx_ptex) SDL_DestroyTexture(fx_ptex);
+    if (ar_ptex) SDL_DestroyTexture(ar_ptex);
+    if (fx) SDL_ReleaseGPUTexture(dev, fx);
+    if (ar) SDL_ReleaseGPUTexture(dev, ar);
+    fx_ptex = ar_ptex = NULL; fx = ar = NULL;
+    fx_w = fx_h = ar_w = ar_h = 0;
+}
+
 static void free_target(void) {
     if (ptex) SDL_DestroyTexture(ptex);
     ptex = NULL;
+    free_aa();
     if (rt) SDL_ReleaseGPUTexture(dev, rt);
     if (dtex) SDL_ReleaseGPUTexture(dev, dtex);
     if (otex) SDL_ReleaseGPUTexture(dev, otex);
@@ -776,9 +799,103 @@ int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out) {
     return 1;
 }
 
+/* an RGBA8 texture w x h that our pipelines draw into and the renderer shows (*pt); kept while the size stays */
+static int aa_tex(SDL_Renderer *ren, SDL_GPUTexture **t, SDL_Texture **pt, int *tw, int *th, int w, int h) {
+    if (*t && *tw == w && *th == h) return 1;
+    if (*pt) SDL_DestroyTexture(*pt);
+    if (*t) { SDL_WaitForGPUIdle(dev); SDL_ReleaseGPUTexture(dev, *t); }
+    *pt = NULL; *t = NULL; *tw = *th = 0;
+    SDL_GPUTextureCreateInfo c = { 0 };
+    c.type = SDL_GPU_TEXTURETYPE_2D; c.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    c.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    c.width = (Uint32)w; c.height = (Uint32)h; c.layer_count_or_depth = 1; c.num_levels = 1;
+    c.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    if (!(*t = SDL_CreateGPUTexture(dev, &c))) return 0;
+    SDL_PropertiesID pr = SDL_CreateProperties();
+    SDL_SetPointerProperty(pr, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, *t);
+    SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_ABGR8888);
+    SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+    SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
+    SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
+    *pt = SDL_CreateTextureWithProperties(ren, pr);
+    SDL_DestroyProperties(pr);
+    if (!*pt) { SDL_ReleaseGPUTexture(dev, *t); *t = NULL; return 0; }
+    SDL_SetTextureBlendMode(*pt, SDL_BLENDMODE_NONE);   /* colour already * 248/255 (cv), alpha 1 */
+    *tw = w; *th = h;
+    return 1;
+}
+
+static SDL_GPUGraphicsPipeline *aa_pipe(SDL_GPUShader *f) {
+    SDL_GPUColorTargetDescription ct = { 0 };
+    ct.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    SDL_GPUGraphicsPipelineCreateInfo i = { 0 };
+    i.vertex_shader = vs_p; i.fragment_shader = f;
+    i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    i.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    i.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    i.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    i.target_info.color_target_descriptions = &ct;
+    i.target_info.num_color_targets = 1;
+    SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev, &i);
+    if (!p) rt_logf("sdlgpu: present filter pipeline: %s\n", SDL_GetError());
+    return p;
+}
+
+/* one full-texture draw of filter p from src (sampler smp) into dst (w x h) with uniforms u (cbuffer A) */
+static void aa_draw(SDL_GPUCommandBuffer *cb, SDL_GPUGraphicsPipeline *p, SDL_GPUTexture *src, SDL_GPUSampler *smp,
+                    SDL_GPUTexture *dst, int w, int h, const void *u, Uint32 usize) {
+    SDL_GPUColorTargetInfo c = { 0 };
+    c.texture = dst; c.load_op = SDL_GPU_LOADOP_DONT_CARE; c.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cb, &c, 1, NULL);
+    SDL_BindGPUGraphicsPipeline(rp, p);
+    SDL_GPUTextureSamplerBinding sb = { src, smp };
+    SDL_BindGPUFragmentSamplers(rp, 0, &sb, 1);
+    const SDL_GPUViewport vp = { 0, 0, (float)w, (float)h, 0, 1 };
+    SDL_SetGPUViewport(rp, &vp);
+    SDL_PushGPUFragmentUniformData(cb, 0, u, usize);
+    SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(rp);
+}
+
+/* present_d3d11.c aa_present for the scale-S picture: rect (px, py, pw, ph) in its pixels into the window rect.
+   smooth bits 1-2 = aa mode: 1 Downsample: area filter on the axes the window shrinks (the other axis Sharp /
+   Smooth), only when something shrinks; 2 + FXAA at source size first. 0 = the plain path should draw. */
+static int aa_present(SDL_Renderer *ren, int px, int py, int pw, int ph, int dx, int dy, int dw, int dh, int smooth) {
+    const int aa = (smooth >> 1) & 3, sm = smooth & 1;
+    if (!aa || dw <= 0 || dh <= 0 || !vs_p || !fs_area || !fs_fxaa || !lsamp) return 0;
+    const int down = pw > dw || ph > dh;
+    if (aa == 1 && !down) return 0;
+    if (!pipe_area && !(pipe_area = aa_pipe(fs_area))) return 0;
+    if (!pipe_fxaa && !(pipe_fxaa = aa_pipe(fs_fxaa))) return 0;
+    if (aa >= 2 && !aa_tex(ren, &fx, &fx_ptex, &fx_w, &fx_h, pw, ph)) return 0;
+    if (down && !aa_tex(ren, &ar, &ar_ptex, &ar_w, &ar_h, dw, dh)) return 0;
+    SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
+    if (!cb) return 0;
+    resolve(cb, px, py, pw, ph);
+    struct { float sa[4], sb[4]; uint32_t sm[4]; } u = { { (float)px, (float)py, (float)pw, (float)ph }, { 0 }, { (uint32_t)sm, 2, 0, 0 } };
+    SDL_GPUTexture *src = pic();
+    int tw = WS, th = HS;
+    if (aa >= 2) {
+        u.sb[0] = (float)pw; u.sb[1] = (float)ph; u.sb[2] = (float)tw; u.sb[3] = (float)th;
+        aa_draw(cb, pipe_fxaa, src, lsamp, fx, pw, ph, &u, sizeof u);
+        src = fx; tw = pw; th = ph;
+        u.sa[0] = u.sa[1] = 0; u.sm[1] = 0;
+    }
+    if (down) {
+        u.sb[0] = (float)dw; u.sb[1] = (float)dh; u.sb[2] = (float)tw; u.sb[3] = (float)th;
+        aa_draw(cb, pipe_area, src, osamp, ar, dw, dh, &u, sizeof u);
+    }
+    SDL_SubmitGPUCommandBuffer(cb);
+    SDL_Texture *t = down ? ar_ptex : fx_ptex;
+    SDL_SetTextureScaleMode(t, down ? SDL_SCALEMODE_NEAREST : sm ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    SDL_FRect dst = { (float)dx, (float)dy, (float)dw, (float)dh };
+    SDL_RenderTexture(ren, t, NULL, &dst);
+    return 1;
+}
+
 /* the native display rect sx, sy, w, h of the target into the window rect dx, dy, dw, dh (the host clears and
-   presents around it). smooth: bit 0 = linear, bits 1-2 = anti-aliasing mode (D3D_AA): here the pixel-art scaler
-   (sharp pixels, no uneven widths; the area / FXAA filters of present_d3d11.c are not ported). The target holds
+   presents around it). smooth: bit 0 = linear, bits 1-2 = anti-aliasing mode (D3D_AA, aa_present: area / FXAA as
+   present_d3d11.c; Downsample with nothing to shrink draws plain, like it). The target holds
    5-bit value / 31: colour mod 248 shows 31 as 248 like the PS1 (present_d3d11.c * 248 / 255). sync / tear: the
    host sets the renderer's VSync. A rect past the VRAM edge is clamped. */
 void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear) {
@@ -800,12 +917,13 @@ void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, in
         SDL_SetTextureBlendMode(ptex, SDL_BLENDMODE_NONE);   /* alpha is the mask bit */
         SDL_SetTextureColorMod(ptex, 248, 248, 248);
     }
-    SDL_SetTextureScaleMode(ptex, (smooth & 1) ? SDL_SCALEMODE_LINEAR : (smooth & 6) ? SDL_SCALEMODE_PIXELART : SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(ptex, (smooth & 1) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     if (sx < 0) sx = 0;
     if (sy < 0) sy = 0;
     if (sx + w > 1024) w = 1024 - sx;
     if (sy + h > 512) h = 512 - sy;
     if (w <= 0 || h <= 0) return;
+    if (aa_present(ren, sx * S, sy * S, w * S, h * S, dx, dy, dw, dh, smooth)) return;   /* resolves itself */
     if (F > 1) {   /* average only the shown rect */
         SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
         if (cb) { resolve(cb, sx * S, sy * S, w * S, h * S); SDL_SubmitGPUCommandBuffer(cb); }
