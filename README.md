@@ -40,7 +40,9 @@ your computer.
 
 From the release zip: extract the whole zip into a folder, then double-click **`RugratsLauncher.exe`**
 (`Launcher.bat` does the same). Windows may warn that the app is from an unknown publisher (it is not code-signed):
-choose *More info* > *Run anyway*. From a source checkout: double-click `Launcher.bat`, or run:
+choose *More info* > *Run anyway*. If an antivirus blocks or removes `RugratsLauncher.exe`, that is a false positive
+on a small unsigned program (its whole source is `recomp/tools/launcher_stub.c`; it only starts
+`python\pythonw.exe recomp\launcher.py`): double-click `Launcher.bat` instead. From a source checkout: double-click `Launcher.bat`, or run:
 
 ```
 python -I recomp/launcher.py

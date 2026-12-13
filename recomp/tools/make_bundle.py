@@ -216,6 +216,48 @@ def draw_icon(size):
     return rows
 
 
+MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="RugratsRecomp.Launcher" version="1.0.0.0" processorArchitecture="amd64"/>
+  <description>Rugrats Recomp launcher: starts the bundled Python with recomp\\launcher.py</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application>
+  </compatibility>
+</assembly>
+"""
+
+
+def version_info():
+    """RT_VERSION data (VS_VERSIONINFO) for RugratsLauncher.exe, as Explorer's Properties > Details shows it."""
+    import struct
+
+    def node(key, value=b"", text=False, children=()):
+        k = (key + "\0").encode("utf-16-le")
+        body = k + b"\0" * (-(6 + len(k)) % 4) + value
+        for c in children:
+            body += b"\0" * (-(6 + len(body)) % 4) + c
+        return struct.pack("<HHH", 6 + len(body), len(value) // 2 if text else len(value), 1 if text else 0) + body
+
+    def s(key, val):
+        return node(key, (val + "\0").encode("utf-16-le"), text=True)
+    fixed = struct.pack("<13I", 0xFEEF04BD, 0x00010000, 0x00010000, 0, 0x00010000, 0, 0x3F, 0, 0x00040004, 1, 0, 0, 0)
+    strings = node("040904B0", children=[
+        s("CompanyName", "Rugrats Recomp contributors"),
+        s("FileDescription", "Rugrats Recomp launcher"),
+        s("FileVersion", "1.0.0.0"),
+        s("InternalName", "RugratsLauncher"),
+        s("LegalCopyright", "Copyright (c) 2026 Rugrats Recomp contributors, MIT License"),
+        s("OriginalFilename", "RugratsLauncher.exe"),
+        s("ProductName", "Rugrats Recomp"),
+        s("ProductVersion", "1.0.0.0")])
+    return node("VS_VERSION_INFO", fixed, children=[
+        node("StringFileInfo", children=[strings]),
+        node("VarFileInfo", children=[node("Translation", struct.pack("<HH", 0x0409, 1200))])])
+
+
 def icon_res(path):
     """Write the icon as a Windows .res file (RT_ICON images + one RT_GROUP_ICON), which lld links directly."""
     import struct
@@ -233,6 +275,11 @@ def icon_res(path):
         out += entry(3, i, img, 0x1010)
         group += struct.pack("<BBBBHHIH", s % 256, s % 256, 0, 0, 1, 32, len(img), i)
     out += entry(14, 1, struct.pack("<HHH", 0, 1, len(sizes)) + group, 0x1030)
+    # Version info and a manifest: without them the unsigned stub, which only starts another program from its own
+    # folder, looked like a dropper to antivirus heuristics (PR-7.1: Defender blocked it, 26 VirusTotal engines
+    # flagged it; with both: 5 of 44, Microsoft not among them).
+    out += entry(16, 1, version_info(), 0x0030)
+    out += entry(24, 1, MANIFEST.encode("utf-8"), 0x0030)
     with open(path, "wb") as f:
         f.write(out)
 
@@ -248,7 +295,8 @@ def build_launcher_exe(out):
     env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "TEMP", "TMP")}
     env["PATH"] = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
     r = subprocess.run([os.path.join(out, "toolchain", "bin", "clang.exe"), "-O2", "-municode", "-mwindows",
-                        os.path.join(out, "recomp", "tools", "launcher_stub.c"), res, "-o", exe, "-s"],
+                        os.path.join(out, "recomp", "tools", "launcher_stub.c"), res, "-o", exe, "-s",
+                        "-Wl,--no-insert-timestamp"],   # same bytes every build: a scanned stub stays the scanned one
                        capture_output=True, text=True, env=env)
     if r.returncode:
         sys.exit("could not build RugratsLauncher.exe:\n" + r.stdout + r.stderr)
