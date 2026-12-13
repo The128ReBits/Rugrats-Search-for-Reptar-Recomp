@@ -13,6 +13,10 @@ as every non-Windows build does.
 into <out>/shaders/gpu_sdl_spv.h; the compiled shaders never go in the repo. On Windows they are also compiled to
 signed DXIL for SDL_GPU's D3D12 driver (<out>/shaders/gpu_sdl_dxil.h, -DSDLGPU_DXIL) with the Windows SDK's dxc,
 which signs with the dxil.dll next to it (--dxc-dxil, else the newest Windows Kits/10/bin/<ver>/x64; none = skip).
+--target android cross-compiles for arm64 Android (= --host sdl --plat posix --sdlgpu, Vulkan only) with the NDK's
+clang (--ndk, else the newest recomp/thirdparty/android-ndk/android-ndk-*) against SDL3 built for Android (--sdl,
+else recomp/thirdparty/sdl3-android/arm64-v8a: include/ lib/libSDL3.so) into <out>/libmain.so, the library SDL's
+Java activity loads; packaging it as an APK is separate.
 """
 import argparse
 import concurrent.futures
@@ -54,6 +58,19 @@ def find_cc(name):
     if os.path.exists(cand):
         return cand
     sys.exit(f"C compiler '{name}' not found; pass --cc")
+
+
+ANDROID_API = 24   # Android 7.0: the oldest with Vulkan 1.0 in the platform
+
+
+def find_ndk(given):
+    if given:
+        return os.path.abspath(given)
+    root = os.path.join(HERE, "thirdparty", "android-ndk")
+    cands = sorted(d for d in (os.listdir(root) if os.path.isdir(root) else []) if d.startswith("android-ndk-"))
+    if not cands:
+        sys.exit("Android NDK not found: unpack it into recomp/thirdparty/android-ndk/ or pass --ndk")
+    return os.path.join(root, cands[-1])
 
 
 def find_sdl():
@@ -147,7 +164,14 @@ def main():
     ap.add_argument("--sdlgpu", action="store_true")
     ap.add_argument("--dxc", default="")
     ap.add_argument("--dxc-dxil", default="")
+    ap.add_argument("--target", choices=["native", "android"], default="native")
+    ap.add_argument("--ndk", default="")
     a = ap.parse_args()
+    android = a.target == "android"
+    if android:
+        a.host, a.plat, a.sdlgpu, a.dxc_dxil = "sdl", "posix", True, "none"
+        if not a.sdl:
+            a.sdl = os.path.join(HERE, "thirdparty", "sdl3-android", "arm64-v8a")
     if a.sdlgpu:
         if a.host != "sdl":
             sys.exit("--sdlgpu needs --host sdl")
@@ -165,11 +189,19 @@ def main():
         shutil.rmtree(gen)
     run([py, "-I", os.path.join(TOOLS, "recomp.py"), ext, gen])
 
-    cc = find_cc(a.cc)
+    if android:
+        ndk = find_ndk(a.ndk)
+        cc = os.path.join(ndk, "toolchains", "llvm", "prebuilt", "windows-x86_64", "bin", "clang.exe")
+        if not os.path.isfile(cc):
+            sys.exit(f"no NDK clang at {cc}")
+    else:
+        cc = find_cc(a.cc)
     os.makedirs(obj, exist_ok=True)
     opt = ["-O0", "-g"] if a.debug else ["-O2"]
     common = ["-std=c11", "-I", RUNTIME, "-I", gen, "-w", "-fwrapv", "-fno-strict-aliasing"] + opt
     srcs = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if f.endswith(".c")]
+    if android:
+        common += [f"--target=aarch64-linux-android{ANDROID_API}", "-fPIC"]
     if a.plat == "posix":
         common += ["-DPLAT_POSIX", "-pthread"]
     if a.no_d3d11:
@@ -182,7 +214,7 @@ def main():
         if dxil:
             build_shaders(dxil, shaders, "dxil")
             common += ["-DSDLGPU_DXIL"]
-        else:
+        elif not android:
             print("sdlgpu: no DXIL shaders (Windows SDK dxc + dxil.dll not found): Vulkan only")
     skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
     srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c") and f not in skip]
@@ -208,7 +240,7 @@ def main():
                 sys.exit(1)
             objs.append(o)
 
-    exe = os.path.join(out, "Rugrats.exe")
+    exe = os.path.join(out, "libmain.so" if android else "Rugrats.exe")
     libs = ["-L", os.path.join(sdl, "lib"), "-lSDL3"] if sdl else []
     if a.plat == "posix":
         libs += ["-pthread"]
@@ -219,8 +251,14 @@ def main():
         win += ["-lhid", "-lsetupapi"]   # pad_dualsense.c
     if a.plat == "posix" and a.no_d3d11:
         win = []   # the closest to a Linux build: only SDL3, the C runtime and pthreads (+ kernel32 for discord.c)
+    if android:   # a shared library for SDL's Java activity (SDL_main); the C runtime and libm come with the NDK
+        win = [f"--target=aarch64-linux-android{ANDROID_API}", "-shared", "-Wl,--no-undefined", "-landroid", "-llog", "-lm"]
     run([cc] + objs + ["-o", exe] + libs + win + ([] if a.debug else ["-s"]))
 
+    if android:
+        shutil.copy2(os.path.join(sdl, "lib", "libSDL3.so"), out)
+        print(f"\nbuilt {exe} (+ libSDL3.so; no APK yet)")
+        return
     if sdl:
         shutil.copy2(os.path.join(sdl, "bin", "SDL3.dll"), out)
     ini = os.path.join(out, "rugrats.ini")

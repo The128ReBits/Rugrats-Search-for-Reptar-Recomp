@@ -647,7 +647,16 @@ int main(int argc, char **argv) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
+#ifdef __ANDROID__
+    /* Android: SDL's base path is "./" (= "/", not writable). The app's own external folder
+       (Android/data/<package>/files) needs no permission and is reachable over USB: rugrats.ini, the disc, saves,
+       mods and the log live there; internal storage if there is no external one. */
+    const char *bp = SDL_GetAndroidExternalStoragePath();
+    if (!bp) bp = SDL_GetAndroidInternalStoragePath();
+    if (bp) SDL_CreateDirectory(bp);
+#else
     const char *bp = SDL_GetBasePath();   /* ends with a separator */
+#endif
     snprintf(base_dir, sizeof base_dir, "%s", bp ? bp : "." SEP);
     size_t bl = strlen(base_dir);
     if (bl > 1 && (base_dir[bl - 1] == '/' || base_dir[bl - 1] == '\\')) base_dir[bl - 1] = 0;
@@ -667,8 +676,23 @@ int main(int argc, char **argv) {
     if (opt.renderer) { rt_logf("gpu: this build has no GPU renderer, using the CPU renderer (build.py --sdlgpu)\n"); opt.renderer = 0; }
 #endif
     if (argc > 1) snprintf(opt.disc, sizeof opt.disc, "%s", argv[1]);
+#ifdef __ANDROID__
+    if (!opt.disc[0]) {   /* no disc= yet: the first .bin copied into the app folder */
+        int n = 0;
+        char **g = SDL_GlobDirectory(base_dir, "*.bin", SDL_GLOB_CASEINSENSITIVE, &n);
+        if (g && n > 0) snprintf(opt.disc, sizeof opt.disc, "%s" SEP "%s", base_dir, g[0]);
+        SDL_free(g);
+        if (opt.disc[0]) rt_logf("disc: %s (found in the app folder)\n", opt.disc);
+    }
+#endif
     if (!opt.disc[0]) {
+#ifdef __ANDROID__
+        char m[1300];
+        snprintf(m, sizeof m, "Copy your Rugrats (USA) .bin file into %s, then start the game again.", base_dir);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", m, NULL);
+#else
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", "Set disc= in rugrats.ini to your Rugrats (USA) .bin file.", NULL);
+#endif
         return 1;
     }
     host_init();

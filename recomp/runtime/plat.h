@@ -37,6 +37,13 @@ typedef pthread_cond_t plat_cond;
 /* PLAT_D3D11: the D3D11 renderer, its presenter and texture packs are built (gpu_d3d11.c, present_d3d11.c,
    texpack.c); otherwise gpu_none.c gives their entry points as stubs and the CPU renderer draws. Windows has it
    unless built with -DPLAT_NO_D3D11 (build.py --no-d3d11, to test the stub build here). */
+/* 64-bit file offsets (mods.c reads big files): the MSVCRT names everywhere; POSIX has fseeko / ftello (64-bit
+   off_t on 64-bit Linux / Android) */
+#ifndef _WIN32
+#include <stdio.h>
+#define _fseeki64 fseeko
+#define _ftelli64 ftello
+#endif
 #if defined(_WIN32) && !defined(PLAT_NO_D3D11)
 #define PLAT_D3D11 1
 #endif

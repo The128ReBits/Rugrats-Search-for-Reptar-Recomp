@@ -60,6 +60,10 @@ __pycache__/
 *.spv
 *.dxil
 *.metallib
+# Android build output (build.py --target android): the game's code as a library, and any APK
+*.so
+*.apk
+*.aab
 # Example mods are plain text we wrote (no game data): only their mod.ini.
 !/recomp/mods/*/mod.ini
 # Third-party libraries unpacked for local builds (SDL3 dev package): not ours, never published.

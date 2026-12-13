@@ -9,12 +9,12 @@ would have to be rewritten and the repo may already be copied). These rules are 
 - the disc image (`.bin`, `.cue`, any other image format) or any file from it
 - `build/` — all of it: `extract/` (the game's EXE and file list), `gen/` (the game's code translated to C),
   `obj/`, `Rugrats.exe`, `rugrats.ini`, saves, logs, screenshots, audio clips
-- **any built `Rugrats.exe`**, including the test build: it contains the game's code. Releases ship source and the
+- **any built `Rugrats.exe`**, including the test build, and any Android `libmain.so` / `.apk` / `.aab`: they contain the game's code. Releases ship source and the
   setup bundle (see "Before a release"), which builds the game on the user's PC from the user's own disc.
 - save states (`.state`) and memory cards (`.mcd`): they hold the game's RAM (code and data)
 - screenshots, VRAM dumps, recordings, audio/video clips of the game
 - `backup/`, `bench/`, `saves_kept/`, `Rugrats - Test Build/`, `HANDOFF.md` (private dev notes with local paths)
-- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/`, `build_nod3d/`, `build_sdlgpu/` (like `build/`)
+- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/`, `build_nod3d/`, `build_sdlgpu/`, `build_android/` (like `build/`); `recomp/thirdparty/` also holds the Android NDK and SDL3 source / Android build (not ours)
 - anything with personal info (names, e-mail, local paths)
 - code copied from other projects without checking its licence (PCSX-Redux is GPL: use as a reference only)
 
