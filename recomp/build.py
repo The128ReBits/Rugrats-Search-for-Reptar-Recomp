@@ -69,9 +69,9 @@ def find_sdl():
 SDLGPU_SHADERS = [("vs_main", "vs_6_0")] + [(e, "ps_6_0") for e in (
     "ps_main", "ps_test", "ps_h", "ps_to", "ps_ow", "ps_oc", "ps_och", "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
     "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome")] + [("vs_res", "vs_6_0"), ("ps_res", "ps_6_0"),
-    ("vs_pres", "vs_6_0"), ("ps_area", "ps_6_0"), ("ps_fxaa", "ps_6_0")]
+    ("vs_pres", "vs_6_0"), ("ps_area", "ps_6_0"), ("ps_fxaa", "ps_6_0"), ("cs_occ", "cs_6_0")]
 # (same order as gpu_sdl.c SH_*; the *_res supersampling resolve shaders are built with -D RES, the present filters
-# vs_pres / ps_area / ps_fxaa with -D PRES)
+# vs_pres / ps_area / ps_fxaa with -D PRES, the occlusion box test cs_occ with -D OCC)
 
 
 def find_dxc(given):
@@ -121,6 +121,8 @@ def build_shaders(dxc, out_dir, fmt="spv"):
             cmd += ["-D", "RES"]
         if entry in ("vs_pres", "ps_area", "ps_fxaa"):
             cmd += ["-D", "PRES"]
+        if entry == "cs_occ":
+            cmd += ["-D", "OCC"]
         run(cmd + [src, "-Fo", spv])
         data = open(spv, "rb").read()
         lines.append(f"static const unsigned char {fmt}_{entry}[] = {{")

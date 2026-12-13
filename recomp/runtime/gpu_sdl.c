@@ -19,7 +19,9 @@
    rt1 (scale s) gets the F x F average (ps_res, linear light, like gpu_d3d11.c's resolve) for present and readback.
    Texture packs: texpack.c (shared with D3D11) tags the triangles and loads the pictures; the atlas (2D array,
    texb_grow / texb_put) and the record buffer (tex_recs) live here.
-   Not here: occlusion boxes (SDL_GPU has no occlusion queries: never "hidden"). hw_present draws the target straight to the window through the host's SDL GPU renderer (an SDL_Texture
+   Occlusion boxes (hooks.c low-wall rule): SDL_GPU has no occlusion queries, so a compute pass (cs_occ in
+   gpu_sdl.hlsl) tests the boxes against the depth target right after the room depth pass, where gpu_d3d11.c draws
+   its queries; the answers come back through a fence a present or more later, kept as in gpu_d3d11.c. hw_present draws the target straight to the window through the host's SDL GPU renderer (an SDL_Texture
    wrapping the target, no copy to the CPU). gpu_d3d11.c with RUGRATS_OCCL=0 RUGRATS_MSAA=1 draws the same frames. */
 #include "plat.h"
 #ifdef PLAT_SDLGPU
@@ -60,9 +62,13 @@ static int use_dxil;
 #ifdef SDLGPU_DXIL
 #define SPV(e) { #e, spv_##e, sizeof spv_##e, dxil_##e, sizeof dxil_##e }
 #define CODE(e) use_dxil ? dxil_##e : spv_##e, use_dxil ? sizeof dxil_##e : sizeof spv_##e
+#define CODE_DX(e) dxil_##e
+#define CODE_DXLEN(e) sizeof dxil_##e
 #else
 #define SPV(e) { #e, spv_##e, sizeof spv_##e, spv_##e, sizeof spv_##e }
 #define CODE(e) spv_##e, sizeof spv_##e
+#define CODE_DX(e) spv_##e
+#define CODE_DXLEN(e) sizeof spv_##e
 #endif
 static const struct { const char *name; const unsigned char *code; size_t len; const unsigned char *dx; size_t dxlen; } sh_src[NSH] = {
     SPV(ps_main), SPV(ps_test), SPV(ps_h), SPV(ps_to), SPV(ps_ow), SPV(ps_oc), SPV(ps_och), SPV(ps_rt), SPV(ps_rh),
@@ -113,6 +119,21 @@ static struct { int sub, dm, semi, x0, y0, x1, y1, first, n; } runs[RUN_MAX];
 static int nruns, nsegs;
 static int rd_x0 = 1 << 30, rd_y0, rd_x1 = -1, rd_y1;
 static int dirty_y0 = 0, dirty_y1 = 511;
+/* occlusion boxes (see oc_upload) */
+static void oc_read(int wait_all);
+#define OC_IDS 4096
+#define OC_BOX 256
+#define OC_V (OC_BOX * 72)
+#define OC_SLOTS 8
+static SDL_GPUComputePipeline *oc_pipe;
+static SDL_GPUBuffer *oc_vb, *oc_db, *oc_res;
+static SDL_GPUTransferBuffer *oc_up;
+static struct { SDL_GPUTransferBuffer *tb; SDL_GPUFence *fence; uint32_t id[OC_BOX]; int n; uint32_t tick; } ocs[OC_SLOTS];
+static struct { uint32_t id; int first, n, x0, y0, x1, y1, r[4]; } ocb[OC_BOX];   /* r: oc_upload's rect */
+static float ocv[OC_V][4];
+static int oc_nb, oc_nv, oc_sync = -1, oc_dsamp;   /* oc_dsamp: dtex can be sampled */
+static uint32_t oc_tick;
+static struct { uint32_t key, res, vis; uint8_t have, hid, seen; } oci[OC_IDS];   /* by key (0 = free), linear probing */
 
 static SDL_GPUShader *make_shader(const char *entry, const unsigned char *code, size_t len, int frag, int nsamp, int nbuf) {
     SDL_GPUShaderCreateInfo i = { 0 };
@@ -232,6 +253,31 @@ static int init_shared(void) {
     t.size = sizeof vram;
     vrup = SDL_CreateGPUTransferBuffer(dev, &t);
     verts = malloc(VB_MAX * sizeof(HwVert));
+    {   /* occlusion test (optional: without it no box is ever hidden) */
+        SDL_GPUComputePipelineCreateInfo ci = { 0 };
+        ci.code = use_dxil ? CODE_DX(cs_occ) : spv_cs_occ; ci.code_size = use_dxil ? CODE_DXLEN(cs_occ) : sizeof spv_cs_occ;
+        ci.entrypoint = "cs_occ";
+        ci.format = use_dxil ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_SPIRV;
+        ci.num_samplers = 1; ci.num_readonly_storage_buffers = 2; ci.num_readwrite_storage_buffers = 1; ci.num_uniform_buffers = 1;
+        ci.threadcount_x = 8; ci.threadcount_y = 8; ci.threadcount_z = 1;
+        oc_pipe = SDL_CreateGPUComputePipeline(dev, &ci);
+        b.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ; b.size = OC_V * 16;
+        oc_vb = oc_pipe ? SDL_CreateGPUBuffer(dev, &b) : NULL;
+        b.size = OC_BOX * 16;
+        oc_db = oc_pipe ? SDL_CreateGPUBuffer(dev, &b) : NULL;
+        b.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE; b.size = OC_BOX * 4;
+        oc_res = oc_pipe ? SDL_CreateGPUBuffer(dev, &b) : NULL;
+        t.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD; t.size = OC_V * 16 + OC_BOX * 16 + OC_BOX * 4;
+        oc_up = oc_pipe ? SDL_CreateGPUTransferBuffer(dev, &t) : NULL;
+        int ok = oc_pipe && oc_vb && oc_db && oc_res && oc_up;
+        t.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD; t.size = OC_BOX * 4;
+        for (int k = 0; k < OC_SLOTS && ok; k++) ok = (ocs[k].tb = SDL_CreateGPUTransferBuffer(dev, &t)) != NULL;
+        if (!ok) {
+            rt_logf("sdlgpu: no occlusion test (%s): boxes never hidden\n", SDL_GetError());
+            if (oc_pipe) SDL_ReleaseGPUComputePipeline(dev, oc_pipe);
+            oc_pipe = NULL;
+        }
+    }
     if (!vs || !fs[SH_MAIN] || !fs[SH_TEST] || !fs[SH_H] || !osamp || !lsamp || !odummy || !adummy || !recbuf || !vbuf || !vrbuf || !vup || !vrup || !verts) {
         rt_logf("sdlgpu: setup failed (%s)\n", SDL_GetError());
         return 0;
@@ -350,6 +396,7 @@ void hw_end(void) {
     if (!S) return;
     hw_flush();
     SDL_WaitForGPUIdle(dev);
+    oc_read(1);
     free_target();
     S = 0;
 }
@@ -376,7 +423,9 @@ static int make_targets(int s, int f) {
     rt = SDL_CreateGPUTexture(dev, &t);
     if (!rt) { rt_logf("sdlgpu: no %ux%u target (%s)\n", t.width, t.height, SDL_GetError()); return 0; }
     t.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    t.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    t.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;   /* sampled: occlusion test */
+    oc_dsamp = SDL_GPUTextureSupportsFormat(dev, t.format, t.type, t.usage);
+    if (!oc_dsamp) t.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     if (SDL_GPUTextureSupportsFormat(dev, t.format, t.type, t.usage)) dtex = SDL_CreateGPUTexture(dev, &t);
     if (dtex) {   /* object depth (object sort fix) */
         t.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
@@ -586,6 +635,136 @@ static void set_pass(SDL_GPUCommandBuffer *cb, int pass, int af) {
     SDL_PushGPUFragmentUniformData(cb, 0, &c, sizeof c);
 }
 
+/* Occlusion boxes (2026-12-13; gpu_d3d11.c hw_occl_add / oc_read, same keys, hash and hold rules): hw_occl_add
+   keeps the boxes until the flush; hw_flush uploads them (vertices as float4, one uint4 per box: first vertex, count,
+   native rect = vertex bound and scissor) with zeroed answers, and after the room depth pass (early-Z path only, as
+   gpu_d3d11.c) ends the render pass for one dispatch of cs_occ over the boxes' area; the answers are copied to one
+   of OC_SLOTS download buffers whose fence oc_read checks at the next presents. RUGRATS_OCCLSYNC=1 waits for them
+   (same one-present delay every run, as gpu_d3d11.c). No compute pipeline / depth not sampleable = no answers
+   (never hidden). */
+static int oc_slot(uint32_t key, int make) {
+    uint32_t h = (key * 2654435761u) >> 20;
+    int old = -1;
+    for (int i = 0; i < 16; i++) {
+        const int k = (int)((h + (uint32_t)i) & (OC_IDS - 1));
+        if (oci[k].key == key) return k;
+        if (!oci[k].key || oc_tick - oci[k].res > 600) { if (old < 0) old = k; if (!oci[k].key) break; }
+    }
+    if (!make || old < 0) return -1;
+    memset(&oci[old], 0, sizeof oci[old]); oci[old].key = key;
+    return old;
+}
+void hw_occl_reset(void) {
+    memset(oci, 0, sizeof oci);
+    for (int k = 0; k < OC_SLOTS; k++) ocs[k].n = 0;   /* answers in flight are dropped */
+}
+void hw_occl_add(uint32_t id, const HwVert *v, int n, int cx0, int cy0, int cx1, int cy1) {
+    if (!S || !oc_pipe || !id || n <= 0 || n > 72 || oc_nb >= OC_BOX || oc_nv + n > OC_V) return;
+    for (int k = 0; k < n; k++) { ocv[oc_nv + k][0] = v[k].x; ocv[oc_nv + k][1] = v[k].y; ocv[oc_nv + k][2] = v[k].z; ocv[oc_nv + k][3] = 0; }
+    ocb[oc_nb].id = id; ocb[oc_nb].first = oc_nv; ocb[oc_nb].n = n;
+    ocb[oc_nb].x0 = cx0; ocb[oc_nb].y0 = cy0; ocb[oc_nb].x1 = cx1; ocb[oc_nb].y1 = cy1;
+    oc_nb++; oc_nv += n;
+}
+int hw_occl_hidden(uint32_t key, int hold) {
+    const int id = S && key ? oc_slot(key, 0) : -1;
+    if (id < 0 || !oci[id].have || !oci[id].hid) return 0;
+    if (oc_tick - oci[id].res > 6) return 0;
+    return !oci[id].seen || oc_tick - oci[id].vis > (uint32_t)hold;
+}
+int hw_occl_seen(uint32_t key, int age) {
+    const int id = S && key ? oc_slot(key, 0) : -1;
+    return id >= 0 && oci[id].have && !oci[id].hid && oc_tick - oci[id].res <= (uint32_t)age;
+}
+static void oc_read(int wait_all) {
+    if (oc_sync < 0) { const char *e = getenv("RUGRATS_OCCLSYNC"); oc_sync = e ? atoi(e) != 0 : 0; }
+    for (int k = 0; k < OC_SLOTS; k++) {
+        if (!ocs[k].fence) continue;
+        if (oc_sync || wait_all) SDL_WaitForGPUFences(dev, true, &ocs[k].fence, 1);
+        else if (!SDL_QueryGPUFence(dev, ocs[k].fence)) continue;
+        SDL_ReleaseGPUFence(dev, ocs[k].fence);
+        ocs[k].fence = NULL;
+        const uint32_t *r = ocs[k].n ? SDL_MapGPUTransferBuffer(dev, ocs[k].tb, false) : NULL;
+        if (!r) continue;
+        for (int b = 0; b < ocs[k].n; b++) {
+            const int id = oc_slot(ocs[k].id[b], 1);
+            if (id < 0) continue;
+            if (oci[id].have && (int32_t)(ocs[k].tick - oci[id].res) < 0) continue;   /* older than what we have */
+            oci[id].have = 1; oci[id].res = ocs[k].tick; oci[id].hid = r[b] == 0;
+            if (r[b]) { oci[id].seen = 1; oci[id].vis = ocs[k].tick; }
+        }
+        SDL_UnmapGPUTransferBuffer(dev, ocs[k].tb);
+    }
+    if (!wait_all) oc_tick++;
+}
+/* the box data, with the answers zeroed, in hw_flush's copy pass; 0 = nothing to test */
+static int oc_upload(SDL_GPUCopyPass *cp) {
+    if (!oc_nb || !oc_pipe || !oc_dsamp) return 0;
+    uint8_t *m = SDL_MapGPUTransferBuffer(dev, oc_up, true);
+    if (!m) return 0;
+    const Uint32 vsz = (Uint32)oc_nv * 16u, dsz = (Uint32)oc_nb * 16u, rsz = (Uint32)oc_nb * 4u;
+    memcpy(m, ocv, vsz);
+    uint32_t *d = (uint32_t *)(m + OC_V * 16);
+    for (int b = 0; b < oc_nb; b++) {   /* rect: the vertices' native bound inside the scissor (empty = never visible) */
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (int k = 0; k < ocb[b].n; k++) {
+            const float *v = ocv[ocb[b].first + k];
+            if (v[0] < x0) x0 = v[0]; if (v[0] > x1) x1 = v[0];
+            if (v[1] < y0) y0 = v[1]; if (v[1] > y1) y1 = v[1];
+        }
+        int a0 = (int)SDL_floorf(x0 / S), b0 = (int)SDL_floorf(y0 / S), a1 = (int)SDL_floorf(x1 / S), b1 = (int)SDL_floorf(y1 / S);
+        if (a0 < ocb[b].x0) a0 = ocb[b].x0; if (b0 < ocb[b].y0) b0 = ocb[b].y0;
+        if (a1 > ocb[b].x1) a1 = ocb[b].x1; if (b1 > ocb[b].y1) b1 = ocb[b].y1;
+        if (a0 < 0) a0 = 0; if (b0 < 0) b0 = 0; if (a1 > 1023) a1 = 1023; if (b1 > 511) b1 = 511;
+        ocb[b].r[0] = a0; ocb[b].r[1] = b0; ocb[b].r[2] = a1; ocb[b].r[3] = b1;
+        d[b * 4] = (uint32_t)ocb[b].first; d[b * 4 + 1] = (uint32_t)ocb[b].n;
+        if (a1 < a0 || b1 < b0) { d[b * 4 + 2] = 1u | 1u << 16; d[b * 4 + 3] = 0; }   /* x0 > x1: no cell */
+        else { d[b * 4 + 2] = (uint32_t)a0 | (uint32_t)b0 << 16; d[b * 4 + 3] = (uint32_t)a1 | (uint32_t)b1 << 16; }
+    }
+    memset(m + OC_V * 16 + OC_BOX * 16, 0, rsz);
+    SDL_UnmapGPUTransferBuffer(dev, oc_up);
+    SDL_GPUTransferBufferLocation src = { oc_up, 0 };
+    SDL_GPUBufferRegion r1 = { oc_vb, 0, vsz };
+    SDL_UploadToGPUBuffer(cp, &src, &r1, true);
+    src.offset = OC_V * 16; SDL_GPUBufferRegion r2 = { oc_db, 0, dsz };
+    SDL_UploadToGPUBuffer(cp, &src, &r2, true);
+    src.offset = OC_V * 16 + OC_BOX * 16; SDL_GPUBufferRegion r3 = { oc_res, 0, rsz };
+    SDL_UploadToGPUBuffer(cp, &src, &r3, true);
+    return 1;
+}
+/* the test (between render passes, after the room depth pass); returns the slot its answers go to, -1 = none */
+static int oc_test(SDL_GPUCommandBuffer *cb) {
+    int k = -1;
+    for (int i = 0; i < OC_SLOTS && k < 0; i++) if (!ocs[i].fence) k = i;
+    if (k < 0) return -1;
+    int ax0 = 1 << 30, ay0 = 1 << 30, ax1 = -1, ay1 = -1;
+    for (int b = 0; b < oc_nb; b++) {   /* the dispatch covers every box rect */
+        const int *r = ocb[b].r;
+        if (r[2] < r[0] || r[3] < r[1]) continue;
+        if (r[0] < ax0) ax0 = r[0]; if (r[1] < ay0) ay0 = r[1]; if (r[2] > ax1) ax1 = r[2]; if (r[3] > ay1) ay1 = r[3];
+    }
+    if (ax1 >= ax0) {
+        const float hp = 0.5f / (float)F;
+        uint32_t u[8] = { (uint32_t)ax0, (uint32_t)ay0, (uint32_t)(ax1 - ax0 + 1), (uint32_t)(ay1 - ay0 + 1),
+                          (uint32_t)SI, (uint32_t)oc_nb, 0, (uint32_t)F };
+        memcpy(&u[6], &hp, 4);
+        SDL_GPUStorageBufferReadWriteBinding rw = { 0 };
+        rw.buffer = oc_res;
+        SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, NULL, 0, &rw, 1);
+        if (!c) return -1;
+        SDL_BindGPUComputePipeline(c, oc_pipe);
+        const SDL_GPUTextureSamplerBinding sb = { dtex, osamp };
+        SDL_BindGPUComputeSamplers(c, 0, &sb, 1);
+        SDL_GPUBuffer *const ro[2] = { oc_vb, oc_db };
+        SDL_BindGPUComputeStorageBuffers(c, 0, ro, 2);
+        SDL_PushGPUComputeUniformData(cb, 0, u, sizeof u);
+        SDL_DispatchGPUCompute(c, (u[2] + 7) / 8, (u[3] + 7) / 8, 1);
+        SDL_EndGPUComputePass(c);
+    }
+    for (int b = 0; b < oc_nb; b++) ocs[k].id[b] = ocb[b].id;
+    ocs[k].n = oc_nb; ocs[k].tick = oc_tick;
+    return k;
+}
+
 void hw_flush(void) {
     rd_x0 = 1 << 30; rd_x1 = -1;
     if (!S || !nverts) return;
@@ -638,6 +817,8 @@ void hw_flush(void) {
             if (tb) SDL_ReleaseGPUTransferBuffer(dev, tb);
         }
     }
+    const int oc_up_ok = oc_upload(cp);
+    int oc_k = -1;   /* readback slot of this flush's box answers */
     SDL_EndGPUCopyPass(cp);
     SDL_GPUBuffer *const fbufs[2] = { vrbuf, recbuf };
 
@@ -688,8 +869,14 @@ void hw_flush(void) {
                 SDL_SetGPUScissor(rp, &sc);
                 DRAW(i);
             }
+            if (ez && oc_up_ok) {   /* occlusion boxes against this room depth (gpu_d3d11.c oc_draw) */
+                SDL_EndGPURenderPass(rp); rp = NULL; on_oz = -1;
+                oc_k = oc_test(cb);
+                OPEN(0);
+            }
         }
     }
+    oc_nb = oc_nv = 0;   /* boxes without a room depth pass in this batch get no answer (= not hidden) */
     /* object sort fix (oz, see ps_to): objects test it, TW stores into it, room pieces and fills clear it */
     const int ozon = otex && fs[SH_TO] && fs[SH_OW] && fs[SH_OC] && fs[SH_OCH];
     const int ro = ozon && fs[SH_RT] && fs[SH_RH] && fs[SH_R] && fs[SH_OM] && fs[SH_OMH] && gpu_room_obj();   /* room over object */
@@ -753,8 +940,15 @@ void hw_flush(void) {
 #undef OPEN
 #undef BIND
 #undef DRAW
-    SDL_EndGPURenderPass(rp);
-    SDL_SubmitGPUCommandBuffer(cb);
+    if (rp) SDL_EndGPURenderPass(rp);
+    if (oc_k >= 0) {   /* answers to the slot's download buffer; its fence says when they are there */
+        SDL_GPUCopyPass *c2 = SDL_BeginGPUCopyPass(cb);
+        SDL_GPUBufferRegion src = { oc_res, 0, (Uint32)ocs[oc_k].n * 4u };
+        SDL_GPUTransferBufferLocation dst = { ocs[oc_k].tb, 0 };
+        SDL_DownloadFromGPUBuffer(c2, &src, &dst);
+        SDL_EndGPUCopyPass(c2);
+        ocs[oc_k].fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cb);
+    } else SDL_SubmitGPUCommandBuffer(cb);
     nverts = nruns = nsegs = 0;
 }
 
@@ -999,6 +1193,7 @@ static int aa_present(SDL_Renderer *ren, int px, int py, int pw, int ph, int dx,
 void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear) {
     (void)sync; (void)tear;
     if (!S) return;
+    oc_read(0);
     hw_flush();
     SDL_Renderer *ren = (SDL_Renderer *)host_gpu_renderer();
     if (!ren) return;
@@ -1031,12 +1226,5 @@ void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, in
     SDL_RenderTexture(ren, ptex, &src, &dst);
 }
 
-/* occlusion boxes need the early-Z room pass (not here): never hidden, as gpu_d3d11.c without results */
-void hw_occl_add(uint32_t id, const HwVert *v, int n, int cx0, int cy0, int cx1, int cy1) {
-    (void)id; (void)v; (void)n; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
-}
-int hw_occl_hidden(uint32_t id, int hold) { (void)id; (void)hold; return 0; }
-int hw_occl_seen(uint32_t id, int age) { (void)id; (void)age; return 0; }
-void hw_occl_reset(void) {}
 double hw_gpu_ms(void) { return 0; }
 #endif /* PLAT_SDLGPU */

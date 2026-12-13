@@ -28,7 +28,55 @@
 /* rt: 2/W, 2/H, 1/s, 0.5/s; cfg: s, pass, depth gap k, objsort k; ex: room-obj k, slope, span, floor k;
    cf2.x: anisotropic taps (1 = off), cf2.y: show taps, cf2.z: prop sort, cf2.w: posed k; cf3.x: alpha = blend factor,
    cf3.y: half-pixel offset (float, 0.5 / F), cf3.z: supersampling factor F (ps_res) */
-#ifdef PRES
+#if defined(OCC)
+/* occlusion boxes (gpu_sdl.c oc_test, built with -D OCC; SDL_GPU has no occlusion queries): a compute pass right
+   after the room depth pass. One thread per native pixel (cell) of the area the boxes cover; a box is visible when
+   some cell inside its rect (box bound and scissor, native pixels) has its centre in one of the box triangles and
+   the box depth there (interpolated vertex z, as the rasterizer would) is >= the farthest stored depth of the
+   cell's SI x SI drawn pixels: looser than gpu_d3d11.c's per-pixel query, errs to visible. Compute resource sets as
+   SDL_GPU wants them: read-only set 0 (sampled texture, then storage buffers; DXIL t / s space0), read-write set 1
+   (u space1), uniforms set 2 (b0 space2). ou: x0, y0 (first cell), w, h; ou2: SI, boxes, hp (float, half pixel
+   in vertex units), F. Box b: bd[b] = first vertex, count, x0 | y0 << 16, x1 | y1 << 16 (rect, inclusive);
+   bv = vertex x, y (scale-s units), z. res[b] = 1 when visible (cleared to 0 by gpu_sdl.c). */
+[[vk::combinedImageSampler]] [[vk::binding(0, 0)]] Texture2D<float> dz : register(t0, space0);
+[[vk::combinedImageSampler]] [[vk::binding(0, 0)]] SamplerState dzs : register(s0, space0);
+[[vk::binding(1, 0)]] StructuredBuffer<float4> bv : register(t1, space0);
+[[vk::binding(2, 0)]] StructuredBuffer<uint4> bd : register(t2, space0);
+[[vk::binding(0, 1)]] RWStructuredBuffer<uint> res : register(u0, space1);
+[[vk::binding(0, 2)]] cbuffer O : register(b0, space2) { uint4 ou; uint4 ou2; };
+float edge(float2 a, float2 b, float2 p) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); }
+[numthreads(8, 8, 1)]
+void cs_occ(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= ou.z || id.y >= ou.w) return;
+  const uint cx = ou.x + id.x, cy = ou.y + id.y, si = ou2.x;
+  const float f = float(ou2.w), hp = asfloat(ou2.z);
+  const float2 p = (float2(cx, cy) + 0.5) * float(si);   /* cell centre, drawn pixels */
+  float dmin = 2.0;   /* farthest stored depth of the cell, read when first needed */
+  for (uint b = 0; b < ou2.y; b++) {
+    const uint4 d = bd[b];
+    if (cx < (d.z & 0xFFFFu) || cy < (d.z >> 16) || cx > (d.w & 0xFFFFu) || cy > (d.w >> 16)) continue;
+    if (res[b] != 0u) continue;
+    for (uint t = 0; t + 2 < d.y; t += 3) {
+      const float4 v0 = bv[d.x + t], v1 = bv[d.x + t + 1], v2 = bv[d.x + t + 2];
+      const float2 a = (v0.xy + hp) * f, bb = (v1.xy + hp) * f, c = (v2.xy + hp) * f;
+      const float ar = edge(a, bb, c);
+      if (abs(ar) < 1e-6) continue;
+      const float w0 = edge(bb, c, p) / ar, w1 = edge(c, a, p) / ar, w2 = edge(a, bb, p) / ar;
+      if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+      const float z = w0 * v0.z + w1 * v1.z + w2 * v2.z;
+      if (dmin > 1.5) {
+        uint tw, th; dz.GetDimensions(tw, th);
+        const uint x0 = cx * si, y0 = cy * si;
+        dmin = 1.0;
+        for (uint j = 0; j < si; j++)
+          for (uint i = 0; i < si; i++)
+            if (x0 + i < tw && y0 + j < th) dmin = min(dmin, dz.Load(int3(x0 + i, y0 + j, 0)));
+      }
+      if (z >= dmin) { res[b] = 1u; break; }
+    }
+  }
+}
+#elif defined(PRES)
 /* present filters (gpu_sdl.c hw_present, opt.aa): area downscale and FXAA of present_d3d11.c, copied from its
    shader_src (keep in step), drawn into gpu_sdl.c's own textures that the host's renderer then shows 1:1. Built
    with -D PRES. sa = source region in texels, sb = destination size and texture size, sm.x = smooth, sm.y = colour
@@ -321,4 +369,4 @@ O shade(P i) {
   return o;
 }
 #endif /* RES */
-#endif /* PRES */
+#endif /* PRES / OCC */
