@@ -1694,7 +1694,7 @@ void gpu_set_scale(int s) {
     if (hw_s) { hw_end(); hw_s = 0; }
     if (s == 1 && !want_hw) return;
     if (want_hw && hw_begin(s)) { hw_s = s; return; }
-    if (want_hw) rt_logf("gpu: D3D11 renderer not available, using the CPU renderer\n");
+    if (want_hw) rt_logf("gpu: GPU renderer not available, using the CPU renderer\n");
     uint16_t *b = malloc((size_t)1024 * s * 512 * s * 2);
     if (!b) return;
     for (int y = 0; y < 512 * s; y++)

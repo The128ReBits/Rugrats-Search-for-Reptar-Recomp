@@ -351,7 +351,7 @@ void hooks_level_request(int db);
 
 /* host parts of the shared rows (menu_items.h lists them) */
 static int want_fs;
-static const char *const rend_names[] = { "CPU", "GPU (SDL_GPU)" };
+static const char *const rend_names[] = { "CPU", "GPU" };
 static void ap_window(void) {
 #ifndef __ANDROID__
     if (!fullscreen) { int w, h; window_size(&w, &h); SDL_SetWindowSize(win, w, h); }
@@ -394,7 +394,11 @@ static int item_index(const MenuItem *it) {
     while (i < it->nvals && it->vals[i] != *it->val) i++;
     return i < it->nvals ? i : -1;
 }
+/* Renderer = GPU picked in a session started on the CPU renderer: there is no GPU device to switch to (made at
+   start), so it is saved for the next launch and shown as "(restart)"; the CPU renderer goes on */
+static int rend_next;
 static void item_text(const MenuItem *it, char *o, int n) {
+    if (it->val == &opt.renderer && rend_next) { snprintf(o, n, "%s (restart)", rend_names[1]); return; }
     int i = item_index(it);
     if (it->show) it->show(*it->val, o, n);
     else if (it->names && i >= 0) snprintf(o, n, "%s", it->names[i]);
@@ -409,10 +413,19 @@ static void item_step(MenuItem *it, int dir) {
     }
     i = ((i + dir) % it->nvals + it->nvals) % it->nvals;
     *it->val = it->vals[i];
+    int saved = *it->val;   /* what goes to the ini */
+    if (it->val == &opt.renderer) {
+        if (rend_next) { rend_next = 0; *it->val = old = 0; saved = 0; }   /* back to CPU: nothing to do */
+        else if (*it->val && !gdev) {
+            rend_next = 1;
+            *it->val = old;
+            say("The GPU renderer starts with the next launch");
+        }
+    }
     if (*it->val != old && it->apply) it->apply();
     if (it->key && menu_saves()) {
         char b[16];
-        snprintf(b, sizeof b, "%d", *it->val);
+        snprintf(b, sizeof b, "%d", saved);
         if (!ini_set(ini_path, it->sec, it->key, b)) rt_logf("menu: could not write %s\n", ini_path);
     }
 }
@@ -946,8 +959,9 @@ static void menu_draw(SDL_Renderer *r) {
         float ls = ts, vs = ts, room = pw - 2 * pad - (b[0] ? pad : 0);
         if (menu_page == MP_BINDS) room = c1 - px - pad;
         else room -= 8 * vs * (float)strlen(b);
-        while (ls > 1 && 8 * ls * (float)strlen(label) > room) ls -= 1;
+        while (ls > 1 && ls > ts - 1 && 8 * ls * (float)strlen(label) > room) ls -= 1;   /* the label: one size down */
         while (b[0] && vs > 1 && 8 * ls * (float)strlen(label) + 8 * vs * (float)strlen(b) > pw - 3 * pad) vs -= 1;
+        while (ls > 1 && 8 * ls * (float)strlen(label) + (b[0] ? 8 * vs * (float)strlen(b) + pad : 0) > pw - 2 * pad) ls -= 1;
         text(r, px + pad, y, ls, -1, label, 255);
         if (b[0]) text(r, px + pw - pad, y, vs, 1, b, 210);
     }
