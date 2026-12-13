@@ -91,6 +91,74 @@ void ini_str(const char *sec, const char *key, const char *def, char *out, size_
     out[len] = 0;
 }
 
+int plat_replace_file(const char *from, const char *to);   /* plat.h */
+
+int ini_set(const char *path, const char *sec, const char *key, const char *val) {
+    char *src = NULL;
+    size_t sz = 0;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (n > 0) {
+            src = malloc((size_t)n + 1);
+            if (!src) { fclose(f); return 0; }
+            sz = fread(src, 1, (size_t)n, f);
+        }
+        fclose(f);
+    }
+    const char *nlstr = src && memchr(src, '\r', sz) ? "\r\n" : "\n";   /* keep the file's line ends */
+    /* pass 1: where the key line is (rep_a..rep_b), else the end of the section's last entry (ins) */
+    size_t rep_a = 0, rep_b = 0, ins = 0;
+    int in_sec = 0, found = 0, have_sec = 0;
+    for (size_t a = 0; a < sz && !found;) {
+        size_t b = a;
+        while (b < sz && src[b] != '\n') b++;
+        size_t e = b < sz ? b + 1 : b;
+        char line[512];
+        size_t ln = b - a < sizeof line - 1 ? b - a : sizeof line - 1;
+        memcpy(line, src + a, ln);
+        line[ln] = 0;
+        char *l = trim(line);
+        if (*l == '[') {
+            char *r = strchr(l, ']');
+            if (r) { *r = 0; in_sec = ieq(trim(l + 1), sec); if (in_sec) { have_sec = 1; ins = e; } }
+        } else if (in_sec && *l && *l != ';') {
+            char *eq = strchr(l, '=');
+            if (eq) {
+                *eq = 0;
+                if (ieq(trim(l), key)) { rep_a = a; rep_b = b; found = 1; }
+            }
+            ins = e;
+        }
+        a = e;
+    }
+    char tmp[1200];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *o = fopen(tmp, "wb");
+    if (!o) { free(src); return 0; }
+    if (found) {
+        size_t cut = rep_b;
+        if (cut > rep_a && src[cut - 1] == '\r') cut--;
+        fwrite(src, 1, rep_a, o);
+        fprintf(o, "%s=%s", key, val);
+        fwrite(src + cut, 1, sz - cut, o);
+    } else if (have_sec) {
+        fwrite(src, 1, ins, o);
+        if (ins > 0 && src[ins - 1] != '\n') fputs(nlstr, o);
+        fprintf(o, "%s=%s%s", key, val, nlstr);
+        fwrite(src + ins, 1, sz - ins, o);
+    } else {
+        if (sz) fwrite(src, 1, sz, o);
+        if (sz && src[sz - 1] != '\n') fputs(nlstr, o);
+        fprintf(o, "%s[%s]%s%s=%s%s", sz ? nlstr : "", sec, nlstr, key, val, nlstr);
+    }
+    int ok = fclose(o) == 0;
+    free(src);
+    return ok && plat_replace_file(tmp, path);
+}
+
 /* ---- options ------------------------------------------------------------ */
 void config_load(void) {
     opt.volume = ini_int("audio", "volume", 100);

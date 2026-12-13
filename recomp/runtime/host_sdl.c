@@ -265,6 +265,518 @@ static int test_input(void) {
 
 static int has_focus(void) { return win && SDL_GetKeyboardFocus() == win; }
 
+/* ---- touch controls --------------------------------------------------------- */
+/* On-screen pad for phones. rugrats.ini [input] touch = -1 auto (default: on Android, shown until a gamepad is used,
+   back on the next touch; off on the desktop) | 1 always (on the desktop the mouse acts as one finger) | 0 off.
+   Left half: a floating stick (it centres where the thumb lands) that acts like a gamepad's left stick: host_lstick
+   (the game's analog walk) + the d-pad bits. Right half off the buttons: a second floating stick = the right stick
+   (host_rstick: the camera), its rest ring left of the face buttons. Right: the four face buttons (a thumb between
+   two presses both).
+   Top corners: L2 L1 / R2 R1. Bottom middle: SELECT START. Sizes scale with the window height (u). Buttons are
+   bound straight to the PS1 buttons (not through [bindings]). */
+enum { TF_MAX = 10 };
+static struct { SDL_FingerID id; float x, y, x0, y0; int on, stick; } tfing[TF_MAX];   /* x, y in pixels */
+static int touch_mode = -1, pad_used, tw = 1280, th = 720;
+typedef struct { int a; float x, y, w, h; int round; const char *label; } TouchBtn;   /* a = bind_def index */
+enum { TB_N = 10 };
+static TouchBtn tbtn[TB_N];
+static float t_u, t_sx[3], t_sy[3], t_sr;   /* unit, stick rest centres ([1] left, [2] right) and radius */
+
+static int touch_visible(void) {
+    if (touch_mode == 0) return 0;
+    if (touch_mode == 1) return 1;
+#ifdef __ANDROID__
+    return !pad_used;
+#else
+    return 0;
+#endif
+}
+
+static void touch_layout(void) {
+    float u = (float)th;
+    if (u > tw * 0.5f) u = tw * 0.5f;
+    t_u = u;
+    t_sr = 0.15f * u;
+    t_sx[1] = 0.26f * u;
+    t_sy[1] = th - 0.27f * u;
+    t_sx[2] = tw - 0.64f * u;
+    t_sy[2] = th - 0.20f * u;
+    float fx = tw - 0.26f * u, fy = th - 0.30f * u, o = 0.12f * u, r = 0.068f * u;
+    const float sw = 0.22f * u, sh = 0.085f * u, m = 0.03f * u;
+    TouchBtn b[TB_N] = {   /* bind_def: 4 cross, 5 circle, 6 square, 7 triangle, 8 l1, 9 r1, 10 l2, 11 r2, 12 start, 13 select */
+        { 7, fx, fy - o, r, r, 1, NULL }, { 4, fx, fy + o, r, r, 1, NULL },
+        { 6, fx - o, fy, r, r, 1, NULL }, { 5, fx + o, fy, r, r, 1, NULL },
+        { 10, m + sw / 2, m + sh / 2, sw / 2, sh / 2, 0, "L2" }, { 8, m + sw / 2, 2 * m + sh * 1.5f, sw / 2, sh / 2, 0, "L1" },
+        { 11, tw - m - sw / 2, m + sh / 2, sw / 2, sh / 2, 0, "R2" }, { 9, tw - m - sw / 2, 2 * m + sh * 1.5f, sw / 2, sh / 2, 0, "R1" },
+        { 13, tw / 2.0f - 0.13f * u, th - 0.06f * u, 0.10f * u, 0.035f * u, 0, "SELECT" },
+        { 12, tw / 2.0f + 0.13f * u, th - 0.06f * u, 0.10f * u, 0.035f * u, 0, "START" },
+    };
+    memcpy(tbtn, b, sizeof b);
+}
+
+static int touch_hit(const TouchBtn *b, float x, float y, float grow) {
+    float dx = x - b->x, dy = y - b->y;
+    if (b->round) return dx * dx + dy * dy <= (b->w * grow) * (b->w * grow);
+    float g = (grow - 1) * t_u * 0.15f;
+    return fabsf(dx) <= b->w + g && fabsf(dy) <= b->h + g;
+}
+
+/* ---- pause menu ---------------------------------------------------------------- */
+/* Opened by the small MENU button at the top centre (touch pad shown), F1, or a gamepad's Guide / L3+R3. The game
+   is paused while it is open (menu_loop: host_present does not return). Main page: Resume, Save state, Load state,
+   the slot, Settings. Settings: the options that work live in this host, saved to rugrats.ini at once (ini_set).
+   Touch: tap a row (on a setting: left third = previous value, else next); drag to scroll. Keys / d-pad: up / down,
+   left / right change, Enter / Cross picks, Esc / Circle / F1 back. Mouse on the desktop like a finger. */
+static int menu_open, menu_page, menu_sel = -1, int_pending;
+static float menu_scroll;
+static struct { int down, moved; float x0, y0, s0; } mtouch;
+static const char *const m_off_on[] = { "Off", "On" };
+static const char *const m_filt[] = { "Sharp", "Smooth" };
+static const char *const m_aa[] = { "Off", "Downsample", "DS + FXAA" };   /* short: label + value share a row */
+static const char *const m_aniso[] = { "Off", "2x", "4x", "8x", "16x" };
+static const char *const m_dither[] = { "Original", "Off", "Full colour" };
+static const char *const m_subpx[] = { "Off", "Near only", "On" };
+static const char *const m_rcam[] = { "Off", "On", "Auto-center" };
+static const char *const m_inv[] = { "Normal", "Inverted" };
+static const int mv_bool[] = { 0, 1 }, mv_fps[] = { 60, 75, 100, 120, 144, 150, 240 },
+                 mv_res[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, mv_aa[] = { 0, 1, 2 }, mv_aniso[] = { 1, 2, 4, 8, 16 },
+                 mv_dither[] = { 1, 0, 2 }, mv_three[] = { 0, 1, 2 },
+                 mv_vol[] = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
+typedef struct {
+    const char *label; int *val; const int *vals; int n; const char *const *names; const char *fmt;
+    const char *sec, *key;
+} MenuSet;
+static MenuSet msets[] = {
+    { "Widescreen", &opt.widescreen, mv_bool, 2, m_off_on, NULL, "video", "widescreen" },
+    { "Stretch 2D", &opt.stretch2d, mv_bool, 2, m_off_on, NULL, "video", "stretch2d" },
+    { "Frame rate", &opt.fps, mv_fps, 7, NULL, "%d fps", "video", "fps" },
+    { "VSync", &opt.vsync, mv_bool, 2, m_off_on, NULL, "video", "vsync" },
+    { "FPS counter", &show_fps, mv_bool, 2, m_off_on, NULL, "video", "fps_counter" },
+    { "Resolution", &int_pending, mv_res, 9, NULL, "%dx", "video", "internal" },   /* after a restart */
+    { "Filter", &opt.smooth, mv_bool, 2, m_filt, NULL, "video", "smooth" },
+    { "Anti-aliasing", &opt.aa, mv_aa, 3, m_aa, NULL, "video", "aa" },
+    { "Anisotropic filter", &opt.aniso, mv_aniso, 5, m_aniso, NULL, "video", "aniso" },
+    { "Dithering", &opt.dither, mv_dither, 3, m_dither, NULL, "video", "dither" },
+    { "Sub-pixel 3D", &opt.subpixel, mv_three, 3, m_subpx, NULL, "video", "subpixel" },
+    { "Volume", &opt.volume, mv_vol, 11, NULL, "%d%%", "audio", "volume" },
+    { "Music", &opt.vol_music, mv_vol, 11, NULL, "%d%%", "audio", "music" },
+    { "Sound effects", &opt.vol_sfx, mv_vol, 11, NULL, "%d%%", "audio", "sfx" },
+    { "Dialogue", &opt.vol_voice, mv_vol, 11, NULL, "%d%%", "audio", "dialogue" },
+    { "Analog movement", &opt.analog_move, mv_bool, 2, m_off_on, NULL, "input", "analog_move" },
+    { "Camera stick", &opt.rcam, mv_three, 3, m_rcam, NULL, "input", "rstick_camera" },
+    { "Camera up/down", &opt.rcam_invert, mv_bool, 2, m_inv, NULL, "input", "rstick_invert" },
+};
+enum { MSET_N = (int)(sizeof msets / sizeof msets[0]), MAIN_N = 5 };
+static void say(const char *m);
+static int menu_rows(void) { return menu_page ? MSET_N + 1 : MAIN_N; }   /* settings: row 0 = Back */
+
+/* panel and row geometry for the current window */
+static void menu_geom(float *px, float *py, float *pw, float *ph, float *rh, float *ly) {
+    float u = t_u > 0 ? t_u : (float)th;
+    *rh = 0.105f * u;
+    *pw = tw * 0.9f < 1.25f * u ? tw * 0.9f : 1.25f * u;
+    *px = (tw - *pw) / 2;
+    float want = *rh * (menu_rows() + 1.4f);
+    *ph = want < th * 0.92f ? want : th * 0.92f;
+    *py = (th - *ph) / 2;
+    *ly = *py + *rh * 1.2f;   /* first row (under the title) */
+}
+static float menu_max_scroll(void) {
+    float px, py, pw, ph, rh, ly;
+    menu_geom(&px, &py, &pw, &ph, &rh, &ly);
+    float m = menu_rows() * rh - (py + ph - ly - rh * 0.2f);
+    return m > 0 ? m : 0;
+}
+static void menu_set_open(int on) {
+    if (on == menu_open) return;
+    menu_open = on;
+    menu_page = 0;
+    menu_scroll = 0;
+    mtouch.down = 0;
+    for (int i = 0; i < TF_MAX; i++) tfing[i].on = 0;   /* nothing held from before / during the menu */
+    if (on) { int_pending = opt.internal; menu_sel = -1; }
+    else pad_block = 1;
+}
+static void slot_text(char *o, int n) {
+    snprintf(o, n, "%d  %s", state_slot, state_slot_exists(state_slot) ? "(used)" : "(empty)");
+}
+static void set_text(const MenuSet *m, char *o, int n) {
+    int v = *m->val, k = 0;
+    while (k < m->n - 1 && m->vals[k] != v) k++;
+    if (m->names) snprintf(o, n, "%s", m->names[k]);
+    else snprintf(o, n, m->fmt, v);
+    if (m->val == &int_pending && v != opt.internal) snprintf(o + strlen(o), n - strlen(o), " (restart)");
+}
+static void set_step(MenuSet *m, int d) {
+    int k = 0;
+    while (k < m->n - 1 && m->vals[k] != *m->val) k++;
+    k = (k + d + m->n) % m->n;
+    *m->val = m->vals[k];
+    char b[16];
+    snprintf(b, sizeof b, "%d", *m->val);
+    if (!ini_set(ini_path, m->sec, m->key, b)) rt_logf("menu: could not write %s\n", ini_path);
+}
+/* row r activated; d = -1 previous / +1 next value (choices), 0 = pick */
+static void menu_do(int r, int d) {
+    if (!menu_page) {
+        switch (r) {
+        case 0: menu_set_open(0); break;
+        case 1: if (!d) { state_request(1, state_slot); menu_set_open(0); } break;
+        case 2:
+            if (d) break;
+            if (!state_slot_exists(state_slot)) { say("That slot is empty"); break; }
+            state_request(0, state_slot); menu_set_open(0); break;
+        case 3: {
+            state_slot = (state_slot - 1 + (d < 0 ? STATE_SLOTS - 1 : 1)) % STATE_SLOTS + 1;
+            char b[8];
+            snprintf(b, sizeof b, "%d", state_slot);
+            ini_set(ini_path, "game", "slot", b);
+            break;
+        }
+        case 4: if (!d) { menu_page = 1; menu_scroll = 0; menu_sel = menu_sel >= 0 ? 0 : -1; } break;
+        }
+        return;
+    }
+    if (r == 0) { if (!d) { menu_page = 0; menu_scroll = 0; menu_sel = menu_sel >= 0 ? 4 : -1; } return; }
+    set_step(&msets[r - 1], d ? d : 1);
+}
+/* a finger (or the mouse) in the menu: 0 down, 1 move, 2 up */
+static void menu_touch(int what, float x, float y) {
+    float px, py, pw, ph, rh, ly;
+    menu_geom(&px, &py, &pw, &ph, &rh, &ly);
+    if (what == 0) { mtouch.down = 1; mtouch.moved = 0; mtouch.x0 = x; mtouch.y0 = y; mtouch.s0 = menu_scroll; return; }
+    if (!mtouch.down) return;
+    if (what == 1) {
+        if (fabsf(y - mtouch.y0) > rh * 0.3f) mtouch.moved = 1;
+        if (mtouch.moved) {
+            menu_scroll = mtouch.s0 - (y - mtouch.y0);
+            float m = menu_max_scroll();
+            if (menu_scroll < 0) menu_scroll = 0;
+            if (menu_scroll > m) menu_scroll = m;
+        }
+        return;
+    }
+    mtouch.down = 0;
+    if (mtouch.moved) return;
+    if (x < px || x > px + pw || y < py || y > py + ph) {   /* outside the panel: back / close */
+        if (menu_page) menu_do(0, 0); else menu_set_open(0);
+        return;
+    }
+    if (y < ly) return;
+    int r = (int)((y - ly + menu_scroll) / rh);
+    if (r < 0 || r >= menu_rows()) return;
+    menu_sel = -1;
+    int choice = (!menu_page && r == 3) || (menu_page && r > 0);
+    menu_do(r, choice ? (x < px + pw / 3 ? -1 : 1) : 0);
+}
+/* keys and the d-pad: 0 up, 1 down, 2 left, 3 right, 4 pick, 5 back */
+static void menu_nav(int k) {
+    int n = menu_rows();
+    if (menu_sel < 0) menu_sel = 0;
+    else if (k == 0) menu_sel = (menu_sel + n - 1) % n;
+    else if (k == 1) menu_sel = (menu_sel + 1) % n;
+    if (k == 2 || k == 3) menu_do(menu_sel, k == 2 ? -1 : 1);
+    if (k == 4) menu_do(menu_sel, 0);
+    if (k == 5) { if (menu_page) menu_do(0, 0); else menu_set_open(0); }
+    if (menu_open && menu_sel >= 0) {   /* keep the selection in view */
+        float px, py, pw, ph, rh, ly;
+        menu_geom(&px, &py, &pw, &ph, &rh, &ly);
+        float top = menu_sel * rh, view = py + ph - ly - rh * 0.2f;
+        if (top < menu_scroll) menu_scroll = top;
+        if (top + rh > menu_scroll + view) menu_scroll = top + rh - view;
+    }
+}
+
+/* the MENU button (top centre) */
+static void menu_btn(float *x, float *y, float *hw, float *hh) {
+    *x = tw / 2.0f; *y = 0.055f * t_u; *hw = 0.075f * t_u; *hh = 0.035f * t_u;
+}
+
+static void touch_event(const SDL_Event *e) {
+    if (touch_mode == 0) return;
+    const SDL_TouchFingerEvent *f = &e->tfinger;
+    float x = f->x * tw, y = f->y * th;
+    if (menu_open) {
+        menu_touch(e->type == SDL_EVENT_FINGER_DOWN ? 0 : e->type == SDL_EVENT_FINGER_MOTION ? 1 : 2, x, y);
+        return;
+    }
+    int i = 0;
+    while (i < TF_MAX && !(tfing[i].on && tfing[i].id == f->fingerID)) i++;
+    if (e->type == SDL_EVENT_FINGER_DOWN && touch_visible()) {
+        float bx, by, bw, bh;
+        menu_btn(&bx, &by, &bw, &bh);
+        if (fabsf(x - bx) <= bw * 1.3f && fabsf(y - by) <= bh * 1.6f) { menu_set_open(1); return; }
+    }
+    if (e->type == SDL_EVENT_FINGER_DOWN) {
+        pad_used = 0;
+        if (i == TF_MAX) for (i = 0; i < TF_MAX && tfing[i].on; i++) {}
+        if (i == TF_MAX) return;
+        int on_btn = 0;
+        for (int k = 0; k < TB_N; k++) if (touch_hit(&tbtn[k], x, y, 1.35f)) on_btn = 1;
+        tfing[i].id = f->fingerID;
+        tfing[i].on = 1;
+        int s = on_btn ? 0 : x < tw * 0.5f ? 1 : 2;   /* 0 buttons, 1 left stick, 2 right stick */
+        for (int k = 0; k < TF_MAX; k++) if (s && tfing[k].on && tfing[k].stick == s) s = 0;   /* one finger each */
+        tfing[i].stick = s;
+        tfing[i].x0 = x; tfing[i].y0 = y;
+        if (s) {   /* near the rest place: centre there (a tap on the drawn stick is not a push) */
+            float dx = x - t_sx[s], dy = y - t_sy[s];
+            if (dx * dx + dy * dy <= t_sr * t_sr) { tfing[i].x0 = t_sx[s]; tfing[i].y0 = t_sy[s]; }
+        }
+    } else if (i == TF_MAX) {
+        return;
+    } else if (e->type != SDL_EVENT_FINGER_MOTION) {
+        tfing[i].on = 0;
+        return;
+    }
+    tfing[i].x = x; tfing[i].y = y;
+}
+
+/* stick s's push (1 left, 2 right), x right / y up, length <= 1 (0 with no finger on it) */
+static void touch_stick(int s, float *sx, float *sy) {
+    *sx = *sy = 0;
+    if (!touch_visible()) return;
+    for (int i = 0; i < TF_MAX; i++)
+        if (tfing[i].on && tfing[i].stick == s) {
+            float dx = (tfing[i].x - tfing[i].x0) / t_sr, dy = -(tfing[i].y - tfing[i].y0) / t_sr;
+            float m = sqrtf(dx * dx + dy * dy);
+            if (m < 0.15f) return;
+            if (m > 1) { dx /= m; dy /= m; }
+            *sx = dx; *sy = dy;
+            return;
+        }
+}
+
+static uint16_t touch_buttons(void) {
+    if (!touch_visible()) return 0;
+    uint16_t b = 0;
+    for (int i = 0; i < TF_MAX; i++)
+        if (tfing[i].on && !tfing[i].stick)
+            for (int k = 0; k < TB_N; k++)
+                if (touch_hit(&tbtn[k], tfing[i].x, tfing[i].y, 1.3f)) b |= (uint16_t)(1 << bind_def[tbtn[k].a].bit);
+    float sx, sy;
+    touch_stick(1, &sx, &sy);   /* the d-pad, as pad_phys does for a gamepad's left stick */
+    if (sx > 0.4f) b |= 1 << 5;
+    if (sx < -0.4f) b |= 1 << 7;
+    if (sy > 0.4f) b |= 1 << 4;
+    if (sy < -0.4f) b |= 1 << 6;
+    return b;
+}
+
+/* drawing: one batch of triangles, then the labels in SDL's 8x8 debug font */
+enum { TV_MAX = 6144 };
+static SDL_Vertex tv[TV_MAX];
+static int tvn;
+static void tv_tri(float x0, float y0, float x1, float y1, float x2, float y2, SDL_FColor c) {
+    if (tvn + 3 > TV_MAX) return;
+    SDL_Vertex *v = &tv[tvn];
+    v[0].position.x = x0; v[0].position.y = y0;
+    v[1].position.x = x1; v[1].position.y = y1;
+    v[2].position.x = x2; v[2].position.y = y2;
+    for (int i = 0; i < 3; i++) { v[i].color = c; v[i].tex_coord.x = v[i].tex_coord.y = 0; }
+    tvn += 3;
+}
+static void tv_line(float x0, float y0, float x1, float y1, float w, SDL_FColor c) {
+    float dx = x1 - x0, dy = y1 - y0, m = sqrtf(dx * dx + dy * dy);
+    if (m <= 0) return;
+    float nx = -dy / m * w / 2, ny = dx / m * w / 2;
+    tv_tri(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, c);
+    tv_tri(x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c);
+}
+static void tv_disc(float x, float y, float r, SDL_FColor c) {
+    const int n = 32;
+    for (int i = 0; i < n; i++) {
+        float a0 = i * 6.2831853f / n, a1 = (i + 1) * 6.2831853f / n;
+        tv_tri(x, y, x + r * cosf(a0), y + r * sinf(a0), x + r * cosf(a1), y + r * sinf(a1), c);
+    }
+}
+static void tv_ring(float x, float y, float r, float w, SDL_FColor c) {
+    const int n = 32;
+    for (int i = 0; i < n; i++) {
+        float a0 = i * 6.2831853f / n, a1 = (i + 1) * 6.2831853f / n;
+        float c0 = cosf(a0), s0 = sinf(a0), c1 = cosf(a1), s1 = sinf(a1), ro = r + w / 2, ri = r - w / 2;
+        tv_tri(x + ro * c0, y + ro * s0, x + ro * c1, y + ro * s1, x + ri * c1, y + ri * s1, c);
+        tv_tri(x + ro * c0, y + ro * s0, x + ri * c1, y + ri * s1, x + ri * c0, y + ri * s0, c);
+    }
+}
+static void tv_rect(float x, float y, float hw, float hh, SDL_FColor c) {
+    tv_tri(x - hw, y - hh, x + hw, y - hh, x + hw, y + hh, c);
+    tv_tri(x - hw, y - hh, x + hw, y + hh, x - hw, y + hh, c);
+}
+
+/* text in SDL's 8x8 debug font, s pixels per font pixel; align -1 left, 0 centre, 1 right of x; y = centre.
+   text_clip (pixels, w = 0: none) limits it; SDL scales a clip rect with the render scale, so it is set here. */
+static SDL_Rect text_clip;
+static void text(SDL_Renderer *r, float x, float y, float s, int align, const char *str, Uint8 a) {
+    float w = 8.0f * s * (float)strlen(str);
+    x -= align < 0 ? 0 : align == 0 ? w / 2 : w;
+    SDL_SetRenderScale(r, s, s);
+    if (text_clip.w) {
+        SDL_Rect c = { (int)(text_clip.x / s), (int)(text_clip.y / s), (int)(text_clip.w / s) + 1, (int)(text_clip.h / s) + 1 };
+        SDL_SetRenderClipRect(r, &c);
+    }
+    SDL_SetRenderDrawColor(r, 255, 255, 255, a);
+    SDL_RenderDebugText(r, x / s, y / s - 4, str);
+    SDL_SetRenderScale(r, 1, 1);
+    if (text_clip.w) SDL_SetRenderClipRect(r, &text_clip);
+}
+static float text_scale(float px) {   /* font scale for text about px pixels high */
+    float s = SDL_roundf(px / 8);
+    return s < 1 ? 1 : s;
+}
+
+static void menu_draw(SDL_Renderer *r) {
+    float px, py, pw, ph, rh, ly;
+    menu_geom(&px, &py, &pw, &ph, &rh, &ly);
+    const SDL_FColor dim = { 0, 0, 0, 0.6f }, panel = { 0.07f, 0.06f, 0.11f, 0.94f },
+                     edge = { 0.545f, 0.361f, 0.965f, 1 }, row = { 1, 1, 1, 0.06f }, sel = { 0.545f, 0.361f, 0.965f, 0.45f };
+    tvn = 0;
+    tv_rect(tw / 2.0f, th / 2.0f, tw / 2.0f, th / 2.0f, dim);
+    tv_rect(px + pw / 2, py + ph / 2, pw / 2, ph / 2, panel);
+    float lw = t_u * 0.006f < 2 ? 2 : t_u * 0.006f;
+    tv_line(px, py, px + pw, py, lw, edge);
+    tv_line(px + pw, py, px + pw, py + ph, lw, edge);
+    tv_line(px + pw, py + ph, px, py + ph, lw, edge);
+    tv_line(px, py + ph, px, py, lw, edge);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(r, NULL, tv, tvn, NULL, 0);
+    float ts = text_scale(rh * 0.36f), hs = text_scale(rh * 0.5f), pad = rh * 0.35f;
+    text(r, px + pw / 2, py + rh * 0.6f, hs, 0, menu_page ? "Settings" : "Paused", 255);
+    SDL_Rect clip = { (int)px, (int)(ly - 1), (int)pw, (int)(py + ph - ly - rh * 0.2f) + 2 };
+    SDL_SetRenderClipRect(r, &clip);
+    text_clip = clip;
+    tvn = 0;
+    for (int i = 0; i < menu_rows(); i++) {
+        float y = ly + i * rh - menu_scroll;
+        if (y + rh < ly || y > py + ph) continue;
+        tv_rect(px + pw / 2, y + rh / 2, pw / 2 - pad / 2, rh / 2 - rh * 0.06f, i == menu_sel ? sel : row);
+    }
+    SDL_RenderGeometry(r, NULL, tv, tvn, NULL, 0);
+    for (int i = 0; i < menu_rows(); i++) {
+        float y = ly + i * rh - menu_scroll + rh / 2;
+        if (y + rh < ly || y - rh > py + ph) continue;
+        char v[64] = "";
+        const char *label;
+        if (!menu_page) {
+            static const char *const mainl[MAIN_N] = { "Resume", "Save state", "Load state", "Slot", "Settings  >" };
+            label = mainl[i];
+            if (i == 3) slot_text(v, sizeof v);
+        } else if (i == 0) {
+            label = "<  Back";
+        } else {
+            label = msets[i - 1].label;
+            set_text(&msets[i - 1], v, sizeof v);
+        }
+        text(r, px + pad, y, ts, -1, label, 255);
+        if (v[0]) {
+            char b[80];
+            snprintf(b, sizeof b, "< %s >", v);
+            text(r, px + pw - pad, y, ts, 1, b, 210);
+        }
+    }
+    text_clip.w = 0;
+    SDL_SetRenderClipRect(r, NULL);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+}
+
+static const char *toast_text(void);
+static int fps_shown;
+static void pad_draw(SDL_Renderer *r);
+
+/* everything drawn over the picture: the pause menu, else the touch pad + MENU button; messages and the fps */
+static void touch_draw(SDL_Renderer *r, int cw, int ch) {
+    if (cw != tw || ch != th) { tw = cw; th = ch; touch_layout(); }
+    if (menu_open) menu_draw(r);
+    else if (touch_visible()) pad_draw(r);
+    if (!menu_open && !touch_visible()) return;   /* desktop without touch: messages and fps stay in the title */
+    float ts = text_scale(t_u * 0.032f);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    const char *m = toast_text();
+    if (m) {
+        SDL_FRect bg = { tw / 2.0f - 8 * ts * (strlen(m) + 2) / 2, menu_open ? th - 22 * ts : t_u * 0.13f,
+                         8 * ts * (strlen(m) + 2), 16 * ts };   /* under the menu panel while it is open */
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 170);
+        SDL_RenderFillRect(r, &bg);
+        text(r, tw / 2.0f, bg.y + bg.h / 2, ts, 0, m, 255);
+    }
+    if (show_fps && !menu_open) {
+        char b[16];
+        snprintf(b, sizeof b, "%d fps", fps_shown);
+        text(r, tw / 2.0f + 0.12f * t_u, 0.055f * t_u, ts, -1, b, 200);
+    }
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+}
+
+static void pad_draw(SDL_Renderer *r) {
+    uint16_t held = touch_buttons();
+    const SDL_FColor bg = { 1, 1, 1, 0.16f }, bgp = { 1, 1, 1, 0.38f }, fg = { 1, 1, 1, 0.55f };
+    const SDL_FColor sym[4] = { { 0.45f, 1, 0.75f, 0.7f }, { 0.55f, 0.7f, 1, 0.7f },   /* triangle, cross */
+                                { 1, 0.6f, 0.85f, 0.7f }, { 1, 0.45f, 0.45f, 0.7f } }; /* square, circle */
+    const float lw = t_u * 0.012f;
+    tvn = 0;
+    for (int k = 0; k < TB_N; k++) {
+        const TouchBtn *b = &tbtn[k];
+        int on = (held >> bind_def[b->a].bit) & 1;
+        if (b->round) {
+            tv_disc(b->x, b->y, b->w, on ? bgp : bg);
+            float s = b->w * 0.45f;
+            SDL_FColor c = sym[k];
+            if (k == 0) {
+                float h = s * 0.87f;
+                tv_line(b->x, b->y - s, b->x + h, b->y + s * 0.5f, lw, c);
+                tv_line(b->x + h, b->y + s * 0.5f, b->x - h, b->y + s * 0.5f, lw, c);
+                tv_line(b->x - h, b->y + s * 0.5f, b->x, b->y - s, lw, c);
+            } else if (k == 1) {
+                tv_line(b->x - s * 0.75f, b->y - s * 0.75f, b->x + s * 0.75f, b->y + s * 0.75f, lw, c);
+                tv_line(b->x - s * 0.75f, b->y + s * 0.75f, b->x + s * 0.75f, b->y - s * 0.75f, lw, c);
+            } else if (k == 2) {
+                float q = s * 0.72f;
+                tv_line(b->x - q, b->y - q, b->x + q, b->y - q, lw, c);
+                tv_line(b->x + q, b->y - q, b->x + q, b->y + q, lw, c);
+                tv_line(b->x + q, b->y + q, b->x - q, b->y + q, lw, c);
+                tv_line(b->x - q, b->y + q, b->x - q, b->y - q, lw, c);
+            } else {
+                tv_ring(b->x, b->y, s * 0.8f, lw, c);
+            }
+        } else {
+            tv_rect(b->x, b->y, b->w, b->h, on ? bgp : bg);
+        }
+    }
+    for (int s = 1; s <= 2; s++) {   /* sticks: the base where it is held (else at rest), the knob at the thumb */
+        float bx = t_sx[s], by = t_sy[s], kx = bx, ky = by;
+        for (int i = 0; i < TF_MAX; i++)
+            if (tfing[i].on && tfing[i].stick == s) {
+                bx = tfing[i].x0; by = tfing[i].y0;
+                float dx = tfing[i].x - bx, dy = tfing[i].y - by, m = sqrtf(dx * dx + dy * dy);
+                if (m > t_sr) { dx *= t_sr / m; dy *= t_sr / m; }
+                kx = bx + dx; ky = by + dy;
+                break;
+            }
+        tv_disc(bx, by, t_sr, bg);
+        tv_ring(bx, by, t_sr, lw, fg);
+        tv_disc(kx, ky, t_sr * 0.45f, (kx != bx || ky != by) ? bgp : bg);
+    }
+    {   /* MENU button: three bars */
+        float bx, by, bw, bh;
+        menu_btn(&bx, &by, &bw, &bh);
+        tv_rect(bx, by, bw, bh, bg);
+        for (int k = -1; k <= 1; k++) tv_line(bx - bh * 0.7f, by + k * bh * 0.45f, bx + bh * 0.7f, by + k * bh * 0.45f, lw, fg);
+    }
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(r, NULL, tv, tvn, NULL, 0);
+    float s = SDL_roundf(t_u * 0.032f / 8);
+    if (s < 1) s = 1;
+    SDL_SetRenderScale(r, s, s);
+    SDL_SetRenderDrawColor(r, 255, 255, 255, 150);
+    for (int k = 0; k < TB_N; k++)
+        if (tbtn[k].label) {
+            float w = 8.0f * (float)strlen(tbtn[k].label);
+            SDL_RenderDebugText(r, tbtn[k].x / s - w / 2, tbtn[k].y / s - 4, tbtn[k].label);
+        }
+    SDL_SetRenderScale(r, 1, 1);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+}
+
 static uint16_t pad_held(int port) {
     uint16_t b = 0;
     if (port == 0) b |= (uint16_t)test_input();
@@ -274,6 +786,10 @@ static uint16_t pad_held(int port) {
     }
     uint32_t p = pad_phys(port);
     for (int a = 0; a < BA_N; a++) if (p & (1u << bind_pad[a])) b |= (uint16_t)(1 << bind_def[a].bit);
+    if (port == 0) {
+        if (p) pad_used = 1;   /* touch = auto: a gamepad in use hides the on-screen pad until the next touch */
+        b |= touch_buttons();
+    }
     return b;
 }
 
@@ -326,6 +842,11 @@ void host_rstick(float *x, float *y) {
         if (ks[SDL_SCANCODE_I]) fy += 1;
         if (ks[SDL_SCANCODE_K]) fy -= 1;
     }
+    {
+        float tx, ty;
+        touch_stick(2, &tx, &ty);
+        fx += tx; fy += ty;
+    }
     stick(SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, &fx, &fy);
     *x = fx; *y = fy;
 }
@@ -334,6 +855,7 @@ void host_lstick(float *x, float *y) {
     float fx = 0, fy = 0;
     *x = *y = 0;
     if (pad_block) return;
+    touch_stick(1, &fx, &fy);
     stick(SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, &fx, &fy);
     *x = fx; *y = fy;
 }
@@ -353,10 +875,11 @@ void host_state(StateIO *s) {   /* the scripted-input clock, so a load in a test
 static uint64_t msg_until, esc_until;
 static char title_msg[128];
 
-static void say(const char *m) {   /* short message in the window title for 3 s (no on-screen text yet) */
+static void say(const char *m) {   /* short message for 3 s: window title; on screen with the touch pad / menu */
     snprintf(title_msg, sizeof title_msg, "%s", m);
     msg_until = SDL_GetTicks() + 3000;
 }
+static const char *toast_text(void) { return SDL_GetTicks() < msg_until && title_msg[0] ? title_msg : NULL; }
 
 static void update_title(void) {
     static char last[256];
@@ -368,6 +891,7 @@ static void update_title(void) {
         uint64_t now = SDL_GetTicks();
         if (now - t0 >= 1000) { shown = (int)((present_count - n0) * 1000 / (now - t0 ? now - t0 : 1)); t0 = now; n0 = present_count; }
         snprintf(fps, sizeof fps, " [%d fps]", shown);
+        fps_shown = shown;
     }
     if (mods_active()) snprintf(md, sizeof md, " - %d mod%s", mods_active(), mods_active() == 1 ? "" : "s");
     snprintf(t, sizeof t, "Rugrats: Search for Reptar (native, SDL) - %d fps%s%s%s%s", opt.fps, md, fps,
@@ -397,7 +921,17 @@ static void on_key(const SDL_KeyboardEvent *k) {
     if (k->repeat) return;
     SDL_Keycode c = k->key;
     if ((c == SDLK_RETURN && (k->mod & SDL_KMOD_ALT)) || c == SDLK_F11) { set_fullscreen(!fullscreen); return; }
-    if (c == SDLK_F1) { say("F1 menu: not in the SDL build yet"); return; }
+    if (c == SDLK_F1) { menu_set_open(!menu_open); return; }
+    if (menu_open) {
+        if (c == SDLK_UP) menu_nav(0);
+        else if (c == SDLK_DOWN) menu_nav(1);
+        else if (c == SDLK_LEFT) menu_nav(2);
+        else if (c == SDLK_RIGHT) menu_nav(3);
+        else if (c == SDLK_RETURN || c == SDLK_SPACE || c == SDLK_KP_ENTER) menu_nav(4);
+        else if (c == SDLK_ESCAPE || c == SDLK_BACKSPACE || c == SDLK_AC_BACK) menu_nav(5);
+        return;
+    }
+    if (c == SDLK_AC_BACK) { menu_set_open(1); return; }   /* Android back button / gesture */
     if (c == SDLK_F3) { show_fps = !show_fps; return; }
     if (c == SDLK_F5) { state_request(1, state_slot); return; }
     if (c == SDLK_F7) { state_request(0, state_slot); return; }
@@ -422,6 +956,9 @@ static void on_key(const SDL_KeyboardEvent *k) {
     }
 }
 
+static int win_w(void) { int w = 1, h = 1; SDL_GetWindowSize(win, &w, &h); return w > 0 ? w : 1; }
+static int win_h(void) { int w = 1, h = 1; SDL_GetWindowSize(win, &w, &h); return h > 0 ? h : 1; }
+
 static void pump(void) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -431,6 +968,41 @@ static void pump(void) {
         case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED: pads_refresh(); break;
         case SDL_EVENT_WINDOW_DISPLAY_CHANGED: case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED: query_hz(); break;
         case SDL_EVENT_WINDOW_FOCUS_LOST: pad_block = 1; break;   /* keys held while leaving must not stick */
+        case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED: touch_event(&e); break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION:
+            /* the menu by mouse (not mouse events SDL makes from touches, nor with touch=1, where the mouse
+               already sends finger events) */
+            if (menu_open && touch_mode != 1 && e.button.which != SDL_TOUCH_MOUSEID) {
+                if (e.type == SDL_EVENT_MOUSE_MOTION) { if (e.motion.state & SDL_BUTTON_LMASK) menu_touch(1, e.motion.x * tw / (float)win_w(), e.motion.y * th / (float)win_h()); }
+                else if (e.button.button == SDL_BUTTON_LEFT)
+                    menu_touch(e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : 2, e.button.x * tw / (float)win_w(), e.button.y * th / (float)win_h());
+            }
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            if (menu_open) {
+                menu_scroll -= e.wheel.y * t_u * 0.105f;
+                if (menu_scroll < 0) menu_scroll = 0;
+                if (menu_scroll > menu_max_scroll()) menu_scroll = menu_max_scroll();
+            }
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+            SDL_Gamepad *g = SDL_GetGamepadFromID(e.gbutton.which);
+            int b = e.gbutton.button;
+            if (b == SDL_GAMEPAD_BUTTON_GUIDE || ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) && g &&
+                SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK) && SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_STICK))) {
+                menu_set_open(!menu_open);
+                break;
+            }
+            if (!menu_open) break;
+            if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) menu_nav(0);
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) menu_nav(1);
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) menu_nav(2);
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) menu_nav(3);
+            else if (b == SDL_GAMEPAD_BUTTON_SOUTH) menu_nav(4);
+            else if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_START) menu_nav(5);
+            break;
+        }
         default: break;
         }
     }
@@ -523,6 +1095,7 @@ static void show(void) {
             if (vh > 480) vh = 480;
             if (!gpu_present_hr(&vx, &vy, &vw, &vh, &late)) {
                 hw_present(vx, vy, vw, vh, (int)dst.x, (int)dst.y, (int)dst.w, (int)dst.h, opt.smooth | ((opt.aa & 3) << 1), 0, 0);
+                touch_draw(ren, cw, ch);
                 win_shot();
                 SDL_RenderPresent(ren);
                 return;
@@ -536,10 +1109,11 @@ static void show(void) {
         tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, fb_w, fb_h);
         tex_w = fb_w; tex_h = fb_h;
     }
-    if (!tex) { SDL_RenderPresent(ren); return; }
+    if (!tex) { touch_draw(ren, cw, ch); SDL_RenderPresent(ren); return; }
     SDL_SetTextureScaleMode(tex, opt.smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     SDL_UpdateTexture(tex, NULL, fb, fb_w * 4);
     SDL_RenderTexture(ren, tex, NULL, &dst);
+    touch_draw(ren, cw, ch);
     win_shot();
     SDL_RenderPresent(ren);
 }
@@ -552,8 +1126,61 @@ static void write_bmp(const char *path) {
     SDL_DestroySurface(s);
 }
 
+static void touch_script(void) {   /* RUGRATS_TOUCHIN=<frame>:<x0>:<y0>:<x1>:<y1>:<frames held>,...: a scripted finger (window
+                            0..1), down at x0 y0, moved to x1 y1 a frame later, lifted after the held frames (tests;
+                            frames as the shot numbers count them, not the clock a state load restores) */
+        static float tin[8][6]; static int ntin = -1, tst[8];
+        if (ntin < 0) {
+            ntin = 0;
+            const char *e = getenv("RUGRATS_TOUCHIN");
+            int used = 0;
+            while (e && *e && ntin < 8 && sscanf(e, "%f:%f:%f:%f:%f:%f%n", &tin[ntin][0], &tin[ntin][1], &tin[ntin][2],
+                                                  &tin[ntin][3], &tin[ntin][4], &tin[ntin][5], &used) == 6) {
+                ntin++;
+                e += used;
+                if (*e == ',') e++;
+            }
+        }
+        for (int i = 0; i < ntin; i++) {
+            float *q = tin[i];
+            int st = frame_no >= q[0] + q[5] ? 3 : frame_no >= q[0] + 1 ? 2 : frame_no >= q[0] ? 1 : 0;
+            if (st <= tst[i]) continue;
+            if (st == 3 && tst[i] < 2) st = tst[i] + 1;   /* down and move before the lift, one step a frame */
+            SDL_Event ev;
+            SDL_zero(ev);
+            ev.type = st == 1 ? SDL_EVENT_FINGER_DOWN : st == 2 ? SDL_EVENT_FINGER_MOTION : SDL_EVENT_FINGER_UP;
+            ev.tfinger.fingerID = 100 + i;
+            ev.tfinger.x = st == 1 ? q[1] : q[3];
+            ev.tfinger.y = st == 1 ? q[2] : q[4];
+            touch_event(&ev);
+            tst[i] = st;
+        }
+    }
+
+/* the pause menu: the game stays where it is (no guest code runs) until the menu closes. In test mode each pass
+   counts as a frame, so RUGRATS_TOUCHIN can tap through it and RUGRATS_SHOTWIN window shots show it. */
+static void show(void);
+static void menu_loop(void) {
+    if (au) SDL_PauseAudioStreamDevice(au);
+    while (menu_open && !quit) {
+        show();
+        pump();
+        if (test_frames) {
+            frame_no++;
+            touch_script();   /* window shots (RUGRATS_SHOTWIN) come from show() */
+            if (frame_no >= test_frames) { rt_logf("test done at frame %d (menu open)\n", frame_no); exit(0); }
+        } else {
+            SDL_Delay(16);
+        }
+    }
+    if (au) SDL_ResumeAudioStreamDevice(au);
+    last_frame = SDL_GetPerformanceCounter();
+}
+
 void host_present(void) {
     pump();
+    if (quit) { rt_logf("quit\n"); exit(0); }
+    if (menu_open) menu_loop();
     if (quit) { rt_logf("quit\n"); exit(0); }
     int sync = want_vsync();
     if (sync != vsync_on) { SDL_SetRenderVSync(ren, sync ? 1 : 0); vsync_on = sync; }
@@ -581,6 +1208,7 @@ void host_present(void) {
                 at[i] = -1;
             }
     }
+    if (test_frames) touch_script();
     if (test_frames) {
         static int shot_from = -1;   /* RUGRATS_SHOTFROM=<frame>: no shots before that frame */
         if (shot_from < 0) { const char *e = getenv("RUGRATS_SHOTFROM"); shot_from = e ? atoi(e) : 0; }
@@ -636,6 +1264,12 @@ static void load_config(void) {
     config_load();
     show_fps = ini_int("video", "fps_counter", 0) != 0;
     bind_load();
+    touch_mode = ini_int("input", "touch", -1);
+    { const char *e = getenv("RUGRATS_TOUCH"); if (e) touch_mode = atoi(e); }
+#ifndef __ANDROID__
+    if (touch_mode == 1) SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "1");   /* the mouse as a finger (testing) */
+#endif
+    touch_layout();
     state_slot = ini_int("game", "slot", 1);
     if (state_slot < 1 || state_slot > STATE_SLOTS) state_slot = 1;
     snprintf(opt.saves, sizeof opt.saves, "%s" SEP "saves", base_dir);

@@ -11,6 +11,11 @@
 void ini_open(const char *path);
 int ini_int(const char *sec, const char *key, int def);
 void ini_str(const char *sec, const char *key, const char *def, char *out, size_t n);
+/* writes key=value into [sec] of the ini file at path: the first matching key (case ignored) is replaced, else the
+   key goes after the section's last entry, else a new section is appended; every other line stays as it was. Written
+   to path.tmp, then renamed over the file. Does not change what ini_int / ini_str read until the next ini_open.
+   1 = written. */
+int ini_set(const char *path, const char *sec, const char *key, const char *val);
 
 /* every opt.* field rugrats.ini sets (ini_open first); the host reads its own keys (bindings, slot, fps counter) */
 void config_load(void);
