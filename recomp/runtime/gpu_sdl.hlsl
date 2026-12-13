@@ -4,9 +4,12 @@
    - native VRAM is a read-only storage buffer (two 16-bit pixels per uint), not an R16_UINT texture;
    - SDL_GPU has no dual-source blending: the blend factor of a semi-transparent pixel goes out in alpha (cf3.x = 1,
      colour draw, alpha not written) and the mask bit is written by a second draw (cf3.x = 0, alpha only), gpu_sdl.c;
-   - not yet: object depth (oz: ps_to, ps_ow, ...), room over object, early-Z, MSAA, texture packs.
-   Resource sets as SDL_GPU wants them for SPIR-V: vertex uniforms set 1, fragment storage buffers set 2, fragment
-   uniforms set 3. */
+   - object depth oz (R32_FLOAT) is read through a combined image sampler (oz + ozs, Load only), so every fragment
+     shader has 1 sampler (binding 0) and the VRAM buffer at binding 1 (gpu_sdl.c binds a 1x1 dummy while oz is
+     the render target);
+   - not yet: MSAA, texture packs.
+   Resource sets as SDL_GPU wants them for SPIR-V: vertex uniforms set 1, fragment samplers then storage buffers set 2,
+   fragment uniforms set 3. */
 #define HP 0.5
 #ifdef VS
 #define CSET 1
@@ -27,7 +30,10 @@ P vs_main(VI i) { P o; o.p = float4((i.p.x + HP) * rt.x - 1, 1 - (i.p.y + HP) * 
   float w = i.pw > 0 ? i.pw : 1.0;
   o.c = i.c; o.tw = float3(i.t * w, w); o.a = i.a; o.zn = i.zn; o.r = i.r; return o; }
 
-[[vk::binding(0, 2)]] StructuredBuffer<uint> vr;
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float> oz;
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ozs;
+[[vk::binding(1, 2)]] StructuredBuffer<uint> vr;
+float OZL(float2 p) { return oz.Load(int3(int2(p), 0)); }
 uint V(int x, int y) { uint i = uint(y & 511) * 1024u + uint(x & 1023); return (vr[i >> 1] >> ((i & 1u) * 16u)) & 0xFFFFu; }
 float4 C15(uint c) { return float4(float(c & 31u), float((c >> 5) & 31u), float((c >> 10) & 31u),
                                    float((c >> 15) & 1u) * 31.0) / 31.0; }
@@ -51,6 +57,71 @@ OT ps_h(P i) {
   O o = shade(i); OT t; t.c = OUT(o); t.d = 0.999;
   return t;
 }
+/* ---- object sort fix (opt.objsort, gpu.c hr_oz), room over object, early-Z: ported from gpu_d3d11.c hw_src (single
+   sample); the comments there explain the rules ---- */
+#define SAME(oi, id) ((id) != 0u && ((oi) == (id) || (cf2.z != 0u && (oi) == ((id) | 0x1000u))))
+float OZK(P i) { return ((i.a.z >> 16) & 0xFFFu) >= 4091u ? asfloat(cf2.w) : asfloat(cfg.w); }
+uint OZID(P i) { uint id = (i.a.z >> 16) & 0x1FFFu;
+  return id | (cf2.z != 0u && id != 0u && (i.a.z & 0x20000000u) != 0u ? 0x1000u : 0u); }
+bool lowhid(float iz, uint id, float o) {
+  if ((id & 0xFFFu) != 4092u || o <= 0) return false;
+  uint lo = asuint(o) & 0xFFFu;
+  float g = lo == 4093u ? 0.0244140625 : lo == 4091u ? 0.00048828125 : -1.0;
+  float k = iz * (asfloat(cfg.z) - g);
+  return g >= 0 && k < 0.999 && iz / (1.0 - k) < o;
+}
+bool ohid(P i, float o) {
+  float iz = i.p.z * 64.0, k = iz * asfloat(cfg.z);
+  uint id = (i.a.z >> 16) & 0x1FFFu, oi = asuint(o) & 0x1FFFu;
+  if (lowhid(iz, id, o)) return true;
+  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&
+      (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||
+       (oi != 0u && (i.a.z & 0x80000000u) != 0u))) {
+    float kf = iz * (asfloat(cfg.z) + ex.w);
+    if (SAME(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) return true;
+  }
+  return false;
+}
+OT ps_to(P i) { OT t = ps_test(i); if (ohid(i, OZL(i.p.xy))) discard; return t; }
+float ps_ow(P i, out float d : SV_Depth) : SV_Target0 {
+  OT t = ps_test(i); d = t.d;
+  float iz = i.p.z * 64.0, k = iz * OZK(i);
+  return asfloat((asuint(k >= 0.99 ? 1e29 : iz / (1.0 - k)) & ~0x1FFFu) | OZID(i));
+}
+float ps_oc(P i, out float d : SV_Depth) : SV_Target0 { OT t = ps_test(i); d = t.d; return 0; }
+float ps_och(P i, out float d : SV_Depth) : SV_Target0 { O o = shade(i); d = 0.999; return 0; }
+float rzb(P i) { return (i.zn > 0 ? i.zn : i.p.z) * 64.0 - max(abs(ddx(i.p.z)), abs(ddy(i.p.z))) * ex.y; }
+float zlim(P i) { return exp2(float((i.a.z >> 16) & 0x1FFFu) / 512.0 - 6.0); }
+bool rhid(P i) {
+  float o = OZL(i.p.xy), k = 1.0 + o * ex.x;
+  if (o <= 0 || (asuint(o) & 0x1FFFu) == 0u || k <= 0.001) return false;
+  float ot = o / k;
+  return ot >= rzb(i) && (ex.z == 0.0 || ot <= zlim(i));
+}
+float rmark(P i) {
+  float rz = cfg.y == 3u ? zlim(i) : rzb(i), k = 1.0 - rz * ex.x;
+  return asfloat(asuint(rz <= 0 ? 0.0 : k <= 0.001 ? 1e29 : rz / k) & ~0x1FFFu);
+}
+float ps_om(P i, out float d : SV_Depth) : SV_Target0 { OT t = ps_test(i); d = t.d; return rmark(i); }
+float ps_omh(P i, out float d : SV_Depth) : SV_Target0 { O o = shade(i); d = 0.999; return rmark(i); }
+OT ps_rt(P i) { if (rhid(i)) discard; return ps_test(i); }
+OT ps_rh(P i) { if (rhid(i)) discard; return ps_h(i); }
+float4 ps_r(P i) : SV_Target0 { if (rhid(i)) discard; return OUT(shade(i)); }
+/* early-Z depth check (gpu_d3d11.c RUGRATS_EARLYZ): the room depth pass stores S / (1 + 64 S k), testers compare
+   their plain depth (no SV_Depth) */
+float ps_pw(P i) : SV_Depth {
+  float zb = max(i.p.z - max(abs(ddx(i.p.z)), abs(ddy(i.p.z))) * ex.y / 64.0, 0.0);
+  O o = shade(i);
+  return zb / (1.0 + 64.0 * zb * asfloat(cfg.z));
+}
+float4 ps_toe(P i) : SV_Target0 { O t = shade(i); if (ohid(i, OZL(i.p.xy))) discard; return OUT(t); }
+float ps_owe(P i) : SV_Target0 {
+  O t = shade(i); float iz = i.p.z * 64.0, k = iz * OZK(i);
+  return asfloat((asuint(k >= 0.99 ? 1e29 : iz / (1.0 - k)) & ~0x1FFFu) | OZID(i));
+}
+float ps_oce(P i) : SV_Target0 { O t = shade(i); return 0; }
+float ps_ome(P i) : SV_Target0 { O t = shade(i); return rmark(i); }
+
 /* one triangle texel at texel position q, exactly as the centre lookup in shade; for the anisotropic taps */
 uint TX(float2 q, uint tp, uint lim, uint ca, uint depth) {
   int u = clamp(int(floor(q.x + rt.w)), int(lim & 255u), int((lim >> 16) & 255u));

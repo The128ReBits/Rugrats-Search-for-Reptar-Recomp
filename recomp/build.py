@@ -63,7 +63,9 @@ def find_sdl():
     sys.exit("SDL3 not found: unpack SDL3-devel-<version>-mingw.zip into recomp/thirdparty/sdl3/ or pass --sdl")
 
 
-SDLGPU_SHADERS = [("vs_main", "vs_6_0"), ("ps_main", "ps_6_0"), ("ps_test", "ps_6_0"), ("ps_h", "ps_6_0")]
+SDLGPU_SHADERS = [("vs_main", "vs_6_0")] + [(e, "ps_6_0") for e in (
+    "ps_main", "ps_test", "ps_h", "ps_to", "ps_ow", "ps_oc", "ps_och", "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
+    "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome")]   # same order as gpu_sdl.c SH_*
 
 
 def find_dxc(given):
