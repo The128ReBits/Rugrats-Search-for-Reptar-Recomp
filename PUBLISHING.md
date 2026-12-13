@@ -14,7 +14,7 @@ would have to be rewritten and the repo may already be copied). These rules are 
 - save states (`.state`) and memory cards (`.mcd`): they hold the game's RAM (code and data)
 - screenshots, VRAM dumps, recordings, audio/video clips of the game
 - `backup/`, `bench/`, `saves_kept/`, `Rugrats - Test Build/`, `HANDOFF.md` (private dev notes with local paths)
-- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/` (like `build/`)
+- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/` (like `build/`)
 - anything with personal info (names, e-mail, local paths)
 - code copied from other projects without checking its licence (PCSX-Redux is GPL: use as a reference only)
 

@@ -2,7 +2,7 @@
    test mode, with no Windows calls, as the first step toward Linux / macOS / Android builds. host_win32.c stays the
    default Windows host. Not here yet (2026-12-13): the F1 menu and its Control Bindings editor, the on-screen fps
    counter and save messages (shown in the window title instead), the D3D11 renderer (CPU renderer only), the
-   automatic frame-rate limiter, bench mode and most RUGRATS_* test scripts (RUGRATS_TEST, _INPUT, _SCRIPT,
+   automatic frame-rate limiter, bench mode and most RUGRATS_* test scripts (RUGRATS_TEST, _INPUT, _SCRIPT, _STATE,
    _TESTBTN, _SHOTFROM and _PACED work). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -12,6 +12,7 @@
 #include "hw.h"
 #include "savestate.h"
 #include "host_common.h"
+#include "plat.h"
 
 void rt_boot(void);
 void mods_init(const char *exe_dir, const char *ini);
@@ -492,6 +493,26 @@ void host_present(void) {
     update_title();
     frame_no++;
     test_t60 += 60.0 / PRESENT_FPS;
+    if (test_frames) {   /* RUGRATS_STATE=save<slot>@<t60>,load<slot>@<t60>,...: scripted quick saves/loads (tests) */
+        static char ops[16][8]; static int at[16], slot[16], nops = -1;
+        if (nops < 0) {
+            nops = 0;
+            const char *e = getenv("RUGRATS_STATE");
+            while (e && *e && nops < 16) {
+                char op[8] = ""; int sl = 1, t = 0, used = 0;
+                if (sscanf(e, "%4[a-z]%d@%d%n", op, &sl, &t, &used) < 3 || !used) break;
+                snprintf(ops[nops], sizeof ops[nops], "%s", op); slot[nops] = sl; at[nops] = t; nops++;
+                e += used;
+                if (*e == ',') e++;
+            }
+        }
+        for (int i = 0; i < nops; i++)
+            if (at[i] >= 0 && test_t60 >= at[i]) {
+                rt_logf("test: %s slot %d at test frame %.0f\n", ops[i], slot[i], test_t60);
+                state_request(!strcmp(ops[i], "save"), slot[i]);
+                at[i] = -1;
+            }
+    }
     if (test_frames) {
         static int shot_from = -1;   /* RUGRATS_SHOTFROM=<frame>: no shots before that frame */
         if (shot_from < 0) { const char *e = getenv("RUGRATS_SHOTFROM"); shot_from = e ? atoi(e) : 0; }
@@ -546,6 +567,7 @@ int main(int argc, char **argv) {
     snprintf(base_dir, sizeof base_dir, "%s", bp ? bp : "." SEP);
     size_t bl = strlen(base_dir);
     if (bl > 1 && (base_dir[bl - 1] == '/' || base_dir[bl - 1] == '\\')) base_dir[bl - 1] = 0;
+    plat_set_app_dir(base_dir);   /* texture dump folder etc. (Android has no exe folder) */
     char logp[1100];
     snprintf(logp, sizeof logp, "%s" SEP "rugrats.log", base_dir);
     rt_log = fopen(logp, "w");
@@ -573,9 +595,7 @@ int main(int argc, char **argv) {
     { void mods_disc_init(void); mods_disc_init(); }
     { void mods_tex_init(int); mods_tex_init(opt.tex_dump); }
     bios_init();
-#ifdef _WIN32
-    { void discord_start(void); discord_start(); }
-#endif
+    { void discord_start(void); discord_start(); }   /* a stub off Windows */
     rt_boot();
     return 0;
 }

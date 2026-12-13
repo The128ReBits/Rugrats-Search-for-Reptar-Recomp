@@ -3,6 +3,7 @@
    A background thread does all pipe I/O, so the game never waits on Discord. If Discord is not running it retries
    every 15 s. Uses the project's Discord application ID unless ini [discord] client_id or RUGRATS_DISCORD_ID gives another; the application's
    name is what Discord shows as "Playing ...". Turned off (opt.discord = 0) -> the status is cleared. */
+#ifdef _WIN32   /* the IPC pipe is Windows-only for now; elsewhere a Unix socket ($XDG_RUNTIME_DIR/discord-ipc-N) would do */
 #include <windows.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -145,3 +146,6 @@ void discord_start(void) {
     HANDLE t = CreateThread(NULL, 0, discord_thread, NULL, 0, NULL);
     if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); }
 }
+#else
+void discord_start(void) {}
+#endif

@@ -38,4 +38,4 @@ int state_slot_exists(int slot);
 void state_safe_point(void);             /* called at the start of the frame pacing hook */
 void state_boot(void (*start)(void));    /* runs start(); a load later restarts from here */
 extern char state_msg[128];              /* last result, shown by the host for a few seconds */
-extern uint32_t state_msg_time;          /* GetTickCount() when state_msg was set */
+extern uint32_t state_msg_time;          /* plat_ms() when state_msg was set (= GetTickCount on Windows) */

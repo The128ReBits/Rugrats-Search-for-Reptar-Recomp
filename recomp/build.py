@@ -4,6 +4,7 @@ usage: python -I build.py <path to .bin> [--out DIR] [--cc clang] [--host win32|
 
 --host sdl builds with the SDL3 platform layer (runtime/host_sdl.c) instead of host_win32.c; --sdl is the SDL3
 MinGW folder holding include/ lib/ bin/ (default: the newest recomp/thirdparty/sdl3/SDL3-*/x86_64-w64-mingw32).
+--plat posix uses runtime/plat_posix.c (pthreads, the Linux / Android layer) instead of plat_win32.c, to test it here.
 """
 import argparse
 import concurrent.futures
@@ -65,6 +66,7 @@ def main():
     ap.add_argument("--debug", action="store_true")
     ap.add_argument("--host", choices=sorted(HOST_FILES), default="win32")
     ap.add_argument("--sdl", default="")
+    ap.add_argument("--plat", choices=["native", "posix"], default="native")
     a = ap.parse_args()
     disc = os.path.abspath(a.disc)
     out = os.path.abspath(a.out)
@@ -82,6 +84,8 @@ def main():
     opt = ["-O0", "-g"] if a.debug else ["-O2"]
     common = ["-std=c11", "-I", RUNTIME, "-I", gen, "-w", "-fwrapv", "-fno-strict-aliasing"] + opt
     srcs = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if f.endswith(".c")]
+    if a.plat == "posix":
+        common += ["-DPLAT_POSIX", "-pthread"]
     skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
     srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c") and f not in skip]
     sdl = ""
@@ -108,6 +112,8 @@ def main():
 
     exe = os.path.join(out, "Rugrats.exe")
     libs = ["-L", os.path.join(sdl, "lib"), "-lSDL3"] if sdl else []
+    if a.plat == "posix":
+        libs += ["-pthread"]
     run([cc] + objs + ["-o", exe] + libs + ["-lgdi32", "-luser32", "-lwinmm", "-ld3d11", "-ldxgi", "-ldxguid", "-lhid", "-lsetupapi", "-lwindowscodecs", "-lole32"] + ([] if a.debug else ["-s"]))
 
     if sdl:

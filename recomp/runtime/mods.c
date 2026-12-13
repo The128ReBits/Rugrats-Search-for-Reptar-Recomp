@@ -22,12 +22,12 @@
    files (STR movies, XA audio: sectors with the real-time bit) as raw sectors (2352 or 2336 bytes each, as
    recomp/tools/modkit.py extract writes them). EDC/ECC are left zero (our CD model doesn't check them).
    Debug: RUGRATS_MODS=<id,id> overrides the enabled list (not saved), RUGRATS_MODDIR=<dir> the mods folder. */
-#include <windows.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdarg.h>
 #include "hw.h"
+#include "plat.h"
 #include "savestate.h"
 
 #define MOD_API 3
@@ -156,16 +156,16 @@ static int parse_ram(Mod *m, char *line, int ln) {
     char when[32], as[32], ty[8], vs[32];
     if (sscanf(line, "%31s %31s %7s %31s", when, as, ty, vs) != 4) FAIL("line %d: want <when> <address> <type> <value>", ln);
     int level = -1;
-    if (!_stricmp(when, "always")) level = -1;
-    else if (!_strnicmp(when, "level:", 6)) {
+    if (!plat_stricmp(when, "always")) level = -1;
+    else if (!plat_strnicmp(when, "level:", 6)) {
         uint32_t v;
         if (!parse_num(when + 6, &v) || v > 63) FAIL("line %d: bad level number", ln);
         level = (int)v;
     } else FAIL("line %d: <when> must be always or level:<n>", ln);
     int op, al;
-    if (!_stricmp(ty, "u8") || !_stricmp(ty, "s8")) { op = OP_W8; al = 1; }
-    else if (!_stricmp(ty, "u16") || !_stricmp(ty, "s16")) { op = OP_W16; al = 2; }
-    else if (!_stricmp(ty, "u32") || !_stricmp(ty, "s32")) { op = OP_W32; al = 4; }
+    if (!plat_stricmp(ty, "u8") || !plat_stricmp(ty, "s8")) { op = OP_W8; al = 1; }
+    else if (!plat_stricmp(ty, "u16") || !plat_stricmp(ty, "s16")) { op = OP_W16; al = 2; }
+    else if (!plat_stricmp(ty, "u32") || !plat_stricmp(ty, "s32")) { op = OP_W32; al = 4; }
     else FAIL("line %d: type must be u8, u16 or u32", ln);
     char *e;
     uint32_t a = (uint32_t)strtoul(as, &e, 16);
@@ -244,7 +244,7 @@ static void free_mod(Mod *m) {
 
 static int load_mod(Mod *m, const char *dir) {
     char p[1300];
-    snprintf(p, sizeof p, "%s\\%s\\mod.ini", dir, m->id);
+    snprintf(p, sizeof p, "%s" PLAT_SEP "%s" PLAT_SEP "mod.ini", dir, m->id);
     FILE *f = fopen(p, "rb");
     if (!f) FAIL("no mod.ini");
     char *buf = malloc(MAX_INI + 1);
@@ -275,36 +275,36 @@ static int load_mod(Mod *m, const char *dir) {
             if (!e) { snprintf(m->err, sizeof m->err, "line %d: bad section", i + 1); ok = 0; break; }
             *e = 0;
             snprintf(sec, sizeof sec, "%s", trim(s + 1));
-            if (_stricmp(sec, "mod") && _stricmp(sec, "ram") && _stricmp(sec, "gameshark") && _stricmp(sec, "files") &&
-                _stricmp(sec, "patch") && _stricmp(sec, "textures")) {
+            if (plat_stricmp(sec, "mod") && plat_stricmp(sec, "ram") && plat_stricmp(sec, "gameshark") && plat_stricmp(sec, "files") &&
+                plat_stricmp(sec, "patch") && plat_stricmp(sec, "textures")) {
                 snprintf(m->err, sizeof m->err, "section [%s] needs a newer build", sec); ok = 0;
             }
             continue;
         }
-        if (!_stricmp(sec, "mod")) {
+        if (!plat_stricmp(sec, "mod")) {
             char *eq = strchr(s, '=');
             if (!eq) continue;
             *eq = 0;
             char *k = trim(s), *v = trim(eq + 1);
-            if (!_stricmp(k, "name")) snprintf(m->name, sizeof m->name, "%s", v);
-            else if (!_stricmp(k, "version")) snprintf(m->version, sizeof m->version, "%s", v);
-            else if (!_stricmp(k, "author")) snprintf(m->author, sizeof m->author, "%s", v);
-            else if (!_stricmp(k, "description")) snprintf(m->desc, sizeof m->desc, "%s", v);
-            else if (!_stricmp(k, "api")) api = atoi(v);
+            if (!plat_stricmp(k, "name")) snprintf(m->name, sizeof m->name, "%s", v);
+            else if (!plat_stricmp(k, "version")) snprintf(m->version, sizeof m->version, "%s", v);
+            else if (!plat_stricmp(k, "author")) snprintf(m->author, sizeof m->author, "%s", v);
+            else if (!plat_stricmp(k, "description")) snprintf(m->desc, sizeof m->desc, "%s", v);
+            else if (!plat_stricmp(k, "api")) api = atoi(v);
             continue;
         }
         char *c = strchr(s, ';');   /* code and file lines may carry a trailing comment */
         if (c) { *c = 0; s = trim(s); }
         if (!*s) continue;
-        if (!_stricmp(sec, "ram")) ok = parse_ram(m, s, i + 1);
-        else if (!_stricmp(sec, "gameshark")) { lines[i] = s; ok = parse_gs(m, lines, nl, &i, i + 1); }
-        else if (!_stricmp(sec, "files")) ok = parse_file(m, s, i + 1, 0);
-        else if (!_stricmp(sec, "patch")) ok = parse_file(m, s, i + 1, 1);
-        else if (!_stricmp(sec, "textures")) {
+        if (!plat_stricmp(sec, "ram")) ok = parse_ram(m, s, i + 1);
+        else if (!plat_stricmp(sec, "gameshark")) { lines[i] = s; ok = parse_gs(m, lines, nl, &i, i + 1); }
+        else if (!plat_stricmp(sec, "files")) ok = parse_file(m, s, i + 1, 0);
+        else if (!plat_stricmp(sec, "patch")) ok = parse_file(m, s, i + 1, 1);
+        else if (!plat_stricmp(sec, "textures")) {
             char *eq = strchr(s, '=');
             char *k = s, *v = (char *)"";
             if (eq) { *eq = 0; k = trim(s); v = trim(eq + 1); }
-            if (_stricmp(k, "folder") || !*v || strlen(v) >= sizeof m->texdir || !safe_rel(v)) {
+            if (plat_stricmp(k, "folder") || !*v || strlen(v) >= sizeof m->texdir || !safe_rel(v)) {
                 snprintf(m->err, sizeof m->err, "line %d: want folder = <folder inside the mod>", i + 1); ok = 0;
             } else snprintf(m->texdir, sizeof m->texdir, "%s", v);
         }
@@ -317,40 +317,38 @@ static int load_mod(Mod *m, const char *dir) {
 }
 
 static int find_mod(const char *id) {
-    for (int i = 0; i < n_mods; i++) if (!_stricmp(mods[i].id, id)) return i;
+    for (int i = 0; i < n_mods; i++) if (!plat_stricmp(mods[i].id, id)) return i;
     return -1;
+}
+
+/* plat_list_dir callback: one folder in mods\ */
+static int mod_folder(const char *name, int is_dir, void *ud) {
+    (void)ud;
+    if (!is_dir || name[0] == '.') return 1;
+    if (n_mods >= MAX_MODS) { rt_logf("mods: more than %d mods, rest ignored\n", MAX_MODS); return 0; }
+    Mod *m = &mods[n_mods];
+    memset(m, 0, sizeof *m);
+    if (!valid_id(name)) {
+        rt_logf("mods: skipped folder '%s' (names may use only letters, digits, _ - .)\n", name);
+        return 1;
+    }
+    snprintf(m->id, sizeof m->id, "%s", name);
+    n_mods++;
+    if (!load_mod(m, mod_dir)) rt_logf("mods: %s: %s\n", m->id, m->err);
+    return 1;
 }
 
 void mods_init(const char *exe_dir, const char *ini) {
     const char *e = getenv("RUGRATS_MODDIR");
     snprintf(mod_dir, sizeof mod_dir, "%s", e ? e : exe_dir);
-    if (!e) strncat(mod_dir, "\\mods", sizeof mod_dir - strlen(mod_dir) - 1);
+    if (!e) strncat(mod_dir, PLAT_SEP "mods", sizeof mod_dir - strlen(mod_dir) - 1);
     snprintf(mod_ini, sizeof mod_ini, "%s", ini);
-    char pat[1100];
-    snprintf(pat, sizeof pat, "%s\\*", mod_dir);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pat, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
-            if (n_mods >= MAX_MODS) { rt_logf("mods: more than %d mods, rest ignored\n", MAX_MODS); break; }
-            Mod *m = &mods[n_mods];
-            memset(m, 0, sizeof *m);
-            if (!valid_id(fd.cFileName)) {
-                rt_logf("mods: skipped folder '%s' (names may use only letters, digits, _ - .)\n", fd.cFileName);
-                continue;
-            }
-            snprintf(m->id, sizeof m->id, "%s", fd.cFileName);
-            n_mods++;
-            if (!load_mod(m, mod_dir)) rt_logf("mods: %s: %s\n", m->id, m->err);
-        } while (FindNextFileA(h, &fd));
-        FindClose(h);
-    }
+    plat_list_dir(mod_dir, mod_folder, NULL);
     /* order: enabled mods in the ini's order, then the rest by name */
     char list[1024];
     e = getenv("RUGRATS_MODS");
     if (e) snprintf(list, sizeof list, "%s", e);
-    else GetPrivateProfileStringA("mods", "enabled", "", list, sizeof list, mod_ini);
+    else plat_ini_get(mod_ini, "mods", "enabled", "", list, sizeof list);
     static Mod sorted[MAX_MODS];
     int ns = 0;
     for (char *t = strtok(list, ", "); t; t = strtok(NULL, ", ")) {
@@ -365,7 +363,7 @@ void mods_init(const char *exe_dir, const char *ini) {
     for (int i = 0; i < n_mods; i++) if (mods[i].id[0]) { sorted[ns] = mods[i]; sorted[ns].enabled = sorted[ns].live = 0; ns++; }
     for (int i = rest; i < ns; i++)
         for (int j = i + 1; j < ns; j++)
-            if (_stricmp(sorted[j].id, sorted[i].id) < 0) { Mod t = sorted[i]; sorted[i] = sorted[j]; sorted[j] = t; }
+            if (plat_stricmp(sorted[j].id, sorted[i].id) < 0) { Mod t = sorted[i]; sorted[i] = sorted[j]; sorted[j] = t; }
     memcpy(mods, sorted, sizeof(Mod) * ns);
     n_mods = ns;
     count_active();
@@ -389,7 +387,7 @@ void mods_list(char *out, int n) { list_ids(out, n, 0); }   /* wanted (saved) li
 void mods_save(void) {
     char l[1024];
     mods_list(l, sizeof l);
-    WritePrivateProfileStringA("mods", "enabled", l, mod_ini);
+    plat_ini_set(mod_ini, "mods", "enabled", l);
 }
 /* F1 switch. RAM/GameShark-only mods take effect at the next vblank; a mod with files only after a restart
    (the game may already hold the old file in RAM). Returns 1 if it changed. */
@@ -622,8 +620,8 @@ static int make_repl(int mi, const ModFile *mf, Repl *r) {
     r->mod = mi;
     r->f = iso_find(mf->disc);
     if (!r->f) { mod_fail(mi, "line %d: no file %s on the disc", mf->line, mf->disc); return 0; }
-    snprintf(path, sizeof path, "%s\\%s\\%s", mod_dir, mods[mi].id, mf->src);
-    for (char *c = path; *c; c++) if (*c == '/') *c = '\\';
+    snprintf(path, sizeof path, "%s" PLAT_SEP "%s" PLAT_SEP "%s", mod_dir, mods[mi].id, mf->src);
+    for (char *c = path; *c; c++) if (*c == '/' || *c == '\\') *c = PLAT_SEPC;
     if (!r->f->stream) {
         size_t n;
         uint8_t *b = read_mod_file(path, &n, MAX_DATA_FILE, &err);
@@ -774,10 +772,9 @@ void mods_tex_init(int dump) {
         Mod *m = &mods[i];
         if (!m->live || !m->texdir[0]) continue;
         char p[1400];
-        snprintf(p, sizeof p, "%s\\%s\\%s", mod_dir, m->id, m->texdir);
-        for (char *c = p; *c; c++) if (*c == '/') *c = '\\';
-        DWORD a = GetFileAttributesA(p);
-        if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) { mod_fail(i, "texture folder %s not found", m->texdir); continue; }
+        snprintf(p, sizeof p, "%s" PLAT_SEP "%s" PLAT_SEP "%s", mod_dir, m->id, m->texdir);
+        for (char *c = p; *c; c++) if (*c == '/' || *c == '\\') *c = PLAT_SEPC;
+        if (!plat_is_dir(p)) { mod_fail(i, "texture folder %s not found", m->texdir); continue; }
         m->ntex = tex_add_folder(p);
         rt_logf("mods: %s: %d textures in %s\n", m->id, m->ntex, m->texdir);
     }

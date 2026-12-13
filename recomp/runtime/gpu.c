@@ -1,13 +1,11 @@
 /* PS1 GPU command processor + software rasterizer into a 1024x512 16-bit VRAM. */
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include "fastmath.h"
 #include "hw.h"
 #include "gpu_d3d11.h"
+#include "plat.h"
 
 uint16_t vram[512 * 1024];
 uint32_t gpu_flips; /* display buffer swaps (= game frames shown) */
@@ -1471,8 +1469,8 @@ static HCmd *hq;
 static int64_t hq_wr, hq_pub, hq_since_drain;
 static int64_t hq_rd[16];
 static int hq_nw;
-static SRWLOCK hq_lock = SRWLOCK_INIT;
-static CONDITION_VARIABLE hq_work = CONDITION_VARIABLE_INIT, hq_done = CONDITION_VARIABLE_INIT;
+static plat_mutex hq_lock = PLAT_MUTEX_INIT;
+static plat_cond hq_work = PLAT_COND_INIT, hq_done = PLAT_COND_INIT;
 /* native area that queued commands still read as texture/CLUT (empty when x0 > x1) */
 static int tex_x0 = 1 << 30, tex_y0, tex_x1 = -1, tex_y1;
 
@@ -1512,59 +1510,55 @@ static void hcmd_run(const HCmd *c, int band, int nb) {
     }
 }
 
-static DWORD WINAPI hq_worker(LPVOID arg) {
+static int hq_worker(void *arg) {
     int band = (int)(intptr_t)arg;
     for (;;) {
-        AcquireSRWLockExclusive(&hq_lock);
-        while (hq_rd[band] == hq_pub) SleepConditionVariableSRW(&hq_work, &hq_lock, INFINITE, 0);
+        plat_lock(&hq_lock);
+        while (hq_rd[band] == hq_pub) plat_cond_wait(&hq_work, &hq_lock);
         int64_t from = hq_rd[band], to = hq_pub;
-        ReleaseSRWLockExclusive(&hq_lock);
+        plat_unlock(&hq_lock);
         for (int64_t i = from; i < to; i++) hcmd_run(&hq[i & (HQ_SIZE - 1)], band, hq_nw);
-        AcquireSRWLockExclusive(&hq_lock);
+        plat_lock(&hq_lock);
         hq_rd[band] = to;
-        WakeAllConditionVariable(&hq_done);
-        ReleaseSRWLockExclusive(&hq_lock);
+        plat_cond_broadcast(&hq_done);
+        plat_unlock(&hq_lock);
     }
     return 0;
 }
 
 static void hq_publish(void) {
     if (hq_pub == hq_wr) return;
-    AcquireSRWLockExclusive(&hq_lock);
+    plat_lock(&hq_lock);
     hq_pub = hq_wr;
-    WakeAllConditionVariable(&hq_work);
-    ReleaseSRWLockExclusive(&hq_lock);
+    plat_cond_broadcast(&hq_work);
+    plat_unlock(&hq_lock);
 }
 
 /* wait until the shadow is complete (before VRAM uploads/copies/fills, display readout, resize) */
-uint64_t gpu_prof_sync_n, gpu_prof_sync_t, gpu_prof_late_n; /* RUGRATS_PROF: syncs and QPC ticks spent waiting */
+uint64_t gpu_prof_sync_n, gpu_prof_sync_t, gpu_prof_late_n; /* RUGRATS_PROF: syncs and plat_ticks spent waiting */
 void gpu_hr_sync(void) {
     if (!hq_nw) return;
-    LARGE_INTEGER t0, t1;
-    QueryPerformanceCounter(&t0);
+    const uint64_t t0 = plat_ticks();
     gpu_prof_sync_n++;
     hq_publish();
-    AcquireSRWLockExclusive(&hq_lock);
+    plat_lock(&hq_lock);
     for (;;) {
         int busy = 0;
         for (int k = 0; k < hq_nw; k++) busy |= hq_rd[k] != hq_pub;
         if (!busy) break;
-        SleepConditionVariableSRW(&hq_done, &hq_lock, INFINITE, 0);
+        plat_cond_wait(&hq_done, &hq_lock);
     }
-    ReleaseSRWLockExclusive(&hq_lock);
+    plat_unlock(&hq_lock);
     hq_since_drain = 0;
     tex_x0 = 1 << 30; tex_x1 = -1;
-    QueryPerformanceCounter(&t1);
-    gpu_prof_sync_t += (uint64_t)(t1.QuadPart - t0.QuadPart);
+    gpu_prof_sync_t += plat_ticks() - t0;
 }
 
 static void hq_start(void) {
     if (hq_nw || !hr.buf) return;
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
     /* all but two hardware threads (the game thread and the OS); workers run below normal priority.
        8 was the old cap; 14 on a 16-thread CPU is ~30% faster at 9x */
-    int n = (int)si.dwNumberOfProcessors - 2;
+    int n = plat_cpu_count() - 2;
     const char *e = getenv("RUGRATS_THREADS");
     if (e) n = atoi(e);
     if (n > 16) n = 16;
@@ -1572,9 +1566,7 @@ static void hq_start(void) {
     hq = calloc(HQ_SIZE, sizeof *hq);
     if (!hq) return;
     for (int k = 0; k < n; k++) {
-        HANDLE t = CreateThread(NULL, 0, hq_worker, (LPVOID)(intptr_t)k, 0, NULL);
-        SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); /* the game thread comes first */
-        CloseHandle(t);
+        plat_thread_start(hq_worker, (void *)(intptr_t)k, 1); /* below normal: the game thread comes first */
     }
     hq_nw = n;
     rt_logf("gpu: %d shadow raster threads\n", n);
@@ -1630,19 +1622,17 @@ static void late_touch_cmd(const HCmd *c) {
 }
 static void hq_wait_until(int64_t mark) {
     if (!hq_nw) return;
-    LARGE_INTEGER t0, t1;
-    QueryPerformanceCounter(&t0);
+    const uint64_t t0 = plat_ticks();
     if (hq_pub < mark) hq_publish();
-    AcquireSRWLockExclusive(&hq_lock);
+    plat_lock(&hq_lock);
     for (;;) {
         int busy = 0;
         for (int k = 0; k < hq_nw; k++) busy |= hq_rd[k] < mark;
         if (!busy) break;
-        SleepConditionVariableSRW(&hq_done, &hq_lock, INFINITE, 0);
+        plat_cond_wait(&hq_done, &hq_lock);
     }
-    ReleaseSRWLockExclusive(&hq_lock);
-    QueryPerformanceCounter(&t1);
-    gpu_prof_sync_t += (uint64_t)(t1.QuadPart - t0.QuadPart);
+    plat_unlock(&hq_lock);
+    gpu_prof_sync_t += plat_ticks() - t0;
 }
 
 /* the display rect (native) to show now; returns the shadow buffer. *late = 1 when the previous frame is shown */

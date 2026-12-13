@@ -36,6 +36,7 @@
 #include "gpu_d3d11.h"
 #include "present_d3d11.h"
 #include "savestate.h"
+#include "plat.h"
 
 extern uint16_t vram[512 * 1024];
 
@@ -76,40 +77,37 @@ static int hexval(const char *s, int n, uint64_t *out) {
     return 1;
 }
 
+typedef struct { const char *dir; int n, bad; } AddCtx;
+static int add_file(const char *f, int is_dir, void *ud) {   /* plat_list_dir callback: one *.png of a pack folder */
+    AddCtx *c = ud;
+    size_t l = strlen(f);
+    if (is_dir || l < 4 || plat_stricmp(f + l - 4, ".png")) return 1;
+    uint64_t hs, cl = 0;
+    int any;
+    if (l == 20 && hexval(f, 16, &hs)) any = 1;
+    else if (l == 37 && f[16] == '-' && hexval(f, 16, &hs) && hexval(f + 17, 16, &cl)) any = 0;
+    else { c->bad++; return 1; }
+    if (n_ent == cap_ent) {
+        cap_ent = cap_ent ? cap_ent * 2 : 256;
+        Entry *ne = realloc(ent, (size_t)cap_ent * sizeof *ent);
+        if (!ne) return 0;
+        ent = ne;
+    }
+    Entry *e = &ent[n_ent++];
+    e->hash = hs; e->clut = cl; e->any = any; e->order = order_n; e->rec = 0;
+    size_t pl = strlen(c->dir) + l + 2;
+    e->path = malloc(pl);
+    if (e->path) snprintf(e->path, pl, "%s" PLAT_SEP "%s", c->dir, f);
+    c->n++;
+    return 1;
+}
 /* a pack folder (mods.c, enabled mods in load order: later folders win). Returns the number of textures. */
 int tex_add_folder(const char *dir) {
-    char pat[1200];
-    snprintf(pat, sizeof pat, "%s\\*.png", dir);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pat, &fd);
-    int n = 0, bad = 0;
+    AddCtx c = { dir, 0, 0 };
     order_n++;
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        const char *f = fd.cFileName;
-        size_t l = strlen(f);
-        uint64_t hs, cl = 0;
-        int any;
-        if (l == 20 && hexval(f, 16, &hs)) any = 1;
-        else if (l == 37 && f[16] == '-' && hexval(f, 16, &hs) && hexval(f + 17, 16, &cl)) any = 0;
-        else { bad++; continue; }
-        if (n_ent == cap_ent) {
-            cap_ent = cap_ent ? cap_ent * 2 : 256;
-            Entry *ne = realloc(ent, (size_t)cap_ent * sizeof *ent);
-            if (!ne) break;
-            ent = ne;
-        }
-        Entry *e = &ent[n_ent++];
-        e->hash = hs; e->clut = cl; e->any = any; e->order = order_n; e->rec = 0;
-        size_t pl = strlen(dir) + l + 2;
-        e->path = malloc(pl);
-        if (e->path) snprintf(e->path, pl, "%s\\%s", dir, f);
-        n++;
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
-    if (bad) rt_logf("textures: %s: %d .png files skipped (names must be <16 hex>.png or <16 hex>-<16 hex>.png)\n", dir, bad);
-    return n;
+    if (plat_list_dir(dir, add_file, &c) < 0) return 0;
+    if (c.bad) rt_logf("textures: %s: %d .png files skipped (names must be <16 hex>.png or <16 hex>-<16 hex>.png)\n", dir, c.bad);
+    return c.n;
 }
 
 static int ent_cmp(const void *a, const void *b) {
@@ -151,11 +149,7 @@ void tex_init(int dump) {
     }
     const char *e = getenv("RUGRATS_TEXDUMP");
     dump_on = e ? atoi(e) != 0 : dump;
-    char exe[1024];
-    GetModuleFileNameA(NULL, exe, sizeof exe);
-    char *s = strrchr(exe, '\\');
-    if (s) *s = 0;
-    snprintf(dump_dir, sizeof dump_dir, "%s\\textures_dump", exe);
+    snprintf(dump_dir, sizeof dump_dir, "%s" PLAT_SEP "textures_dump", plat_app_dir());
     if (dump_on) rt_logf("textures: dump mode on -> %s\n", dump_dir);
 }
 void tex_set_dump(int on) { dump_on = on; if (on) rt_logf("textures: dump mode on -> %s\n", dump_dir); }
@@ -399,11 +393,11 @@ static void dump(int bx, int by, int bw, int bh, uint64_t hash, int depth, int c
             p[3] = t ? 255 : 0;
         }
     char path[1300];
-    CreateDirectoryA(dump_dir, NULL);
-    if (depth < 2) snprintf(path, sizeof path, "%s\\%016llx-%016llx.png", dump_dir, (unsigned long long)hash, (unsigned long long)clut);
-    else snprintf(path, sizeof path, "%s\\%016llx.png", dump_dir, (unsigned long long)hash);
-    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
-        if (png_save(path, b, (UINT)w, (UINT)h)) rt_logf("textures: dumped %s (%dx%d, %d-bit at %d,%d)\n", strrchr(path, '\\') + 1, w, h,
+    plat_mkdir(dump_dir);
+    if (depth < 2) snprintf(path, sizeof path, "%s" PLAT_SEP "%016llx-%016llx.png", dump_dir, (unsigned long long)hash, (unsigned long long)clut);
+    else snprintf(path, sizeof path, "%s" PLAT_SEP "%016llx.png", dump_dir, (unsigned long long)hash);
+    if (!plat_exists(path)) {
+        if (png_save(path, b, (UINT)w, (UINT)h)) rt_logf("textures: dumped %s (%dx%d, %d-bit at %d,%d)\n", strrchr(path, PLAT_SEPC) + 1, w, h,
                                                          depth == 0 ? 4 : depth == 1 ? 8 : 15, bx, by);
         else rt_logf("textures: can't write %s\n", path);
     }

@@ -15,13 +15,13 @@
 
    File: <saves>\rugrats_slotN.state = header + records { u16 name length, name, u32 size, data }. */
 #define WIN32_LEAN_AND_MEAN
-#include <windows.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "hw.h"
 #include "savestate.h"
+#include "plat.h"
 
 #define STATE_MAGIC "RUGRATS-STATE\r\n"  /* 16 bytes with the terminating 0 */
 #define STATE_VERSION 1                   /* bump only for incompatible header changes */
@@ -71,7 +71,7 @@ static void msg(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(state_msg, sizeof state_msg, fmt, ap);
     va_end(ap);
-    state_msg_time = GetTickCount();
+    state_msg_time = plat_ms();
     rt_logf("state: %s\n", state_msg);
 }
 
@@ -173,12 +173,12 @@ static void all_devices(StateIO *s) {
     host_state(s);    /* tests only: scripted-input clock */
 }
 
-static void slot_path(int slot, char *out, size_t n) { snprintf(out, n, "%s\\rugrats_slot%d.state", opt.saves, slot); }
+static void slot_path(int slot, char *out, size_t n) { snprintf(out, n, "%s" PLAT_SEP "rugrats_slot%d.state", opt.saves, slot); }
 
 int state_slot_exists(int slot) {
     char p[1200];
     slot_path(slot, p, sizeof p);
-    return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
+    return plat_exists(p);
 }
 
 void state_request(int save, int slot) {
@@ -230,10 +230,10 @@ static void do_save(int slot) {
     FILE *f = fopen(tmp, "wb");
     int ok = f && fwrite(s.buf, 1, s.len, f) == s.len;
     if (f) ok &= fclose(f) == 0;
-    if (ok) ok = MoveFileExA(tmp, p, MOVEFILE_REPLACE_EXISTING) != 0; /* never leave a half-written slot */
+    if (ok) ok = plat_replace_file(tmp, p); /* never leave a half-written slot */
     free(s.buf);
     if (ok) { msg("Saved to slot %d", slot); host_state_done(0); }
-    else { DeleteFileA(tmp); msg("Save to slot %d failed (can't write %s)", slot, p); }
+    else { remove(tmp); msg("Save to slot %d failed (can't write %s)", slot, p); }
 }
 
 /* ---- load ------------------------------------------------------------- */
@@ -320,21 +320,21 @@ static void state_export(void) {
     state_exported = 1;
     char p[1024];
     FILE *f;
-    snprintf(p, sizeof p, "%s\\ram.bin", dir);
+    snprintf(p, sizeof p, "%s" PLAT_SEP "ram.bin", dir);
     if ((f = fopen(p, "wb"))) { fwrite(ram, 1, 0x200000, f); fclose(f); }
-    snprintf(p, sizeof p, "%s\\scratch.bin", dir);
+    snprintf(p, sizeof p, "%s" PLAT_SEP "scratch.bin", dir);
     if ((f = fopen(p, "wb"))) { fwrite(scratch, 1, sizeof scratch, f); fclose(f); }
-    snprintf(p, sizeof p, "%s\\vram.bin", dir);
+    snprintf(p, sizeof p, "%s" PLAT_SEP "vram.bin", dir);
     if ((f = fopen(p, "wb"))) { fwrite(vram, 2, 512 * 1024, f); fclose(f); }
     {   /* sound RAM + SPU registers (mkloader uploads them so the emulator plays the level's sounds) */
         const uint8_t *spu_export_sram(void);
         const uint16_t *spu_export_regs(void);
-        snprintf(p, sizeof p, "%s\\spu_ram.bin", dir);
+        snprintf(p, sizeof p, "%s" PLAT_SEP "spu_ram.bin", dir);
         if ((f = fopen(p, "wb"))) { fwrite(spu_export_sram(), 1, 0x80000, f); fclose(f); }
-        snprintf(p, sizeof p, "%s\\spu_regs.bin", dir);
+        snprintf(p, sizeof p, "%s" PLAT_SEP "spu_regs.bin", dir);
         if ((f = fopen(p, "wb"))) { fwrite(spu_export_regs(), 2, 0x200, f); fclose(f); }
     }
-    snprintf(p, sizeof p, "%s\\regs.txt", dir);
+    snprintf(p, sizeof p, "%s" PLAT_SEP "regs.txt", dir);
     if ((f = fopen(p, "w"))) {
         int gpu_export_cmds(uint32_t *out);
         uint32_t cmds[16];
@@ -364,9 +364,9 @@ void state_export_frame(void) {
     k++;
     char p[1024];
     FILE *f;
-    snprintf(p, sizeof p, "%s\\ram_f%d.bin", dir, k);
+    snprintf(p, sizeof p, "%s" PLAT_SEP "ram_f%d.bin", dir, k);
     if ((f = fopen(p, "wb"))) { fwrite(ram, 1, 0x200000, f); fclose(f); }
-    snprintf(p, sizeof p, "%s\\regs_f%d.txt", dir, k);
+    snprintf(p, sizeof p, "%s" PLAT_SEP "regs_f%d.txt", dir, k);
     if ((f = fopen(p, "w"))) {
         fprintf(f, "%08x\n", 0x8001ceb4u);
         for (int i = 0; i < 32; i++) fprintf(f, "%08x\n", cpu.r[i]);
@@ -395,7 +395,7 @@ void state_boot(void (*start)(void)) {
         free(s.hash);
         free(load_buf);
         load_buf = NULL;
-        state_msg_time = GetTickCount();
+        state_msg_time = plat_ms();
         host_state_done(1);
         state_export();
         { void gte_log_start(void); gte_log_start(); } /* debug: RUGRATS_GTELOG */
