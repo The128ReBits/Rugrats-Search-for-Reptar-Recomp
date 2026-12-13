@@ -15,11 +15,15 @@
      multi-sample textures in shaders;
    - the aa present filters (area downscale, FXAA) are present_d3d11.c's, built with -D PRES;
    Resource sets as SDL_GPU wants them for SPIR-V: vertex uniforms set 1, fragment samplers then storage buffers set 2,
-   fragment uniforms set 3. */
+   fragment uniforms set 3. The same file also builds as DXIL for SDL_GPU's D3D12 driver (build.py, Windows SDK
+   dxc): there the register() annotations count (fragment textures t / samplers s in space2, uniforms b0 space3,
+   vertex uniforms b0 space1) and vertex inputs must be TEXCOORD<location>; SPIR-V ignores both. */
 #ifdef VS
 #define CSET 1
+#define CREG register(b0, space1)
 #else
 #define CSET 3
+#define CREG register(b0, space3)
 #endif
 /* rt: 2/W, 2/H, 1/s, 0.5/s; cfg: s, pass, depth gap k, objsort k; ex: room-obj k, slope, span, floor k;
    cf2.x: anisotropic taps (1 = off), cf2.y: show taps, cf2.z: prop sort, cf2.w: posed k; cf3.x: alpha = blend factor,
@@ -29,13 +33,13 @@
    shader_src (keep in step), drawn into gpu_sdl.c's own textures that the host's renderer then shows 1:1. Built
    with -D PRES. sa = source region in texels, sb = destination size and texture size, sm.x = smooth, sm.y = colour
    conversion (2: rgb * 248/255, the target's 5-bit / 31; 0 as is) */
-[[vk::binding(0, CSET)]] cbuffer A { float4 sa; float4 sb; uint4 sm; };
+[[vk::binding(0, CSET)]] cbuffer A : CREG { float4 sa; float4 sb; uint4 sm; };
 struct V { float4 p : SV_Position; [[vk::location(0)]] float2 t : TEXCOORD0; };
 V vs_pres(uint id : SV_VertexID) {
   V o; float2 t = float2((id << 1) & 2, id & 2);
   o.t = t; o.p = float4(t * float2(2, -2) + float2(-1, 1), 0, 1); return o; }
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D tx;
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ss;
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D tx : register(t0, space2);
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ss : register(s0, space2);
 float3 cv(float3 c) { return sm.y == 1u ? c.bgr * (248.0 / 255.0) : sm.y == 2u ? c * (248.0 / 255.0) : c; }
 float3 ld(int x, int y) { return cv(tx.Load(int3(int2(sa.xy) + int2(clamp(x, 0, int(sa.z) - 1), clamp(y, 0, int(sa.w) - 1)), 0)).rgb); }
 void rng(float s, float r, out int k0, out int k1) {
@@ -88,14 +92,14 @@ float4 ps_fxaa(V i) : SV_Target {
   if (hor) p.y += po * stp; else p.x += po * stp;
   return float4(fs(p), 1); }
 #else
-[[vk::binding(0, CSET)]] cbuffer C { float4 rt; uint4 cfg; float4 ex; uint4 cf2; uint4 cf3; };
+[[vk::binding(0, CSET)]] cbuffer C : CREG { float4 rt; uint4 cfg; float4 ex; uint4 cf2; uint4 cf3; };
 #ifdef RES
 /* supersampling resolve into the scale-s target: average of the F x F drawn pixels, colour in linear light, alpha =
    the mask bit averaged (as gpu_d3d11.c ps_res); full-screen triangle, viewport / scissor give the rect */
 float4 vs_res(uint id : SV_VertexID) : SV_Position {
   float2 t = float2((id << 1) & 2, id & 2); return float4(t * float2(2, -2) + float2(-1, 1), 0, 1); }
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float4> hr;
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState hrs;
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float4> hr : register(t0, space2);
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState hrs : register(s0, space2);
 float4 ps_res(float4 p : SV_Position) : SV_Target0 {
   int f = int(cf3.z); int2 b = int2(p.xy) * f;
   float3 c = float3(0, 0, 0); float a = 0;
@@ -104,9 +108,9 @@ float4 ps_res(float4 p : SV_Position) : SV_Target0 {
   float n = float(f * f);
   return float4(pow(max(c / n, 0.0), 1.0 / 2.2), a / n); }
 #else
-struct VI { [[vk::location(0)]] float2 p : POS; [[vk::location(1)]] float3 c : COLOR0; [[vk::location(2)]] float2 t : TEXCOORD0;
-            [[vk::location(3)]] uint4 a : ATTR0; [[vk::location(4)]] float z : DEPTH0; [[vk::location(5)]] float zn : DEPTH1;
-            [[vk::location(6)]] float pw : DEPTH2; [[vk::location(7)]] uint2 r : ATTR1; };
+struct VI { [[vk::location(0)]] float2 p : TEXCOORD0; [[vk::location(1)]] float3 c : TEXCOORD1; [[vk::location(2)]] float2 t : TEXCOORD2;
+            [[vk::location(3)]] uint4 a : TEXCOORD3; [[vk::location(4)]] float z : TEXCOORD4; [[vk::location(5)]] float zn : TEXCOORD5;
+            [[vk::location(6)]] float pw : TEXCOORD6; [[vk::location(7)]] uint2 r : TEXCOORD7; };   /* pos, colour, uv, attr, z, zn, pw, rep */
 struct P { float4 p : SV_Position; [[vk::location(0)]] noperspective float3 c : COLOR0; [[vk::location(1)]] noperspective float3 tw : TEXCOORD0;
            [[vk::location(2)]] nointerpolation uint4 a : ATTR0; [[vk::location(3)]] noperspective float zn : DEPTH1;
            [[vk::location(4)]] nointerpolation uint2 r : ATTR1; };
@@ -115,12 +119,12 @@ P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x + hp) * rt
   float w = i.pw > 0 ? i.pw : 1.0;
   o.c = i.c; o.tw = float3(i.t * w, w); o.a = i.a; o.zn = i.zn; o.r = i.r; return o; }
 
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float> oz;
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ozs;
-[[vk::combinedImageSampler]] [[vk::binding(1, 2)]] Texture2DArray<float4> ta;
-[[vk::combinedImageSampler]] [[vk::binding(1, 2)]] SamplerState tsl;
-[[vk::binding(2, 2)]] StructuredBuffer<uint> vr;
-[[vk::binding(3, 2)]] StructuredBuffer<float4> rb;
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float> oz : register(t0, space2);
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ozs : register(s0, space2);
+[[vk::combinedImageSampler]] [[vk::binding(1, 2)]] Texture2DArray<float4> ta : register(t1, space2);
+[[vk::combinedImageSampler]] [[vk::binding(1, 2)]] SamplerState tsl : register(s1, space2);
+[[vk::binding(2, 2)]] StructuredBuffer<uint> vr : register(t2, space2);
+[[vk::binding(3, 2)]] StructuredBuffer<float4> rb : register(t3, space2);
 float OZL(float2 p) { return oz.Load(int3(int2(p), 0)); }
 uint V(int x, int y) { uint i = uint(y & 511) * 1024u + uint(x & 1023); return (vr[i >> 1] >> ((i & 1u) * 16u)) & 0xFFFFu; }
 float4 C15(uint c) { return float4(float(c & 31u), float((c >> 5) & 31u), float((c >> 10) & 31u),

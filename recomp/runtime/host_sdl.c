@@ -444,8 +444,17 @@ void host_init(void) {
     win = SDL_CreateWindow("Rugrats: Search for Reptar (native, SDL)", cw, ch, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!win) rt_fatal("SDL window: %s\n", SDL_GetError());
 #ifdef PLAT_SDLGPU
-    if (opt.renderer) {   /* SPIR-V shaders (gpu_sdl.hlsl): Vulkan; RUGRATS_GPUDEBUG=1 turns on the validation layers */
-        gdev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, getenv("RUGRATS_GPUDEBUG") != NULL, NULL);
+    if (opt.renderer) {   /* shaders (gpu_sdl.hlsl): SPIR-V = Vulkan, DXIL = D3D12 (Windows builds). Vulkan first (SDL alone
+                             would take D3D12 on Windows), then whatever SDL finds; RUGRATS_GPUDRIVER=vulkan /
+                             direct3d12 asks for one; RUGRATS_GPUDEBUG=1 = validation layers */
+        SDL_GPUShaderFormat sf = SDL_GPU_SHADERFORMAT_SPIRV;
+#ifdef SDLGPU_DXIL
+        sf |= SDL_GPU_SHADERFORMAT_DXIL;
+#endif
+        const char *drv = getenv("RUGRATS_GPUDRIVER");
+        const bool dbg = getenv("RUGRATS_GPUDEBUG") != NULL;
+        gdev = SDL_CreateGPUDevice(sf, dbg, drv && *drv ? drv : "vulkan");
+        if (!gdev && !(drv && *drv)) gdev = SDL_CreateGPUDevice(sf, dbg, NULL);
         if (gdev) ren = SDL_CreateGPURenderer(gdev, win);
         if (!ren) {
             rt_logf("gpu: no SDL_GPU device (%s), using the CPU renderer\n", SDL_GetError());

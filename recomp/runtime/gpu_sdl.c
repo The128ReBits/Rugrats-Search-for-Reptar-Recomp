@@ -29,6 +29,9 @@
 #include <string.h>
 #include "gpu_d3d11.h"
 #include "gpu_sdl_spv.h"   /* build.py: spv_<entry>[] and spv_<entry>_len for every shader of gpu_sdl.hlsl */
+#ifdef SDLGPU_DXIL
+#include "gpu_sdl_dxil.h"  /* build.py on Windows: the same as signed DXIL (dxil_<entry>), for the D3D12 driver */
+#endif
 
 void rt_logf(const char *fmt, ...);
 void *host_gpu_device(void);   /* host_sdl.c: the SDL_GPUDevice the window's renderer uses, NULL = none */
@@ -52,8 +55,16 @@ static SDL_GPUDevice *dev;
 /* fragment shaders, in build.py SDLGPU_SHADERS order (gpu_d3d11.c names); ozt: draws into oz (R32_FLOAT) */
 enum { SH_MAIN, SH_TEST, SH_H, SH_TO, SH_OW, SH_OC, SH_OCH, SH_RT, SH_RH, SH_R, SH_OM, SH_OMH,
        SH_PW, SH_TOE, SH_OWE, SH_OCE, SH_OME, NSH };
-#define SPV(e) { #e, spv_##e, sizeof spv_##e }
-static const struct { const char *name; const unsigned char *code; size_t len; } sh_src[NSH] = {
+/* the device's shader format: SPIR-V (Vulkan) or DXIL (D3D12, builds with SDLGPU_DXIL) */
+static int use_dxil;
+#ifdef SDLGPU_DXIL
+#define SPV(e) { #e, spv_##e, sizeof spv_##e, dxil_##e, sizeof dxil_##e }
+#define CODE(e) use_dxil ? dxil_##e : spv_##e, use_dxil ? sizeof dxil_##e : sizeof spv_##e
+#else
+#define SPV(e) { #e, spv_##e, sizeof spv_##e, spv_##e, sizeof spv_##e }
+#define CODE(e) spv_##e, sizeof spv_##e
+#endif
+static const struct { const char *name; const unsigned char *code; size_t len; const unsigned char *dx; size_t dxlen; } sh_src[NSH] = {
     SPV(ps_main), SPV(ps_test), SPV(ps_h), SPV(ps_to), SPV(ps_ow), SPV(ps_oc), SPV(ps_och), SPV(ps_rt), SPV(ps_rh),
     SPV(ps_r), SPV(ps_om), SPV(ps_omh), SPV(ps_pw), SPV(ps_toe), SPV(ps_owe), SPV(ps_oce), SPV(ps_ome) };
 static int ozt(int sh) { return sh == SH_OW || sh == SH_OC || sh == SH_OCH || sh == SH_OM || sh == SH_OMH || sh == SH_OWE || sh == SH_OCE || sh == SH_OME; }
@@ -106,7 +117,7 @@ static int dirty_y0 = 0, dirty_y1 = 511;
 static SDL_GPUShader *make_shader(const char *entry, const unsigned char *code, size_t len, int frag, int nsamp, int nbuf) {
     SDL_GPUShaderCreateInfo i = { 0 };
     i.code_size = len; i.code = code; i.entrypoint = entry;
-    i.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    i.format = use_dxil ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_SPIRV;
     i.stage = frag ? SDL_GPU_SHADERSTAGE_FRAGMENT : SDL_GPU_SHADERSTAGE_VERTEX;
     i.num_samplers = (Uint32)nsamp;         /* main shaders: oz, texture pack atlas (set 2 bindings 0, 1) */
     i.num_storage_buffers = (Uint32)nbuf;   /* main shaders: native VRAM, texture pack records (bindings 2, 3) */
@@ -170,17 +181,22 @@ static int init_shared(void) {
     inited = -1;
     dev = (SDL_GPUDevice *)host_gpu_device();
     if (!dev) return 0;
-    if (!(SDL_GetGPUShaderFormats(dev) & SDL_GPU_SHADERFORMAT_SPIRV)) {
-        rt_logf("sdlgpu: driver %s takes no SPIR-V shaders\n", SDL_GetGPUDeviceDriver(dev));
+    const SDL_GPUShaderFormat sf = SDL_GetGPUShaderFormats(dev);
+#ifdef SDLGPU_DXIL
+    use_dxil = !(sf & SDL_GPU_SHADERFORMAT_SPIRV) && (sf & SDL_GPU_SHADERFORMAT_DXIL);
+#endif
+    if (!use_dxil && !(sf & SDL_GPU_SHADERFORMAT_SPIRV)) {
+        rt_logf("sdlgpu: driver %s takes none of this build's shader formats\n", SDL_GetGPUDeviceDriver(dev));
         return 0;
     }
-    vs = make_shader("vs_main", spv_vs_main, spv_vs_main_len, 0, 0, 0);
-    for (int k = 0; k < NSH; k++) fs[k] = make_shader(sh_src[k].name, sh_src[k].code, sh_src[k].len, 1, 2, 2);
-    vs_r = make_shader("vs_res", spv_vs_res, spv_vs_res_len, 0, 0, 0);
-    fs_r = make_shader("ps_res", spv_ps_res, spv_ps_res_len, 1, 1, 0);
-    vs_p = make_shader("vs_pres", spv_vs_pres, spv_vs_pres_len, 0, 0, 0);
-    fs_area = make_shader("ps_area", spv_ps_area, spv_ps_area_len, 1, 1, 0);
-    fs_fxaa = make_shader("ps_fxaa", spv_ps_fxaa, spv_ps_fxaa_len, 1, 1, 0);
+    vs = make_shader("vs_main", CODE(vs_main), 0, 0, 0);
+    for (int k = 0; k < NSH; k++)
+        fs[k] = make_shader(sh_src[k].name, use_dxil ? sh_src[k].dx : sh_src[k].code, use_dxil ? sh_src[k].dxlen : sh_src[k].len, 1, 2, 2);
+    vs_r = make_shader("vs_res", CODE(vs_res), 0, 0, 0);
+    fs_r = make_shader("ps_res", CODE(ps_res), 1, 1, 0);
+    vs_p = make_shader("vs_pres", CODE(vs_pres), 0, 0, 0);
+    fs_area = make_shader("ps_area", CODE(ps_area), 1, 1, 0);
+    fs_fxaa = make_shader("ps_fxaa", CODE(ps_fxaa), 1, 1, 0);
     SDL_GPUSamplerCreateInfo sc = { 0 };
     sc.min_filter = sc.mag_filter = SDL_GPU_FILTER_NEAREST;
     sc.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
