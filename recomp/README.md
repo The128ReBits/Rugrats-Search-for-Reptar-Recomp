@@ -59,6 +59,26 @@ tools (checked on the PC and on a Pixel 7 Pro, ~3 s there). Its hook tables are 
 recomp.py's HOOKS / STEP_HOOKS / LOAD_HOOKS / RESUME_POINTS change, paste `c_tables()`'s output between recomp.c's
 TABLES markers; `release_check.py` refuses a commit while they differ. Any other rule change goes in both files.
 
+## Android
+
+`build.py --target android` builds `Rugrats.apk` on the PC (the game's code inside: for your own phone only, never
+to share). `tools/make_installer.py` makes `build_installer/RugratsInstaller.apk` instead, which may be shared: it
+holds no game code and builds the game on the phone (`android/Builder.java`): disc picker -> copy to
+`Android/data/recomp.rugrats/files/rugrats.bin` (a file that fails a check is kept, never deleted) -> `recomp.c`
+(`librecomp_exe.so`) -> Termux's clang 21 + lld (`libclang_exe.so`, `liblld_exe.so`, pinned `.deb`s, `--fetch`
+downloads them) compile `gen/` (-O1) and the runtime (-O2) on every core -> `files/libmain.so` -> `android/Game.java`
+(SDL's activity) loads it. Rebuild: start `.Builder` with `--ez rebuild true`. `--debuggable` allows `adb shell
+run-as`; Android then shows a test-build warning. Both APKs use the same package and key, so either replaces the
+other and keeps the app folder (disc, saves, ini). Times on a Pixel 7 Pro: copy 1.8 s, recompile 3 s, compile 25 s,
+link 0.2 s. The APK is 84 MB: libraries in `lib/` are stored uncompressed (Android's 16 KB page check), so clang's two
+big ones (`libLLVM.so`, `libclang-cpp.so`, ~200 MB) go deflated into `assets/llvm.zip` instead (~62 MB); a build unpacks
+them to `files/llvm` (~2 s) and removes them afterwards. One build at a time: reopening the app mid-build shows that
+build. A copy or build runs `android/BuildService.java`, a foreground service, so it keeps going while another app
+is in front (Android would freeze the app otherwise); compiling in the background takes about twice as long. No
+permission is asked for: the service needs only install-time permissions, and without the notification permission
+Android lists it under the quick settings' active apps instead of showing a progress notification. A build that
+ends in the background does not jump in front: the game starts when you come back to the app.
+
 ## High frame rate
 
 Set `fps=` in `rugrats.ini` (or press F8). Gameplay runs at that rate at correct game speed.

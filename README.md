@@ -69,6 +69,14 @@ This writes `build/Rugrats.exe` and `build/rugrats.ini` (the disc path is stored
 never changed). Run `build/Rugrats.exe`. Press **F1** for options, **F5/F7** for quick save/load, **F8** to change
 the frame rate, **F9** for widescreen, **F11** for fullscreen.
 
+## Android
+
+`RugratsInstaller.apk` (arm64, Vulkan, Android 7+) builds the game on the phone itself; no PC needed. On first start
+it asks for your disc image (`.bin`, same SHA1 check as above), copies it into the app's folder, translates it to C
+and compiles it with the compiler the app carries (about 30 seconds on a Pixel 7 Pro), then starts the game. Later
+starts go straight to the game. The APK contains no game data or game code. To make it from source:
+`python -I recomp/tools/make_installer.py` (details in [recomp/README.md](recomp/README.md#android)).
+
 Full details (controls, every option, how the recompiler and runtime work, debugging switches):
 [recomp/README.md](recomp/README.md).
 

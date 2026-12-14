@@ -61,6 +61,7 @@ __pycache__/
 *.dxil
 *.metallib
 # Android build output (build.py --target android): the game's code as a library, and any APK
+# (recomp/android/*.java, the installer app's source, is allowed: no rule here blocks .java)
 *.so
 *.apk
 *.aab
