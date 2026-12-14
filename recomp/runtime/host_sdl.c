@@ -294,7 +294,9 @@ static int has_focus(void) { return win && SDL_GetKeyboardFocus() == win; }
 
 /* ---- touch controls --------------------------------------------------------- */
 /* On-screen pad for phones. rugrats.ini [input] touch = -1 auto (default: on Android, shown until a gamepad is used,
-   back on the next touch; off on the desktop) | 1 always (on the desktop the mouse acts as one finger) | 0 off.
+   back on the next touch; off on the desktop) | 1 always (on the desktop the mouse acts as one finger) | 0 off |
+   2 hidden (works as always, nothing drawn). Android: the gamepad button at the top right of the pause menu's main
+   page cycles Off / On (-1) / Hidden and saves it.
    Left half: a floating stick (it centres where the thumb lands) that acts like a gamepad's left stick: host_lstick
    (the game's analog walk) + the d-pad bits. Right half off the buttons: a second floating stick = the right stick
    (host_rstick: the camera), its rest ring left of the face buttons. Right: the four face buttons (a thumb between
@@ -311,9 +313,9 @@ static float t_u, t_sx[3], t_sy[3], t_sr;   /* unit, stick rest centres ([1] lef
 static float sa_l, sa_t, sa_r = 1280, sa_b = 720;   /* safe area in pixels (outside: camera cutouts, rounded corners) */
 static float t_cap;   /* largest unit in pixels (Android: about 3 inches, so tablets get phone-sized controls); 0 = none */
 
-static int touch_visible(void) {
+static int touch_visible(void) {   /* the pad takes touches (hidden mode: without being drawn) */
     if (touch_mode == 0) return 0;
-    if (touch_mode == 1) return 1;
+    if (touch_mode == 1 || touch_mode == 2) return 1;
 #ifdef __ANDROID__
     return !pad_used;
 #else
@@ -608,6 +610,32 @@ static float menu_max_scroll(void) {
     float m = menu_rows() * rh - (lb - ly);
     return m > 0 ? m : 0;
 }
+/* Android, main page: the square gamepad button at the panel's top right (in the title row): cycles the on-screen
+   controls Off -> On -> Hidden -> Off ([input] touch 0 / -1 / 2) */
+#ifdef __ANDROID__
+enum { TOUCH_TOGGLE = 1 };
+#else
+enum { TOUCH_TOGGLE = 0 };
+#endif
+static void touch_tog_geom(float *x, float *y, float *hs) {
+    float px, py, pw, ph, rh, ly, lb;
+    menu_geom(&px, &py, &pw, &ph, &rh, &ly, &lb);
+    *hs = rh * 0.42f;
+    *x = px + pw - rh * 0.3f - *hs;
+    *y = py + rh * 0.6f;
+}
+static int touch_tog_hit(float x, float y) {
+    if (!TOUCH_TOGGLE || menu_page != MP_MAIN) return 0;
+    float bx, by, hs;
+    touch_tog_geom(&bx, &by, &hs);
+    return fabsf(x - bx) <= hs * 1.25f && fabsf(y - by) <= hs * 1.25f;
+}
+static void touch_cycle(void) {
+    touch_mode = touch_mode == 0 ? -1 : touch_mode == 2 ? 0 : 2;   /* 1 (always) counts as On */
+    pad_used = 0;
+    if (menu_saves()) { char b[8]; snprintf(b, sizeof b, "%d", touch_mode); ini_set(ini_path, "input", "touch", b); }
+    say(touch_mode == 0 ? "On-screen controls: Off" : touch_mode == 2 ? "On-screen controls: On, hidden" : "On-screen controls: On");
+}
 static void menu_set_open(int on) {
     if (on == menu_open) return;
     if (!on) menu_leave_page();
@@ -701,6 +729,7 @@ static void menu_touch(int what, float x, float y) {
     mtouch.down = 0;
     if (mtouch.moved) return;
     if (menu_page == MP_BINDS && bnd_wait) { bnd_wait = 0; return; }   /* a tap cancels the wait */
+    if (touch_tog_hit(x, y)) { touch_cycle(); return; }
     if (x < px || x > px + pw || y < py || y > py + ph) { menu_back(); return; }   /* outside the panel */
     if (y < ly || y >= lb) return;
     int r = (int)((y - ly + menu_scroll) / rh);
@@ -751,13 +780,13 @@ static void menu_btn(float *x, float *y, float *hw, float *hh) {
 }
 
 static void touch_event(const SDL_Event *e) {
-    if (touch_mode == 0) return;
     const SDL_TouchFingerEvent *f = &e->tfinger;
     float x = f->x * tw, y = f->y * th;
-    if (menu_open) {
+    if (menu_open) {   /* the menu takes touches even with the pad off (its gamepad button turns it back on) */
         menu_touch(e->type == SDL_EVENT_FINGER_DOWN ? 0 : e->type == SDL_EVENT_FINGER_MOTION ? 1 : 2, x, y);
         return;
     }
+    if (touch_mode == 0) return;
     int i = 0;
     while (i < TF_MAX && !(tfing[i].on && tfing[i].id == f->fingerID)) i++;
     if (e->type == SDL_EVENT_FINGER_DOWN && touch_visible()) {
@@ -920,6 +949,29 @@ static void menu_draw(SDL_Renderer *r) {
     tv_line(px + pw, py + ph, px, py + ph, lw, edge);
     tv_line(px, py + ph, px, py, lw, edge);
     tv_line(px + rh * 0.3f, lb + rh * 0.05f, px + pw - rh * 0.3f, lb + rh * 0.05f, 1, row);   /* hint divider */
+    if (TOUCH_TOGGLE && menu_page == MP_MAIN) {   /* on-screen controls button: a gamepad; On bright on the accent,
+                                                     Hidden dim, Off crossed out; opaque so the parts can overlap */
+        float bx, by, hs;
+        touch_tog_geom(&bx, &by, &hs);
+        int m = touch_mode == 0 ? 0 : touch_mode == 2 ? 2 : 1;
+        const SDL_FColor on_bg = { 0.545f, 0.361f, 0.965f, 0.55f }, cut = { 0.07f, 0.06f, 0.11f, 1 },
+                         ic = { m == 1 ? 1 : m == 2 ? 0.36f : 0.6f, m == 1 ? 1 : m == 2 ? 0.34f : 0.58f, m == 1 ? 1 : m == 2 ? 0.42f : 0.66f, 1 }, slash = { 1, 0.45f, 0.5f, 0.95f };
+        tv_rect(bx, by, hs, hs, m == 1 ? on_bg : row);
+        tv_line(bx - hs, by - hs, bx + hs, by - hs, 1, edge);
+        tv_line(bx + hs, by - hs, bx + hs, by + hs, 1, edge);
+        tv_line(bx + hs, by + hs, bx - hs, by + hs, 1, edge);
+        tv_line(bx - hs, by + hs, bx - hs, by - hs, 1, edge);
+        float iw = hs * 0.72f, ih = hs * 0.3f;   /* the pad: a bar and two round grips, d-pad left, two buttons right */
+        tv_rect(bx, by - ih * 0.2f, iw * 0.62f, ih * 0.8f, ic);
+        tv_disc(bx - iw * 0.6f, by + ih * 0.1f, ih * 1.05f, ic);
+        tv_disc(bx + iw * 0.6f, by + ih * 0.1f, ih * 1.05f, ic);
+        float dx = bx - iw * 0.6f, dy = by + ih * 0.05f, a = ih * 0.55f, t = ih * 0.17f;
+        tv_rect(dx, dy, a, t, cut);
+        tv_rect(dx, dy, t, a, cut);
+        tv_disc(bx + iw * 0.42f, dy + ih * 0.22f, ih * 0.2f, cut);
+        tv_disc(bx + iw * 0.78f, dy - ih * 0.22f, ih * 0.2f, cut);
+        if (m == 0) tv_line(bx - hs * 0.7f, by + hs * 0.7f, bx + hs * 0.7f, by - hs * 0.7f, hs * 0.12f, slash);
+    }
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(r, NULL, tv, tvn, NULL, 0);
     float ts = text_scale(rh * 0.34f), hs = text_scale(rh * 0.5f), pad = rh * 0.3f;
@@ -1039,7 +1091,7 @@ static void touch_draw(SDL_Renderer *r, int cw, int ch) {
         }
     }
     if (menu_open) menu_draw(r);
-    else if (touch_visible()) pad_draw(r);
+    else if (touch_visible() && touch_mode != 2) pad_draw(r);
     if (!menu_open && !touch_visible()) return;   /* desktop without touch: messages and fps stay in the title */
     float ts = text_scale(t_u * 0.032f);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);

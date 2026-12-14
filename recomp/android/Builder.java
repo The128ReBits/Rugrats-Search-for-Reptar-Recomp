@@ -46,8 +46,9 @@ import java.util.zip.ZipOutputStream;
         clang's two big libraries (libLLVM.so, libclang-cpp.so: ~200 MB) ship compressed in assets/llvm.zip (APK
         ~85 MB instead of ~210 MB), are unpacked to files/llvm for the build and removed after it;
      4. links files/libmain.so with lld and starts the game (Game = SDL's activity loading that library).
-   Later starts go straight to the game; --ez rebuild true builds again. A disc that fails a check is kept
-   (never deleted); the app asks for another. Test: extra "env" is passed on to the game (see Game.java).
+   Later starts go straight to the game (after an app update: built again first); --ez rebuild true builds
+   again. A disc that fails a check is kept (never deleted); the app asks for another. Test: extra "env" is
+   passed on to the game (see Game.java).
    One build at a time per process (busy): reopening the app during a build shows that build (log and status are
    kept in statics and drawn by whichever Builder is on screen, ui). Android freezes the app while it is in the
    background, so a copy or build also runs BuildService (a foreground service; no notification permission is
@@ -354,8 +355,7 @@ public class Builder extends Activity {
             try { logf = new PrintWriter(new FileWriter(new File(getExternalFilesDir(null), "build.log"))); } catch (IOException e) { logf = null; }
         }
         if (SAVES_ACTION.equals(getIntent().getAction())) { savesScreen(null); render(); return; }
-        File so = new File(files, "libmain.so");
-        if (so.exists() && !getIntent().getBooleanExtra("rebuild", false)) { startGame(); return; }
+        if (built() && !getIntent().getBooleanExtra("rebuild", false)) { startGame(); return; }
         if (!disc().exists()) askDisc("Choose your disc image", "The game is built on this phone from your own copy of the "
             + "disc. Choose its .bin file; it is copied into the app's folder, and your file is left as it is.");
         else startBuild();
@@ -363,6 +363,14 @@ public class Builder extends Activity {
     }
 
     File disc() { return new File(getExternalFilesDir(null), "rugrats.bin"); }
+
+    /* the game is built and not older than this APK (an app update brings new runtime code: build again, when the
+       disc is there to build from) */
+    boolean built() {
+        File so = new File(files, "libmain.so");
+        if (!so.exists()) return false;
+        return so.lastModified() >= new File(getApplicationInfo().sourceDir).lastModified() || !disc().exists();
+    }
 
     void askDisc(String ttl, String why) { show(0, ttl, why, BTN_PICK, -1, null, false); }
 
@@ -519,7 +527,7 @@ public class Builder extends Activity {
             android.os.Process.killProcess(android.os.Process.myPid());
             return;
         }
-        if (new File(files, "libmain.so").exists()) startGame();
+        if (built()) startGame();
         else if (!disc().exists()) askDisc("Choose your disc image", "The game is built on this phone from your own copy "
             + "of the disc. Choose its .bin file; it is copied into the app's folder, and your file is left as it is.");
         else startBuild();

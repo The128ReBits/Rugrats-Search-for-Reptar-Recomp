@@ -69,7 +69,8 @@ holds no game code and builds the game on the phone (`android/Builder.java`): di
 downloads them) compile `gen/` (-O1) and the runtime (-O2) on every core -> `files/libmain.so` -> `android/Game.java`
 (SDL's activity) loads it. Rebuild: start `.Builder` with `--ez rebuild true`. `--debuggable` allows `adb shell
 run-as`; Android then shows a test-build warning. Both APKs use the same package and key, so either replaces the
-other and keeps the app folder (disc, saves, ini). Times on a Pixel 7 Pro: copy 1.8 s, recompile 3 s, compile 25 s,
+other and keeps the app folder (disc, saves, ini). After an app update the installer builds the game again
+before starting it (`libmain.so` older than the APK), so new runtime code reaches the phone. Times on a Pixel 7 Pro: copy 1.8 s, recompile 3 s, compile 25 s,
 link 0.2 s. The APK is 84 MB: libraries in `lib/` are stored uncompressed (Android's 16 KB page check), so clang's two
 big ones (`libLLVM.so`, `libclang-cpp.so`, ~200 MB) go deflated into `assets/llvm.zip` instead (~62 MB); a build unpacks
 them to `files/llvm` (~2 s) and removes them afterwards. One build at a time: reopening the app mid-build shows that
@@ -86,6 +87,11 @@ app's data. The installer's saves screen (launcher shortcut "Saves" = action `re
 such a `.zip` (only `saves/*.mcd|*.state` and `rugrats.ini` are taken) or a bare 128 KB `.mcd`. Before an import
 writes anything, the current files are copied to `saves/before-import-<date>/`. After an import while the game ran
 (same process) **Play** restarts the app so the game does not write its old memory card back.
+
+On-screen controls (`[input] touch`): -1 = on (shown until a controller is used, back on the next touch), 0 = off,
+2 = hidden (they work, nothing is drawn; the invisible MENU button stays at the top centre, Back also opens the
+menu), 1 = always shown. The square gamepad button at the top right of the pause menu (three-bar MENU button, or
+Back) cycles Off -> On -> Hidden and saves it: bright = on, dim = hidden, crossed out = off.
 
 ## Linux
 
