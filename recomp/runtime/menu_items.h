@@ -52,6 +52,10 @@ static void show_golf(int v, char *out, int n) {
     else snprintf(out, n, "%d%%", v);
 }
 static const int v_bool[] = { 0, 1 };
+#ifdef MENU_WS_FILL
+static const int v_ws[] = { 0, 1, 2 };
+static const char *const ws_names[] = { "Off", "16:9", "Fill screen" };
+#endif
 static const int v_scale[] = { 1, 2, 3, 4, 5, 6 };
 static const int v_fps[] = { 60, 75, 100, 120, 144, 150, 240 };
 static const int v_vol[] = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
@@ -108,8 +112,14 @@ static MenuItem menu_items[] = {
     { "Fullscreen", MI_CHOICE, &want_fs, v_bool, 2, off_on, NULL, NULL, "video", "fullscreen", ap_fs,
       "Borderless fullscreen. Also F11 or Alt+Enter.", T_DISPLAY },
 #endif
+#ifdef MENU_WS_FILL
+    { "Widescreen", MI_CHOICE, &opt.widescreen, v_ws, 3, ws_names, NULL, NULL, "video", "widescreen", ap_window,
+      "16:9 or Fill screen: a wider view of the 3D world (Fill screen matches the screen's shape, up to 21:9). "
+      "Stretch 2D picks how menus, HUD and text are shown.", T_DISPLAY },
+#else
     { "Widescreen", MI_CHOICE, &opt.widescreen, v_bool, 2, off_on, NULL, NULL, "video", "widescreen", ap_window,
       "16:9 view of the 3D world. Stretch 2D picks how menus, HUD and text are shown.", T_DISPLAY },
+#endif
     { "Stretch 2D", MI_CHOICE, &opt.stretch2d, v_bool, 2, off_on, NULL, NULL, "video", "stretch2d", NULL,
       "On: menus, HUD and text fill the 16:9 screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).", T_DISPLAY },
     { "Frame rate", MI_CHOICE, &opt.fps, v_fps, 7, NULL, "%d fps", NULL, "video", "fps", ap_title,

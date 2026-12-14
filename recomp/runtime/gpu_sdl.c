@@ -37,6 +37,7 @@
 
 void rt_logf(const char *fmt, ...);
 void *host_gpu_device(void);   /* host_sdl.c: the SDL_GPUDevice the window's renderer uses, NULL = none */
+int host_gpu_depth_clamp(void); /* host_sdl.c: 0 = the device has no depth clamping (depth clipped, z clamped on upload) */
 void *host_gpu_renderer(void); /* host_sdl.c: that SDL_Renderer (hw_present draws with it) */
 extern uint16_t vram[512 * 1024];
 int gpu_msaa(void);
@@ -338,7 +339,7 @@ static SDL_GPUGraphicsPipeline *pipe(int sh, int bl, int ds, int bias) {
     i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     i.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     i.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    i.rasterizer_state.enable_depth_clip = false;
+    i.rasterizer_state.enable_depth_clip = !host_gpu_depth_clamp();   /* off = clamp (the PS1 clips nothing by depth) */
     if (bias) {
         i.rasterizer_state.enable_depth_bias = true;
         i.rasterizer_state.depth_bias_slope_factor = -gpu_depth_slope() * (float)SI;
@@ -791,7 +792,10 @@ void hw_flush(void) {
         for (int i = 0; i < nruns; i++) { runs[i].first = off; off += runs[i].n; cur[i] = 0; }
         for (int s = 0; s < nsegs; s++) {
             const int r = segs[s].run;
-            memcpy(dst + runs[r].first + cur[r], verts + segs[s].first, (size_t)segs[s].n * sizeof(HwVert));
+            HwVert *o = dst + runs[r].first + cur[r];
+            memcpy(o, verts + segs[s].first, (size_t)segs[s].n * sizeof(HwVert));
+            if (!host_gpu_depth_clamp())   /* no depth clamping: keep z inside 0..1 so nothing is clipped away */
+                for (int k = 0; k < segs[s].n; k++) o[k].z = o[k].z < 0 ? 0 : o[k].z > 1 ? 1 : o[k].z;
             cur[r] += segs[s].n;
         }
         SDL_UnmapGPUTransferBuffer(dev, vup);

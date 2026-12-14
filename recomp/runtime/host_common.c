@@ -225,7 +225,11 @@ void config_load(void) {
     ini_str("discord", "client_id", "", opt.discord_id, sizeof opt.discord_id);
     ini_str("discord", "image", "", opt.discord_image, sizeof opt.discord_image);
     ini_str("game", "disc", "", opt.disc, sizeof opt.disc);
+#ifdef __ANDROID__
+    opt.widescreen = ini_int("video", "widescreen", 2);   /* phones: fill the screen (19.5:9 and such) */
+#else
     opt.widescreen = ini_int("video", "widescreen", 1);
+#endif
     opt.stretch2d = ini_int("video", "stretch2d", 1) != 0;
     opt.widecull = ini_int("video", "widecull", 1) != 0;
     {   /* Renderer Fixes (one row since 2026-11-26): an ini from before has the three parts as separate keys; off if any was off */

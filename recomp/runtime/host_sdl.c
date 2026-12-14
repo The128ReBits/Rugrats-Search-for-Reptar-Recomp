@@ -33,7 +33,29 @@ int frame_no;
 static SDL_Window *win;
 static SDL_Renderer *ren;
 static SDL_GPUDevice *gdev;   /* --sdlgpu with the GPU renderer on: the device the window's renderer and gpu_sdl.c share */
+static int gdev_clamp = 1;   /* the device has depth clamping (gpu_sdl.c draws with depth clip off); Mali GPUs lack it */
 void *host_gpu_device(void) { return gdev; }
+int host_gpu_depth_clamp(void) { return gdev_clamp; }
+/* the GPU device: renderer features only (no clip distance, indirect first instance or sampler anisotropy: unused,
+   and each one SDL asks for makes it refuse GPUs without it); depth clamping when the GPU has it */
+static SDL_GPUDevice *gpu_device(SDL_GPUShaderFormat sf, bool dbg, const char *name) {
+    SDL_GPUDevice *d = NULL;
+    for (int clamp = 1; clamp >= 0 && !d; clamp--) {
+        SDL_PropertiesID p = SDL_CreateProperties();
+        SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, (sf & SDL_GPU_SHADERFORMAT_SPIRV) != 0);
+        SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, (sf & SDL_GPU_SHADERFORMAT_DXIL) != 0);
+        SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, dbg);
+        if (name) SDL_SetStringProperty(p, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, name);
+        SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+        SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+        SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+        SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, clamp != 0);
+        d = SDL_CreateGPUDeviceWithProperties(p);
+        SDL_DestroyProperties(p);
+        if (d) { gdev_clamp = clamp; if (!clamp) rt_logf("gpu: no depth clamping on this GPU: depth clamped per vertex\n"); }
+    }
+    return d;
+}
 void *host_gpu_renderer(void) { return gdev ? ren : NULL; }
 void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off);
 const uint16_t *gpu_present_hr(int *x, int *y, int *w, int *h, int *late);
@@ -281,6 +303,8 @@ typedef struct { int a; float x, y, w, h; int round; const char *label; } TouchB
 enum { TB_N = 10 };
 static TouchBtn tbtn[TB_N];
 static float t_u, t_sx[3], t_sy[3], t_sr;   /* unit, stick rest centres ([1] left, [2] right) and radius */
+static float sa_l, sa_t, sa_r = 1280, sa_b = 720;   /* safe area in pixels (outside: camera cutouts, rounded corners) */
+static float t_cap;   /* largest unit in pixels (Android: about 3 inches, so tablets get phone-sized controls); 0 = none */
 
 static int touch_visible(void) {
     if (touch_mode == 0) return 0;
@@ -292,24 +316,28 @@ static int touch_visible(void) {
 #endif
 }
 
+/* everything sized by the unit u (the safe area's height, at most half its width and at most t_cap) and anchored to
+   the safe area's corners and edges: any screen shape or size, cutouts left free */
 static void touch_layout(void) {
-    float u = (float)th;
-    if (u > tw * 0.5f) u = tw * 0.5f;
+    const float L = sa_l, T = sa_t, R = sa_r, B = sa_b, cx = (L + R) / 2;
+    float u = B - T;
+    if (u > (R - L) * 0.5f) u = (R - L) * 0.5f;
+    if (t_cap > 0 && u > t_cap) u = t_cap;
     t_u = u;
     t_sr = 0.15f * u;
-    t_sx[1] = 0.26f * u;
-    t_sy[1] = th - 0.27f * u;
-    t_sx[2] = tw - 0.64f * u;
-    t_sy[2] = th - 0.20f * u;
-    float fx = tw - 0.26f * u, fy = th - 0.30f * u, o = 0.12f * u, r = 0.068f * u;
+    t_sx[1] = L + 0.26f * u;
+    t_sy[1] = B - 0.27f * u;
+    t_sx[2] = R - 0.64f * u;
+    t_sy[2] = B - 0.20f * u;
+    float fx = R - 0.26f * u, fy = B - 0.30f * u, o = 0.12f * u, r = 0.068f * u;
     const float sw = 0.22f * u, sh = 0.085f * u, m = 0.03f * u;
     TouchBtn b[TB_N] = {   /* bind_def: 4 cross, 5 circle, 6 square, 7 triangle, 8 l1, 9 r1, 10 l2, 11 r2, 12 start, 13 select */
         { 7, fx, fy - o, r, r, 1, NULL }, { 4, fx, fy + o, r, r, 1, NULL },
         { 6, fx - o, fy, r, r, 1, NULL }, { 5, fx + o, fy, r, r, 1, NULL },
-        { 10, m + sw / 2, m + sh / 2, sw / 2, sh / 2, 0, "L2" }, { 8, m + sw / 2, 2 * m + sh * 1.5f, sw / 2, sh / 2, 0, "L1" },
-        { 11, tw - m - sw / 2, m + sh / 2, sw / 2, sh / 2, 0, "R2" }, { 9, tw - m - sw / 2, 2 * m + sh * 1.5f, sw / 2, sh / 2, 0, "R1" },
-        { 13, tw / 2.0f - 0.13f * u, th - 0.06f * u, 0.10f * u, 0.035f * u, 0, "SELECT" },
-        { 12, tw / 2.0f + 0.13f * u, th - 0.06f * u, 0.10f * u, 0.035f * u, 0, "START" },
+        { 10, L + m + sw / 2, T + m + sh / 2, sw / 2, sh / 2, 0, "L2" }, { 8, L + m + sw / 2, T + 2 * m + sh * 1.5f, sw / 2, sh / 2, 0, "L1" },
+        { 11, R - m - sw / 2, T + m + sh / 2, sw / 2, sh / 2, 0, "R2" }, { 9, R - m - sw / 2, T + 2 * m + sh * 1.5f, sw / 2, sh / 2, 0, "R1" },
+        { 13, cx - 0.13f * u, B - 0.06f * u, 0.10f * u, 0.035f * u, 0, "SELECT" },
+        { 12, cx + 0.13f * u, B - 0.06f * u, 0.10f * u, 0.035f * u, 0, "START" },
     };
     memcpy(tbtn, b, sizeof b);
 }
@@ -378,6 +406,7 @@ static void ac_quit(void) { quit = 1; }
 #define MENU_NO_WINDOW
 #define MENU_NO_DISCORD
 #endif
+#define MENU_WS_FILL   /* Widescreen: Off / 16:9 / Fill screen */
 #include "menu_items.h"
 #define MENU_N ((int)(sizeof menu_items / sizeof menu_items[0]))
 
@@ -557,13 +586,14 @@ enum { HINT_LINES = 5 };
 static float hint_scale(float rh) { float s = SDL_roundf(rh * 0.22f / 8); return s < 1 ? 1 : s; }
 static void menu_geom(float *px, float *py, float *pw, float *ph, float *rh, float *ly, float *lb) {
     float u = t_u > 0 ? t_u : (float)th;
+    const float sw = sa_r - sa_l, sh = sa_b - sa_t;   /* centred in the safe area */
     *rh = 0.105f * u;
-    *pw = tw * 0.92f < 1.3f * u ? tw * 0.92f : 1.3f * u;
-    *px = (tw - *pw) / 2;
+    *pw = sw * 0.92f < 1.3f * u ? sw * 0.92f : 1.3f * u;
+    *px = sa_l + (sw - *pw) / 2;
     float hh = HINT_LINES * 10 * hint_scale(*rh) + *rh * 0.3f;
     float want = *rh * 1.3f + *rh * menu_rows() + hh;
-    *ph = want < th * 0.94f ? want : th * 0.94f;
-    *py = (th - *ph) / 2;
+    *ph = want < sh * 0.94f ? want : sh * 0.94f;
+    *py = sa_t + (sh - *ph) / 2;
     *ly = *py + *rh * 1.2f;
     *lb = *py + *ph - hh;
 }
@@ -712,7 +742,7 @@ static int pb_from_sdl(int b) {
 
 /* the MENU button (top centre) */
 static void menu_btn(float *x, float *y, float *hw, float *hh) {
-    *x = tw / 2.0f; *y = 0.055f * t_u; *hw = 0.075f * t_u; *hh = 0.035f * t_u;
+    *x = (sa_l + sa_r) / 2; *y = sa_t + 0.055f * t_u; *hw = 0.075f * t_u; *hh = 0.035f * t_u;
 }
 
 static void touch_event(const SDL_Event *e) {
@@ -981,10 +1011,28 @@ static void menu_draw(SDL_Renderer *r) {
 
 static int fps_shown;
 static void pad_draw(SDL_Renderer *r);
+static int win_w(void);
+static int win_h(void);
 
 /* everything drawn over the picture: the pause menu, else the touch pad + MENU button; messages and the fps */
 static void touch_draw(SDL_Renderer *r, int cw, int ch) {
-    if (cw != tw || ch != th) { tw = cw; th = ch; touch_layout(); }
+    {   /* size, safe area (window units -> pixels) and the size cap: re-laid out when any of them changes */
+        static int ww0 = -1; static SDL_Rect s0; static float c0 = -1;
+        SDL_Rect s = { 0, 0, 0, 0 };
+        int ww = win_w(), wh = win_h();
+        if (!SDL_GetWindowSafeArea(win, &s) || s.w <= 0 || s.h <= 0) s = (SDL_Rect){ 0, 0, ww, wh };
+        float cap = 0;
+#ifdef __ANDROID__
+        float cs = SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(win));   /* Android: dpi / 160 */
+        if (cs > 0) cap = 3.0f * 160 * cs * cw / (float)ww;
+#endif
+        if (cw != tw || ch != th || ww != ww0 || memcmp(&s, &s0, sizeof s) || cap != c0) {
+            tw = cw; th = ch; ww0 = ww; s0 = s; c0 = cap; t_cap = cap;
+            const float kx = cw / (float)ww, ky = ch / (float)wh;
+            sa_l = s.x * kx; sa_t = s.y * ky; sa_r = (s.x + s.w) * kx; sa_b = (s.y + s.h) * ky;
+            touch_layout();
+        }
+    }
     if (menu_open) menu_draw(r);
     else if (touch_visible()) pad_draw(r);
     if (!menu_open && !touch_visible()) return;   /* desktop without touch: messages and fps stay in the title */
@@ -992,16 +1040,16 @@ static void touch_draw(SDL_Renderer *r, int cw, int ch) {
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     const char *m = menu_open ? NULL : toast_text();   /* the menu shows its own in the hint area */
     if (m) {
-        SDL_FRect bg = { tw / 2.0f - 8 * ts * (strlen(m) + 2) / 2, menu_open ? th - 22 * ts : t_u * 0.13f,
+        SDL_FRect bg = { (sa_l + sa_r) / 2 - 8 * ts * (strlen(m) + 2) / 2, menu_open ? sa_b - 22 * ts : sa_t + t_u * 0.13f,
                          8 * ts * (strlen(m) + 2), 16 * ts };   /* under the menu panel while it is open */
         SDL_SetRenderDrawColor(r, 0, 0, 0, 170);
         SDL_RenderFillRect(r, &bg);
-        text(r, tw / 2.0f, bg.y + bg.h / 2, ts, 0, m, 255);
+        text(r, (sa_l + sa_r) / 2, bg.y + bg.h / 2, ts, 0, m, 255);
     }
     if (show_fps && !menu_open) {
         char b[16];
         snprintf(b, sizeof b, "%d fps", fps_shown);
-        text(r, tw / 2.0f + 0.12f * t_u, 0.055f * t_u, ts, -1, b, 200);
+        text(r, (sa_l + sa_r) / 2 + 0.12f * t_u, sa_t + 0.055f * t_u, ts, -1, b, 200);
     }
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
@@ -1209,6 +1257,9 @@ static void query_hz(void) {
 static void window_size(int *w, int *h) {
     *w = opt.widescreen ? 320 * opt.scale * 4 / 3 : 320 * opt.scale;
     *h = 240 * opt.scale;
+    const char *e = test_frames ? getenv("RUGRATS_WINSIZE") : NULL;   /* test: WxH, other screen shapes (Fill screen) */
+    int ew, eh;
+    if (e && sscanf(e, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0) { *w = ew; *h = eh; }
 }
 
 static void set_fullscreen(int on) {
@@ -1328,7 +1379,12 @@ void host_init(void) {
     fb = calloc(fb_cap, 4);
     int cw, ch;
     window_size(&cw, &ch);
-    win = SDL_CreateWindow("Rugrats: Search for Reptar (native, SDL)", cw, ch, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    SDL_WindowFlags wf = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef __ANDROID__
+    wf |= SDL_WINDOW_FULLSCREEN;   /* immersive: status and navigation bars hidden while the game runs (a swipe shows them) */
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");   /* else SDL lets a full screen window turn */
+#endif
+    win = SDL_CreateWindow("Rugrats: Search for Reptar (native, SDL)", cw, ch, wf);
     if (!win) rt_fatal("SDL window: %s\n", SDL_GetError());
 #ifdef PLAT_SDLGPU
     if (opt.renderer) {   /* shaders (gpu_sdl.hlsl): SPIR-V = Vulkan, DXIL = D3D12 (Windows builds). Vulkan first (SDL alone
@@ -1340,8 +1396,8 @@ void host_init(void) {
 #endif
         const char *drv = getenv("RUGRATS_GPUDRIVER");
         const bool dbg = getenv("RUGRATS_GPUDEBUG") != NULL;
-        gdev = SDL_CreateGPUDevice(sf, dbg, drv && *drv ? drv : "vulkan");
-        if (!gdev && !(drv && *drv)) gdev = SDL_CreateGPUDevice(sf, dbg, NULL);
+        gdev = gpu_device(sf, dbg, drv && *drv ? drv : "vulkan");
+        if (!gdev && !(drv && *drv)) gdev = gpu_device(sf, dbg, NULL);
         if (gdev) ren = SDL_CreateGPURenderer(gdev, win);
         if (!ren) {
             rt_logf("gpu: no SDL_GPU device (%s), using the CPU renderer\n", SDL_GetError());
@@ -1370,9 +1426,17 @@ static int want_vsync(void) {
     return abs(display_hz - PRESENT_FPS) <= 1;
 }
 
-/* the letterboxed picture rect in a cw x ch window */
+/* the letterboxed picture rect in a cw x ch window; widescreen=2 (Fill screen) takes the window's own shape, kept
+   between 4:3 and 21:9 (wider shows what the game never staged at the edges), and sets the GTE squeeze to match */
+void gte_set_aspect(double a);
 static SDL_FRect frame_dst(int cw, int ch) {
-    double aspect = opt.widescreen && !frame_43() ? 16.0 / 9.0 : 4.0 / 3.0;
+    double ws = 16.0 / 9.0;
+    if (opt.widescreen == 2 && cw > 0 && ch > 0) {
+        ws = (double)cw / ch;
+        ws = ws < 4.0 / 3.0 ? 4.0 / 3.0 : ws > 21.0 / 9.0 ? 21.0 / 9.0 : ws;
+    }
+    gte_set_aspect(ws);
+    double aspect = opt.widescreen && !frame_43() ? ws : 4.0 / 3.0;
     float w = (float)cw, h = (float)(cw / aspect);
     if (h > ch) { h = (float)ch; w = (float)(ch * aspect); }
     SDL_FRect dst = { (cw - w) / 2, (ch - h) / 2, w, h };
