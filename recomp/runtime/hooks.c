@@ -2184,7 +2184,8 @@ static void fp_carry(void) {
    - Flashlight (Let There Be Light, user 2026-12-13: Tommy starts the level holding it, nothing showed in first
      person): the game draws it as part of Tommy's hand (skeleton slot 5 mesh, hidden with the limbs); the held object
      player+0x1f0 has no draw routine (obj+0x40 = 0) but a flashlight model at +0x88, so the corner draws that
-     model with 80031b84, lens forward. Triangle there turns the light on, so no throw window for it. */
+     model with 80031b84, lens forward. Triangle there turns the light on, so no throw window for it. With First
+     Person Limbs Shown the hand (and the flashlight in it) is drawn, so the corner one is left out. */
 void f_80031b84(void);
 void f_8003205c(void);
 #define VM_SX    125.0
@@ -2334,6 +2335,7 @@ static void fp_vm_draw(uint32_t a1, uint32_t a2) {
     if (!o || !fp_run || mem_r32(RCAM_PLAYER + 0x1f0) != o || vm_draw) return;
     const uint32_t fn = mem_r32(o + 0x40), model = mem_r32(o + 0x88);
     if ((fn != 0x80031b84u && fn != 0x8003205cu && fn != 0) || !model) return;   /* 0 = the flashlight (below) */
+    if (fn == 0 && opt.fp_limbs) return;   /* Limbs Shown: the flashlight is in the drawn hand already (user 2026-12-13) */
     double ox, oy, H, ww;
     gte_proj_params(&ox, &oy, &H, &ww);
     static double vsx = VM_SX, vsy = VM_SY, vpix = VM_PIX, vspin = VM_SPIN, vtilt = VM_TILT, vfront = VM_FRONT; static int vinit;
