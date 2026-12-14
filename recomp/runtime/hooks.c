@@ -2126,13 +2126,18 @@ static void fp_face(void) {
    torso only; Shown = the above. Only while fp_lookat set this frame's view (fp_look_frame): cutscenes, staged cameras
    and every other camera draw the whole player as the game does. RUGRATS_FPLIMBS=0/1 overrides the option;
    RUGRATS_FPHEAD=1 = the game's own cull, RUGRATS_FPHEADLOG=1 logs each part. */
-static uint32_t fp_hide_mesh, fp_skip_mesh, fp_look_frame = 0x80000000u;
+static uint32_t fp_hide_mesh, fp_skip_mesh, fp_look_frame = 0x80000000u, fp_look_vbl;
+/* fp_gf counts gameplay camera updates (fp_update), i.e. game frames. fp_look_frame used to hold hooks_frame(), a
+   vblank count: the view is set in one vblank and the player drawn in the next, so the test never matched and
+   Limbs Shown did nothing (found 2026-12-13). fp_look_vbl: the look must also be recent (no stale match when no
+   gameplay camera runs). */
+static uint32_t fp_gf;
 static int fp_body;
 static void fp_head_hide_set(void) {
     static int keep = -1, lg = -1;
     if (keep < 0) { const char *e = getenv("RUGRATS_FPHEAD"); keep = e ? atoi(e) != 0 : 0; lg = getenv("RUGRATS_FPHEADLOG") != NULL; }
     fp_hide_mesh = fp_skip_mesh = 0; fp_body = 0;
-    if (keep || !opt.first_person || !fp_on || !fp_run || fp_look_frame != hooks_frame() || fp_headj < 0) return;
+    if (keep || !opt.first_person || !fp_on || !fp_run || fp_look_frame != fp_gf || hooks_frame() - fp_look_vbl > 4u || fp_headj < 0) return;
     fp_body = 1;
     const uint32_t skel = mem_r32(RCAM_PLAYER + 0x154);
     if (!skel) return;
@@ -2431,6 +2436,7 @@ static void fp_update(uint32_t cam) {
     static int lg = -1;
     if (lg < 0) lg = getenv("RUGRATS_FPLOG") != NULL;
     fp_run = 0;
+    fp_gf++;   /* game frame (fp_head_hide_set) */
     uint32_t ticks = mem_r32(0x800C3E80u + 156);
     if (ticks > 40) ticks = 40;
     if (hooks_frame() - fp_seen > 60u) fp_on = 0;   /* gameplay camera gone > 1 s: start again from the game's view */
@@ -2526,7 +2532,7 @@ static int fp_lookat(uint32_t cam) {
     f_800211e8();
     rcam_in_lookat = 0;
     fc_matrix(m, fp_eye, tg);
-    fp_look_frame = hooks_frame();   /* this frame is drawn from the eye (fp_head_hide_set) */
+    fp_look_frame = fp_gf; fp_look_vbl = hooks_frame();   /* this frame is drawn from the eye (fp_head_hide_set) */
     return 1;
 }
 
