@@ -3,13 +3,23 @@ package recomp.rugrats;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
+import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -21,8 +31,10 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.text.SimpleDateFormat;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /* The installer app (recomp/tools/make_installer.py packs it): builds the game on the phone from the user's own disc,
    so the APK carries no game code. First start: asks for the disc image (system file picker), copies it to
@@ -41,33 +53,59 @@ import java.util.zip.ZipInputStream;
    background, so a copy or build also runs BuildService (a foreground service; no notification permission is
    asked for, so Android lists it under the quick settings' active apps), which keeps it going while the user is in
    another app. A build that ends while the app is in the background does not jump in front: the game starts
-   when the user comes back to the app (onResume). */
+   when the user comes back to the app (onResume).
+   Saves screen (launcher shortcut "Saves" = action recomp.rugrats.SAVES; also "Import saves" on the disc screen):
+   export = the app folder's saves/ files (memory card card1.mcd, quick saves rugrats_slotN.state) + rugrats.ini
+   into one .zip the user places with the system picker; import = such a .zip, or a bare 128 KB memory card .mcd
+   (PC build, emulators). Before an import overwrites anything, the current files are copied to
+   saves/before-import-<date>/ (never deleted). The game runs in this process, so after an import while it ran
+   the app restarts it (its memory card would otherwise be written back over the imported one). */
 public class Builder extends Activity {
     static final long DISC_BYTES = 608424768L;   /* Rugrats: Search for Reptar (USA), SLUS-00650, .bin */
-    static final int PICK = 1;
-    TextView tv, status;
+    static final int PICK = 1, EXPORT = 2, IMPORT = 3;
+    static final String SAVES_ACTION = "recomp.rugrats.SAVES";
+    /* look: the PC launcher's dark theme with its purple accent (launcher.py C = {...}) */
+    static final int BG = 0xff15111d, CARD = 0xff1c1626, FIELD = 0xff231c31, LINE = 0xff2f2642, TEXT = 0xffece8f5,
+        MUTED = 0xffa59bbd, LOGTXT = 0xffb3a9c8, ACCENT = 0xff8b5cf6, ACCENT_HI = 0xffa57ff9, OFF = 0xff4b4263,
+        SOFT = 0xffc4b0ff, ERR = 0xffff8fa3;
+    static final String[] STEPS = { "Disc", "Translate", "Compile", "Play" };
+
+    TextView tv, title, detail, pct, hint;
+    TextView[] stepLabel = new TextView[STEPS.length];
+    View[] stepDot = new View[STEPS.length];
     ScrollView sv;
-    Button pick;
+    Button action, action2, action3;
+    TextView logHead;
+    View stepsRow;
     ProgressBar bar;
     String nld, ldpath;
     File files;
     static final AtomicBoolean busy = new AtomicBoolean();   /* a copy or build is running */
-    static Context app;                                       /* application context, for the notification */
+    static Context app;                                       /* application context, for the service */
     static volatile Builder ui;                               /* the Builder on screen */
     static PrintWriter logf;
     static final StringBuffer logText = new StringBuffer();
-    static String stText = "";
-    static boolean stPick;
-    static int stProg = -1;
+    /* what the screen shows (kept here so a reopened Builder shows the same): step 0-3 (STEPS), title, detail,
+       progress 0-1000 or -1, its label, the button (BTN_*), failed */
+    static final int BTN_NONE = 0, BTN_PICK = 1, BTN_RETRY = 2, BTN_SAVES = 3;
+    static int stStep, stProg = -1, stBtn;
+    static String stTitle = "", stDetail = "", stPct = "";
+    static boolean stFail;
 
     void log(final String s) {
         Log.i("phonebuild", s);
         synchronized (Builder.class) {
             if (logf != null) { logf.println(s); logf.flush(); }
-            logText.append(s).append('\n');
+            logText.append(shortPaths(s)).append('\n');
         }
         final Builder u = ui;
-        if (u != null) u.runOnUiThread(new Runnable() { public void run() { u.tv.append(s + "\n"); u.scrollDown(); } });
+        if (u != null) u.runOnUiThread(new Runnable() { public void run() { u.tv.setTextColor(LOGTXT); u.tv.setText(logText); u.scrollDown(); } });
+    }
+
+    /* on screen, the app's own folders are shortened (build.log keeps them in full) */
+    static String appDir = "";
+    static String shortPaths(String s) {
+        return appDir.isEmpty() ? s : s.replace(appDir + "/", "").replace(appDir, "");
     }
 
     /* keep the newest log line in view */
@@ -80,72 +118,253 @@ public class Builder extends Activity {
         super.onDestroy();
     }
 
-    @Override protected void onCreate(Bundle b) {
-        super.onCreate(b);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(pad, pad, pad, pad);
-        status = new TextView(this);
-        status.setTextSize(18);
-        col.addView(status);
-        pick = new Button(this);
-        pick.setText("Choose disc image (.bin)");
-        pick.setVisibility(View.GONE);
-        pick.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            startActivityForResult(i, PICK);
-        } });
-        col.addView(pick, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    int dp(float v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
+
+    static GradientDrawable shape(int fill, float radius, int stroke, int strokeW) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(radius);
+        if (strokeW > 0) g.setStroke(strokeW, stroke);
+        return g;
+    }
+
+    TextView text(float sp, int color, Typeface tf) {
+        TextView v = new TextView(this);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        v.setTextColor(color);
+        v.setTypeface(tf);
+        v.setIncludeFontPadding(false);
+        return v;
+    }
+
+    static LinearLayout.LayoutParams lp(int w, int h, int top) {
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(w, h);
+        l.topMargin = top;
+        return l;
+    }
+
+    void buildScreen() {
+        final int W = ViewGroup.LayoutParams.WRAP_CONTENT, M = ViewGroup.LayoutParams.MATCH_PARENT;
+        Typeface regular = Typeface.create("sans-serif", Typeface.NORMAL), medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        getWindow().getDecorView().setBackgroundColor(BG);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setBackgroundColor(BG);
+        root.setPadding(dp(48), dp(36), dp(40), dp(32));
+
+        /* left: where the install is and what to do */
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setPadding(0, dp(16), 0, 0);   /* top-aligned: the heading stays put between screens */
+        TextView over = text(12, SOFT, medium);
+        over.setText("RUGRATS: SEARCH FOR REPTAR");
+        over.setLetterSpacing(0.14f);
+        left.addView(over);
+        title = text(30, TEXT, medium);
+        title.setLetterSpacing(-0.01f);
+        left.addView(title, lp(M, W, dp(14)));
+        detail = text(15, MUTED, regular);
+        detail.setLineSpacing(dp(5), 1f);
+        detail.setMaxWidth(dp(440));
+        left.addView(detail, lp(M, W, dp(12)));
+
+        LinearLayout prow = new LinearLayout(this);
+        prow.setGravity(Gravity.CENTER_VERTICAL);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
-        bar.setVisibility(View.GONE);
-        col.addView(bar);
-        tv = new TextView(this);
-        tv.setTextSize(11);
+        LayerDrawable track = new LayerDrawable(new Drawable[] { shape(FIELD, dp(3), 0, 0),
+            new ClipDrawable(shape(ACCENT, dp(3), 0, 0), Gravity.START, ClipDrawable.HORIZONTAL) });
+        track.setId(0, android.R.id.background);
+        track.setId(1, android.R.id.progress);
+        bar.setProgressDrawable(track);
+        prow.addView(bar, new LinearLayout.LayoutParams(0, dp(6), 1f));
+        pct = text(13, MUTED, medium);
+        pct.setFontFeatureSettings("tnum");
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(W, W);
+        pl.leftMargin = dp(16);
+        prow.addView(pct, pl);
+        prow.setTag("prow");
+        LinearLayout.LayoutParams prl = lp(M, W, dp(26));
+        prl.rightMargin = dp(8);
+        left.addView(prow, prl);
+
+        action = new Button(this);
+        action.setAllCaps(false);
+        action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        action.setTypeface(medium);
+        action.setTextColor(0xffffffff);
+        action.setStateListAnimator(null);
+        action.setMinHeight(0);
+        action.setMinimumHeight(0);
+        action.setPadding(dp(28), 0, dp(28), 0);
+        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff), shape(ACCENT, dp(14), 0, 0), null));
+        action.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            if (stBtn == BTN_RETRY) { startBuild(); return; }
+            if (stBtn == BTN_SAVES) { play(); return; }
+            pickFile(PICK);
+        } });
+        action2 = secondary(medium);
+        action2.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            if (stBtn == BTN_SAVES) exportSaves(); else pickFile(IMPORT);
+        } });
+        action3 = secondary(medium);
+        action3.setText("Import saves");
+        action3.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickFile(IMPORT); } });
+        LinearLayout brow = new LinearLayout(this);
+        brow.setGravity(Gravity.CENTER_VERTICAL);
+        brow.addView(action, new LinearLayout.LayoutParams(W, dp(52)));
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(W, dp(52));
+        b2.leftMargin = dp(12);
+        brow.addView(action2, b2);
+        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(W, dp(52));
+        b3.leftMargin = dp(12);
+        brow.addView(action3, b3);
+        left.addView(brow, lp(W, W, dp(28)));
+        hint = text(12, MUTED, regular);
+        hint.setText("USA version, SLUS-00650  \u00b7  .bin file, 608 MB");
+        left.addView(hint, lp(W, W, dp(12)));
+
+        LinearLayout steps = new LinearLayout(this);
+        steps.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < STEPS.length; i++) {
+            if (i > 0) {
+                View ln = new View(this);
+                ln.setBackgroundColor(LINE);
+                LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(dp(22), dp(1));
+                ll.leftMargin = dp(12);
+                ll.rightMargin = dp(12);
+                steps.addView(ln, ll);
+            }
+            stepDot[i] = new View(this);
+            steps.addView(stepDot[i], new LinearLayout.LayoutParams(dp(10), dp(10)));
+            stepLabel[i] = text(13, OFF, medium);
+            stepLabel[i].setText(STEPS[i]);
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(W, W);
+            sl.leftMargin = dp(8);
+            steps.addView(stepLabel[i], sl);
+        }
+        left.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1f));   /* steps at the bottom, level with the log */
+        LinearLayout.LayoutParams stl = lp(W, W, dp(24));
+        stl.bottomMargin = dp(8);
+        left.addView(steps, stl);
+        stepsRow = steps;
+        root.addView(left, new LinearLayout.LayoutParams(0, M, 1.1f));
+
+        /* right: the build log, quiet */
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(shape(CARD, dp(18), LINE, dp(1)));
+        card.setPadding(dp(20), dp(18), dp(8), dp(12));
+        TextView lh = text(11, MUTED, medium);
+        logHead = lh;
+        lh.setText("BUILD LOG");
+        lh.setLetterSpacing(0.14f);
+        card.addView(lh);
         sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        tv = text(11.5f, LOGTXT, Typeface.MONOSPACE);
+        tv.setLineSpacing(dp(3), 1f);
+        tv.setPadding(0, 0, dp(12), dp(8));
         sv.addView(tv);
-        col.addView(sv);
-        setContentView(col);
-        files = getFilesDir();
-        ui = this;
-        app = getApplicationContext();
-        if (busy.get()) {   /* opened again during a copy or build: show that one */
-            tv.setText(logText.toString());
-            scrollDown();
-            setStatus(stText, stPick, stProg);
+        card.addView(sv, lp(M, 0, dp(14)));
+        ((LinearLayout.LayoutParams) sv.getLayoutParams()).weight = 1f;
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, M, 1f);
+        cl.leftMargin = dp(36);
+        root.addView(card, cl);
+        setContentView(root);
+    }
+
+    Button secondary(Typeface tf) {
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        b.setTypeface(tf);
+        b.setTextColor(TEXT);
+        b.setStateListAnimator(null);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(24), 0, dp(24), 0);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30ffffff), shape(FIELD, dp(14), LINE, dp(1)), null));
+        return b;
+    }
+
+    void pickFile(int req) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, req);
+    }
+
+    /* draw the st* state */
+    void render() {
+        title.setText(stTitle);
+        detail.setText(stDetail);
+        View prow = ((View) bar.getParent());
+        prow.setVisibility(stProg >= 0 ? View.VISIBLE : View.GONE);
+        if (stProg >= 0) bar.setProgress(stProg, true);
+        pct.setText(stPct);
+        action.setVisibility(stBtn == BTN_NONE ? View.GONE : View.VISIBLE);
+        action.setText(stBtn == BTN_RETRY ? "Try again" : stBtn == BTN_SAVES ? "Play" : "Choose disc image");
+        action2.setVisibility(stBtn == BTN_PICK || stBtn == BTN_SAVES ? View.VISIBLE : View.GONE);
+        action2.setText(stBtn == BTN_SAVES ? "Export saves" : "Import saves");
+        action3.setVisibility(stBtn == BTN_SAVES ? View.VISIBLE : View.GONE);
+        hint.setVisibility(stBtn == BTN_PICK ? View.VISIBLE : View.GONE);
+        stepsRow.setVisibility(stBtn == BTN_SAVES ? View.INVISIBLE : View.VISIBLE);
+        if (stBtn == BTN_SAVES) {   /* the card lists the saves instead of the build log */
+            logHead.setText("SAVES IN THIS APP");
+            tv.setTextColor(LOGTXT);
+            tv.setText(savesList());
             return;
         }
+        logHead.setText("BUILD LOG");
+        for (int i = 0; i < STEPS.length; i++) {
+            boolean done = i < stStep, cur = i == stStep;
+            int c = cur ? (stFail ? ERR : ACCENT) : done ? ACCENT : 0;
+            stepDot[i].setBackground(c != 0 ? shape(c, dp(5), cur ? (stFail ? 0x55ff8fa3 : 0x558b5cf6) : 0, cur ? dp(3) : 0)
+                                            : shape(0, dp(5), OFF, dp(1)));
+            stepLabel[i].setTextColor(cur ? (stFail ? ERR : TEXT) : done ? MUTED : OFF);
+        }
+        if (logText.length() == 0) {
+            tv.setTextColor(OFF);
+            tv.setText("Each step of the build is listed here.");
+        } else { tv.setTextColor(LOGTXT); tv.setText(logText); scrollDown(); }
+    }
+
+    /* any thread: change what the screen shows */
+    void show(int step, String ttl, String det, int btn, int prog, String pctText, boolean fail) {
+        stStep = step; stTitle = ttl; stDetail = det; stBtn = btn; stProg = prog; stPct = pctText == null ? "" : pctText; stFail = fail;
+        if (busy.get()) BuildService.update(det, prog);
+        final Builder u = ui;
+        if (u != null) u.runOnUiThread(new Runnable() { public void run() { u.render(); } });
+    }
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        buildScreen();
+        files = getFilesDir();
+        appDir = files.getParent();   /* /data/user/0/recomp.rugrats */
+        ui = this;
+        app = getApplicationContext();
+        if (busy.get()) { render(); return; }   /* opened again during a copy or build: show that one */
         synchronized (Builder.class) {
             if (logf != null) logf.close();
             logText.setLength(0);
             try { logf = new PrintWriter(new FileWriter(new File(getExternalFilesDir(null), "build.log"))); } catch (IOException e) { logf = null; }
         }
+        if (SAVES_ACTION.equals(getIntent().getAction())) { savesScreen(null); render(); return; }
         File so = new File(files, "libmain.so");
         if (so.exists() && !getIntent().getBooleanExtra("rebuild", false)) { startGame(); return; }
-        if (!disc().exists()) askDisc("Rugrats: Search for Reptar is built on this phone from your own disc image.\n\n"
-            + "Choose the .bin file of the USA version (SLUS-00650, 608 MB). It is copied into the app's folder.");
+        if (!disc().exists()) askDisc("Choose your disc image", "The game is built on this phone from your own copy of the "
+            + "disc. Choose its .bin file; it is copied into the app's folder, and your file is left as it is.");
         else startBuild();
+        render();
     }
 
     File disc() { return new File(getExternalFilesDir(null), "rugrats.bin"); }
 
-    void setStatus(final String s, final boolean showPick, final int prog) {
-        stText = s; stPick = showPick; stProg = prog;
-        if (busy.get()) BuildService.update(s, prog);
-        final Builder u = ui;
-        if (u == null) return;
-        u.runOnUiThread(new Runnable() { public void run() {
-            u.status.setText(s);
-            u.pick.setVisibility(showPick ? View.VISIBLE : View.GONE);
-            u.bar.setVisibility(prog >= 0 ? View.VISIBLE : View.GONE);
-            if (prog >= 0) u.bar.setProgress(prog);
-        } });
-    }
-
-    void askDisc(String why) { setStatus(why, true, -1); }
+    void askDisc(String ttl, String why) { show(0, ttl, why, BTN_PICK, -1, null, false); }
 
     void startGame() {
         Intent g = new Intent(this, Game.class);
@@ -177,9 +396,12 @@ public class Builder extends Activity {
         new Thread(new Runnable() { public void run() { runBuild(); } }).start();
     }
 
+    static final String BUILDING = "Your disc is translated to C and compiled on this phone. This takes about a minute; "
+        + "you can use other apps in the meantime.";
+
     /* on a worker thread, with busy set; clears it */
     void runBuild() {
-        setStatus("Building the game from your disc (about a minute)...", false, -1);
+        show(1, "Building the game", BUILDING, BTN_NONE, -1, null, false);
         boolean ok = false;
         try { ok = build(); } catch (Throwable t) { log("CRASH " + t); }
         busy.set(false);
@@ -189,18 +411,22 @@ public class Builder extends Activity {
         if (ok && u != null && u.resumed) u.runOnUiThread(new Runnable() { public void run() { u.startGame(); } });
         else if (ok) {   /* in the background: never jump in front of another app */
             builtWaiting = true;
-            setStatus("The game is built. It starts when you come back to this app.", false, -1);
+            show(3, "Ready to play", "The game starts as soon as you come back to this app.", BTN_NONE, -1, null, false);
             if (u != null) u.runOnUiThread(new Runnable() { public void run() {
                 if (u.resumed && builtWaiting) { builtWaiting = false; u.startGame(); } } });
         }
-        else if (badDisc) { askDisc("That disc image is not the USA version of Rugrats: Search for Reptar "
-                + "(SLUS-00650), or it is damaged. Choose another .bin file."); }
-        else setStatus("The build failed. The log below says why.", false, -1);
+        else if (badDisc) askDisc("This disc image doesn't match", "It is not the USA version (SLUS-00650), or the "
+            + "image is damaged. It was kept in the app's folder; choose another .bin file to replace it.");
+        else show(stStep, "The build didn't finish", "The log shows what went wrong. Nothing was lost: you can try again.",
+            BTN_RETRY, -1, null, true);
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != PICK || res != RESULT_OK || data == null || data.getData() == null) return;
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        if (req == EXPORT) { writeExport(data.getData()); return; }
+        if (req == IMPORT) { importSaves(data.getData()); return; }
+        if (req != PICK) return;
         final Uri u = data.getData();
         String name = "";
         long size = -1;
@@ -212,15 +438,15 @@ public class Builder extends Activity {
             }
         } catch (Exception e) { }
         log("picked " + name + " (" + size + " bytes)");
-        if (name.toLowerCase(Locale.ROOT).endsWith(".cue")) { askDisc("That is the .cue file. Choose the .bin file next to it."); return; }
+        if (name.toLowerCase(Locale.ROOT).endsWith(".cue")) { askDisc("Choose the .bin file", "That is the .cue file. The disc image is the .bin file next to it."); return; }
         if (size >= 0 && size != DISC_BYTES) {
-            askDisc("That file is " + size / 1048576 + " MB; the disc image is " + DISC_BYTES / 1048576 + " MB (" + DISC_BYTES
-                + " bytes). Choose the .bin of the USA version (SLUS-00650).");
+            askDisc("This file doesn't match", "It is " + size / 1048576 + " MB; the disc image is " + DISC_BYTES / 1048576
+                + " MB. Choose the .bin file of the USA version (SLUS-00650).");
             return;
         }
         if (!busy.compareAndSet(false, true)) return;
         beginWork();
-        setStatus("Copying the disc image...", false, 0);
+        show(0, "Copying your disc", "The disc image is copied into the app's folder.", BTN_NONE, 0, "0%", false);
         new Thread(new Runnable() { public void run() {
             File part = new File(getExternalFilesDir(null), "rugrats.bin.part");
             long n = 0, t0 = System.nanoTime();
@@ -231,24 +457,200 @@ public class Builder extends Activity {
                     o.write(buf, 0, k);
                     n += k;
                     int p = (int) (n * 1000 / DISC_BYTES);
-                    if (p != last) { last = p; setStatus("Copying the disc image... " + p / 10 + "%", false, p); }
+                    if (p != last) { last = p; show(0, "Copying your disc", "The disc image is copied into the app's folder.", BTN_NONE, p, p / 10 + "%", false); }
                 }
             } catch (Exception e) {
                 part.delete();
                 busy.set(false);
                 BuildService.end(app);
                 log("copy failed: " + e);
-                askDisc("Could not read that file (" + e.getMessage() + "). Choose it again.");
+                askDisc("Couldn't read that file", "Android reported: " + e.getMessage() + ". Choose it again.");
                 return;
             }
             log("copied " + n + " bytes in " + (System.nanoTime() - t0) / 1000000 + " ms");
-            if (n != DISC_BYTES) { busy.set(false); BuildService.end(app); askDisc("That file is not the disc image (wrong size). Choose the .bin file."); return; }
-            if (!part.renameTo(disc())) { busy.set(false); BuildService.end(app); askDisc("Could not save the disc image in the app's folder."); return; }
+            if (n != DISC_BYTES) { busy.set(false); BuildService.end(app); askDisc("This file doesn't match", "It is not the size of the disc image. Choose the .bin file."); return; }
+            if (!part.renameTo(disc())) { busy.set(false); BuildService.end(app); askDisc("Couldn't save the disc image", "The copy could not be put in the app's folder. Check the free space and try again."); return; }
             runBuild();   /* busy stays set: no second build can start in between */
         } }).start();
     }
 
     volatile boolean badDisc;
+
+    /* ---- saves: export / import ---- */
+    File savesDir() { File d = new File(getExternalFilesDir(null), "saves"); d.mkdirs(); return d; }
+    File iniFile() { return new File(getExternalFilesDir(null), "rugrats.ini"); }
+
+    static boolean saveName(String n) {
+        return n.matches("[A-Za-z0-9_.\\-]{1,64}") && (n.endsWith(".mcd") || n.endsWith(".state"));
+    }
+
+    List<File> saveFiles() {
+        List<File> l = new ArrayList<>();
+        File[] k = savesDir().listFiles();
+        if (k != null) for (File f : k) if (f.isFile() && saveName(f.getName())) l.add(f);
+        Collections.sort(l);
+        return l;
+    }
+
+    String savesList() {
+        SimpleDateFormat df = new SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault());
+        StringBuilder sb = new StringBuilder();
+        for (File f : saveFiles()) {
+            String n = f.getName();
+            String what = n.endsWith(".mcd") ? "Memory card" : n.matches("rugrats_slot\\d+\\.state")
+                ? "Quick save " + n.replaceAll("\\D", "") : n;
+            sb.append(String.format(Locale.ROOT, "%-14s %s%n", what, df.format(new Date(f.lastModified()))));
+        }
+        if (iniFile().exists()) sb.append(String.format(Locale.ROOT, "%-14s %s%n", "Settings", df.format(new Date(iniFile().lastModified()))));
+        return sb.length() == 0 ? "No saves yet." : sb.toString();
+    }
+
+    void savesScreen(String note) {
+        String d = "Export puts your memory card, quick saves and settings in one .zip file wherever you choose. "
+            + "Import reads such a file, or a memory card (.mcd) from the PC version or an emulator.";
+        show(0, "Your saves", note != null ? note : d, BTN_SAVES, -1, null, false);
+    }
+
+    /* Play from the saves screen: after an import while the game ran in this process, restart the process */
+    void play() {
+        if (Game.started && importedSinceStart) {
+            Intent i = new Intent(this, Builder.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(i);
+            android.os.Process.killProcess(android.os.Process.myPid());
+            return;
+        }
+        if (new File(files, "libmain.so").exists()) startGame();
+        else if (!disc().exists()) askDisc("Choose your disc image", "The game is built on this phone from your own copy "
+            + "of the disc. Choose its .bin file; it is copied into the app's folder, and your file is left as it is.");
+        else startBuild();
+    }
+    static volatile boolean importedSinceStart;
+
+    void exportSaves() {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/zip");
+        i.putExtra(Intent.EXTRA_TITLE, "Rugrats saves " + new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date()) + ".zip");
+        startActivityForResult(i, EXPORT);
+    }
+
+    void writeExport(final Uri u) {
+        new Thread(new Runnable() { public void run() {
+            int n = 0;
+            try (ZipOutputStream z = new ZipOutputStream(new BufferedOutputStream(getContentResolver().openOutputStream(u)))) {
+                for (File f : saveFiles()) { zipFile(z, f, "saves/" + f.getName()); n++; }
+                if (iniFile().exists()) zipFile(z, iniFile(), "rugrats.ini");
+            } catch (Exception e) {
+                log("export failed: " + e);
+                savesScreen("Couldn't write the file (" + e.getMessage() + "). Try another place.");
+                return;
+            }
+            log("exported " + n + " save files");
+            savesScreen("Exported " + n + (n == 1 ? " save file" : " save files") + " and your settings. Keep the .zip "
+                + "somewhere safe; Import reads it back, on this phone or another.");
+        } }).start();
+    }
+
+    static void zipFile(ZipOutputStream z, File f, String name) throws IOException {
+        ZipEntry e = new ZipEntry(name);
+        e.setTime(f.lastModified());
+        z.putNextEntry(e);
+        try (InputStream in = new FileInputStream(f)) { copy(in, z, Long.MAX_VALUE); }
+        z.closeEntry();
+    }
+
+    static long copy(InputStream in, OutputStream o, long max) throws IOException {
+        byte[] buf = new byte[1 << 16];
+        long n = 0;
+        int k;
+        while ((k = in.read(buf)) > 0) {
+            n += k;
+            if (n > max) throw new IOException("file too large");
+            o.write(buf, 0, k);
+        }
+        return n;
+    }
+
+    /* the current saves + settings, copied aside before an import replaces any of them (never deleted) */
+    File backupCurrent() throws IOException {
+        File d = new File(savesDir(), "before-import-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()));
+        List<File> l = saveFiles();
+        if (iniFile().exists()) l.add(iniFile());
+        if (l.isEmpty()) return null;
+        d.mkdirs();
+        for (File f : l) try (InputStream in = new FileInputStream(f); OutputStream o = new FileOutputStream(new File(d, f.getName()))) { copy(in, o, Long.MAX_VALUE); }
+        return d;
+    }
+
+    void importSaves(final Uri u) {
+        String name = "";
+        long size = -1;
+        try (Cursor c = getContentResolver().query(u, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME), si = c.getColumnIndex(OpenableColumns.SIZE);
+                if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni);
+                if (si >= 0 && !c.isNull(si)) size = c.getLong(si);
+            }
+        } catch (Exception e) { }
+        final String nm = name;
+        final long sz = size;
+        final boolean fromSaves = stBtn == BTN_SAVES;
+        new Thread(new Runnable() { public void run() {
+            String msg;
+            try { msg = doImport(u, nm, sz); }
+            catch (Exception e) { msg = "Couldn't read that file (" + e.getMessage() + ")."; }
+            log("import " + nm + ": " + msg);
+            if (fromSaves) savesScreen(msg);
+            else askDisc("Choose your disc image", msg + " Now choose the .bin file of your disc.");
+        } }).start();
+    }
+
+    static final int CARD_BYTES = 131072;
+
+    String doImport(Uri u, String name, long size) throws IOException {
+        String low = name.toLowerCase(Locale.ROOT);
+        if (low.endsWith(".mcd") || low.endsWith(".mcr") || size == CARD_BYTES) {   /* a bare memory card */
+            if (size != CARD_BYTES) return "That isn't a memory card: a card is 128 KB.";
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            try (InputStream in = getContentResolver().openInputStream(u)) { copy(in, bo, CARD_BYTES); }
+            if (bo.size() != CARD_BYTES) return "That isn't a memory card: a card is 128 KB.";
+            File back = backupCurrent();
+            try (OutputStream o = new FileOutputStream(new File(savesDir(), "card1.mcd"))) { bo.writeTo(o); }
+            importedSinceStart = true;
+            return "Memory card imported." + (back != null ? " Your previous saves were kept in saves/" + back.getName() + "." : "");
+        }
+        /* a .zip from Export: only saves/<card or state> and rugrats.ini are taken */
+        Map<String, byte[]> got = new LinkedHashMap<>();
+        try (ZipInputStream z = new ZipInputStream(new BufferedInputStream(getContentResolver().openInputStream(u)))) {
+            ZipEntry e;
+            while ((e = z.getNextEntry()) != null) {
+                String n = e.getName();
+                boolean ok = n.equals("rugrats.ini") || (n.startsWith("saves/") && saveName(n.substring(6)));
+                if (!ok || e.isDirectory()) continue;
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                copy(z, bo, 64L << 20);
+                got.put(n, bo.toByteArray());
+            }
+        } catch (IOException e) { return "That file isn't a saves .zip from Export, or a memory card (.mcd)."; }
+        if (got.isEmpty()) return "That file has no saves in it. Choose a .zip made by Export, or a memory card (.mcd).";
+        File back = backupCurrent();
+        int n = 0;
+        for (Map.Entry<String, byte[]> en : got.entrySet()) {
+            String k = en.getKey();
+            File dst = k.equals("rugrats.ini") ? iniFile() : new File(savesDir(), k.substring(6));
+            try (OutputStream o = new FileOutputStream(dst)) { o.write(en.getValue()); }
+            if (!k.equals("rugrats.ini")) n++;
+        }
+        importedSinceStart = true;
+        return "Imported " + n + (n == 1 ? " save file" : " save files") + (got.containsKey("rugrats.ini") ? " and your settings." : ".")
+            + (back != null ? " Your previous saves were kept in saves/" + back.getName() + "." : "");
+    }
+
+    @Override protected void onNewIntent(Intent i) {   /* singleTask: the "Saves" shortcut while the app is open */
+        super.onNewIntent(i);
+        setIntent(i);
+        if (SAVES_ACTION.equals(i.getAction()) && !busy.get()) savesScreen(null);
+    }
 
     Object[] run(List<String> cmd) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(files).redirectErrorStream(true);
@@ -333,7 +735,6 @@ public class Builder extends Activity {
         log(((String) rr[1]).trim());
         log("recompile rc=" + rr[0] + " in " + (System.nanoTime() - tr) / 1000000 + " ms");
         if ((int) rr[0] != 0) { badDisc = ((String) rr[1]).contains("SHA1 mismatch"); return false; }
-        setStatus("Compiling the game (about 30 seconds)...", false, -1);
 
         /* compile list (build.py): generated files at -O1 (huge functions), runtime at -O2 */
         List<String[]> js = new ArrayList<>();
@@ -341,6 +742,7 @@ public class Builder extends Activity {
         for (String n : gl) if (n.endsWith(".c")) js.add(new String[] { "-O1", "gen/" + n });
         String[] rl = new File(src, "runtime").list(); Arrays.sort(rl);
         for (String n : rl) if (n.endsWith(".c")) js.add(new String[] { "-O2", "runtime/" + n });
+        show(2, "Building the game", BUILDING, BTN_NONE, 0, "0 / " + js.size(), false);
         final File obj = new File(getCacheDir(), "obj");
         if (obj.isDirectory()) for (File f : obj.listFiles()) f.delete();
         obj.mkdirs();
@@ -368,7 +770,7 @@ public class Builder extends Activity {
                     else { objs.add(o.toString()); log("  " + f.getName() + " " + (System.nanoTime() - s) / 1000000 + " ms"); }
                 } catch (Exception e) { fails.incrementAndGet(); log("  " + f.getName() + " " + e); }
                 int k = done.incrementAndGet();
-                setStatus("Compiling the game... " + k + " of " + njobs + " files", false, k * 1000 / njobs);
+                show(2, "Building the game", BUILDING, BTN_NONE, k * 1000 / njobs, k + " / " + njobs, false);
             } }));
         }
         for (Future<?> f : fs) f.get();

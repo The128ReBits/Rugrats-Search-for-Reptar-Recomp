@@ -87,7 +87,7 @@ APK_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
   <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
   <application android:label="Rugrats" android:icon="@mipmap/ic_launcher"
-      android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:extractNativeLibs="false"
+      android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:hasFragileUserData="true" android:extractNativeLibs="false"
       android:hardwareAccelerated="true" android:isGame="true" android:appCategory="game"
       android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:enableOnBackInvokedCallback="false">
     <activity android:name="org.libsdl.app.SDLActivity" android:label="Rugrats" android:exported="true"

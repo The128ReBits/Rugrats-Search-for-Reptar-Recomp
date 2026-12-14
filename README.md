@@ -74,7 +74,10 @@ the frame rate, **F9** for widescreen, **F11** for fullscreen.
 `RugratsInstaller.apk` (arm64, Vulkan, Android 7+) builds the game on the phone itself; no PC needed. On first start
 it asks for your disc image (`.bin`, same SHA1 check as above), copies it into the app's folder, translates it to C
 and compiles it with the compiler the app carries (about 30 seconds on a Pixel 7 Pro), then starts the game. Later
-starts go straight to the game. The APK contains no game data or game code. To make it from source:
+starts go straight to the game. Your saves and settings survive updates. Uninstalling asks whether to keep the app's
+data (Android 10+: tick it to keep saves, settings and the disc copy). Long-press the app icon > **Saves** to export
+your memory card, quick saves and settings to one `.zip` or import them back (also a `.mcd` memory card from the PC
+version or an emulator); the disc screen offers **Import saves** too. The APK contains no game data or game code. To make it from source:
 `python -I recomp/tools/make_installer.py` (details in [recomp/README.md](recomp/README.md#android)).
 
 Full details (controls, every option, how the recompiler and runtime work, debugging switches):

@@ -84,13 +84,14 @@ MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <application android:label="Rugrats" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
-      android:extractNativeLibs="true" android:allowBackup="false" @@DEBUG@@
+      android:extractNativeLibs="true" android:allowBackup="false" android:hasFragileUserData="true" @@DEBUG@@
       android:hardwareAccelerated="true" android:isGame="true" android:appCategory="game"
       android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:enableOnBackInvokedCallback="false">
     <activity android:name="recomp.rugrats.Builder" android:exported="true" android:screenOrientation="sensorLandscape"
         android:launchMode="singleTask">
       <intent-filter><action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+      <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
     </activity>
     <service android:name="recomp.rugrats.BuildService" android:exported="false" android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -285,6 +286,22 @@ def main():
     import app_icon
     resd = os.path.join(work, "res")
     app_icon.write_res(resd)
+    # launcher shortcut (long-press the icon): "Saves" opens Builder's saves screen (export / import)
+    os.makedirs(os.path.join(resd, "xml"))
+    os.makedirs(os.path.join(resd, "values"))
+    with open(os.path.join(resd, "values", "strings.xml"), "w", encoding="utf-8") as f:
+        f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="saves_short">Saves</string>\n'
+                '  <string name="saves_long">Export or import saves</string>\n</resources>\n')
+    with open(os.path.join(resd, "xml", "shortcuts.xml"), "w", encoding="utf-8") as f:
+        f.write(f"""<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="saves" android:enabled="true" android:icon="@mipmap/ic_launcher"
+      android:shortcutShortLabel="@string/saves_short" android:shortcutLongLabel="@string/saves_long">
+    <intent android:action="recomp.rugrats.SAVES" android:targetPackage="{build.APK_PACKAGE}"
+        android:targetClass="recomp.rugrats.Builder"/>
+  </shortcut>
+</shortcuts>
+""")
     flat = os.path.join(work, "res.zip")
     build.run([os.path.join(bt, "aapt2" + exe), "compile", "--dir", resd, "-o", flat])
     base = os.path.join(work, "base.apk")

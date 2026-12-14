@@ -79,6 +79,14 @@ permission is asked for: the service needs only install-time permissions, and wi
 Android lists it under the quick settings' active apps instead of showing a progress notification. A build that
 ends in the background does not jump in front: the game starts when you come back to the app.
 
+Saves (`Android/data/recomp.rugrats/files`: `saves/card1.mcd`, `saves/rugrats_slotN.state`, `rugrats.ini`) survive an
+update (same package and key). Both APKs set `hasFragileUserData`, so Android 10+'s uninstall dialog offers to keep the
+app's data. The installer's saves screen (launcher shortcut "Saves" = action `recomp.rugrats.SAVES`, built into
+`res/xml/shortcuts.xml` by make_installer.py) exports them to one `.zip` (system save dialog, no permission) and imports
+such a `.zip` (only `saves/*.mcd|*.state` and `rugrats.ini` are taken) or a bare 128 KB `.mcd`. Before an import
+writes anything, the current files are copied to `saves/before-import-<date>/`. After an import while the game ran
+(same process) **Play** restarts the app so the game does not write its old memory card back.
+
 ## High frame rate
 
 Set `fps=` in `rugrats.ini` (or press F8). Gameplay runs at that rate at correct game speed.
