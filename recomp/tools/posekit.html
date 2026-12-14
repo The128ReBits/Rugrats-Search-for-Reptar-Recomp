@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rugrats Pose Kit</title>
+<!-- Pose editor for the native port's posed characters. Open this file in a browser (no server needed), load a
+     character export made by recomp/tools/posekit.py, pose and animate, then Save the project (.pose.json).
+     The project holds only our own numbers (bone rotations, positions, times), never game data. -->
+<style>
+  :root { --bg:#1d1f24; --panel:#262930; --line:#3a3e48; --text:#e4e6eb; --dim:#9aa0ac; --acc:#5aa2ff; --key:#ffb648; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px system-ui, sans-serif; overflow:hidden; }
+  #app { display:grid; grid-template-columns: 290px 1fr 270px; grid-template-rows: 1fr 132px; height:100%; }
+  #left, #right { background:var(--panel); overflow-y:auto; padding:10px; }
+  #left { grid-row:1 / 3; border-right:1px solid var(--line); }
+  #right { grid-row:1; grid-column:3; border-left:1px solid var(--line); }
+  #view { position:relative; grid-row:1; grid-column:2; }
+  #view canvas { display:block; }
+  #timeline { grid-column:2 / 4; grid-row:2; background:var(--panel); border-top:1px solid var(--line); padding:8px 10px; }
+  h3 { margin:12px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  h3:first-child { margin-top:0; }
+  button { background:#343844; color:var(--text); border:1px solid #474c59; border-radius:4px; padding:4px 8px; cursor:pointer; font:inherit; }
+  button:hover { background:#3e4350; }
+  button.on { background:var(--acc); border-color:var(--acc); color:#06121f; }
+  input[type=number], select, input[type=text] { background:#1b1d22; color:var(--text); border:1px solid #474c59; border-radius:4px; padding:3px 5px; font:inherit; }
+  input[type=number] { width:78px; }
+  .row { display:flex; gap:6px; align-items:center; margin:4px 0; flex-wrap:wrap; }
+  .row label { color:var(--dim); min-width:16px; }
+  .list { border:1px solid var(--line); border-radius:4px; max-height:220px; overflow-y:auto; }
+  .item { padding:3px 6px; cursor:pointer; white-space:nowrap; }
+  .item:hover { background:#30343e; }
+  .item.sel { background:#2f4a6e; }
+  .item .n { color:var(--dim); display:inline-block; width:24px; }
+  .slider { display:grid; grid-template-columns: 16px 1fr 58px; gap:6px; align-items:center; margin:3px 0; }
+  .slider input[type=range] { width:100%; }
+  .slider input[type=number] { width:58px; }
+  .hint { color:var(--dim); font-size:12px; line-height:1.45; }
+  #drop { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--dim); pointer-events:none; font-size:15px; line-height:1.6; }
+  #hud { position:absolute; left:8px; top:8px; display:flex; gap:6px; }
+  #status { position:absolute; left:10px; bottom:8px; color:var(--dim); font-size:12px; }
+  #bar { position:relative; height:34px; background:#1b1d22; border:1px solid var(--line); border-radius:4px; margin-top:6px; cursor:pointer; }
+  #bar .tick { position:absolute; top:0; bottom:0; width:1px; background:#30343c; }
+  #bar .lab { position:absolute; bottom:1px; font-size:10px; color:#6d7380; transform:translateX(3px); }
+  #bar .key { position:absolute; top:5px; width:11px; height:11px; margin-left:-5px; background:var(--key); transform:rotate(45deg); border:1px solid #0008; cursor:grab; }
+  #bar .key.sel { background:#fff; }
+  #bar .head { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--acc); margin-left:-1px; pointer-events:none; }
+  kbd { background:#333845; border:1px solid #4a5060; border-radius:3px; padding:0 4px; font-size:11px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <h3>Files</h3>
+    <div class="row">
+      <button id="bLoadChars" title="A character export made by posekit.py (build/posekit/*.json)">Load characters…</button>
+    </div>
+    <div class="row">
+      <button id="bOpen">Open project…</button>
+      <button id="bSave" title="Ctrl+S">Save project</button>
+      <button id="bSaveAs">Save as…</button>
+    </div>
+    <div class="row"><label style="min-width:0" title="Every change is written to the saved file at once. Save it as posekit.pose.json in the game's folder and the running game shows it within a second."><input type="checkbox" id="live"> Live: write every change to the file</label></div>
+    <div class="hint" id="fileInfo">No characters loaded.</div>
+
+    <h3>Actors in this scene</h3>
+    <div class="row">
+      <select id="addChar"></select>
+      <button id="bAdd">Add</button>
+      <button id="bDel" title="Remove the selected actor">Remove</button>
+    </div>
+    <div class="list" id="actors"></div>
+
+    <h3>Selected actor</h3>
+    <div id="actorPanel" class="hint">Select or add an actor.</div>
+
+    <h3>Bones</h3>
+    <div class="list" id="bones" style="max-height:330px"></div>
+  </div>
+
+  <div id="view">
+    <div id="drop">Load a character export (<b>build/posekit/*.json</b>, made by<br><code>python -I recomp/tools/posekit.py &lt;save state&gt;</code>)<br>or drop it here.</div>
+    <div id="hud">
+      <button id="mRot" class="on" title="R">Rotate bone</button>
+      <button id="mMove" title="G">Move actor</button>
+      <button id="mLocal" class="on" title="Gizmo axes follow the bone (L)">Local axes</button>
+      <button id="mShade" title="Simple lighting, easier to judge depth">Shading</button>
+      <button id="mFocus" title="F">Focus</button>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <div id="right">
+    <h3>Bone rotation</h3>
+    <div id="bonePanel" class="hint">Click a body part or pick a bone.</div>
+
+    <h3>Pose tools</h3>
+    <div class="row">
+      <button id="bResetBone" title="This bone back to the pose it had in the save state">Reset bone</button>
+      <button id="bResetAll" title="Every bone back to the save state's pose">Reset pose</button>
+    </div>
+    <div class="row">
+      <button id="bRest" title="Every bone with no rotation (the model's build pose)">Build pose</button>
+      <button id="bCopy">Copy pose</button>
+      <button id="bPaste">Paste pose</button>
+    </div>
+    <div class="row">
+      <button id="bUndo" title="Ctrl+Z">Undo</button>
+      <button id="bRedo" title="Ctrl+Y">Redo</button>
+    </div>
+
+    <h3>Poses from the game's cutscenes</h3>
+    <div class="row">
+      <button id="pPrev" title="Previous pose">◀</button>
+      <select id="pSel" style="width:150px"></select>
+      <button id="pNext" title="Next pose">▶</button>
+    </div>
+    <div class="row"><label style="min-width:0"><input type="checkbox" id="pRoot"> also the facing direction</label></div>
+    <div class="hint">Picking one puts that pose on the actor (undo with Ctrl+Z). Then adjust it.</div>
+
+    <h3>Help</h3>
+    <div class="hint">
+      Left-drag orbits, right-drag pans, wheel zooms. Click a body part to pick its bone, then drag the rings.<br>
+      With <b>Auto key</b> on, every change is stored as a key at the current time. Keys are in the bar below:
+      click one to jump to it, drag it to retime it, <kbd>Del</kbd> removes the selected key.<br>
+      <kbd>Space</kbd> play, <kbd>,</kbd>/<kbd>.</kbd> previous / next key, <kbd>K</kbd> set key,
+      <kbd>R</kbd>/<kbd>G</kbd> rotate / move, <kbd>F</kbd> focus.<br>
+      Coordinates are the game's (hub world units, y points down). <b>Save project</b> writes a .pose.json:
+      that file is what gets put into the game.
+    </div>
+  </div>
+
+  <div id="timeline">
+    <div class="row" style="margin:0">
+      <button id="tPlay" title="Space">▶ Play</button>
+      <button id="tKey" title="K">◆ Set key</button>
+      <button id="tDelKey">Delete key</button>
+      <button id="tAuto" class="on">Auto key</button>
+      <label>Time</label><input type="number" id="tTime" step="0.05" min="0" value="0">
+      <label>Length (s)</label><input type="number" id="tLen" step="0.5" min="0.1" value="4">
+      <label>Playback</label>
+      <select id="tMode"><option value="loop">Loop</option><option value="pingpong">Back and forth</option><option value="once">Once (hold last)</option></select>
+      <label>Key ease</label>
+      <select id="tEase"><option value="smooth">Smooth</option><option value="linear">Linear</option><option value="hold">Hold</option></select>
+      <label>Speed</label><select id="tSpeed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+    </div>
+    <div id="bar"></div>
+  </div>
+</div>
+<input type="file" id="fChars" accept=".json" hidden>
+<input type="file" id="fProj" accept=".json" hidden>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+
+const $ = id => document.getElementById(id);
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const TICKS = 300;   // the game clock runs at 300 Hz
+
+// Bone numbers are the game's (cutscene records / the runtime's posed actors use them). Names for the people.
+const HUMAN = { 0:'pelvis', 1:'L thigh', 2:'L shin', 3:'L foot', 5:'R thigh', 6:'R shin', 7:'R foot', 9:'chest',
+  10:'L upper arm', 11:'L forearm', 12:'L hand', 13:'R upper arm', 14:'R forearm', 15:'R hand', 16:'head',
+  20:'pigtail', 21:'pigtail', 22:'extra' };
+const SPIKE = { 0:'hips', 1:'hind leg', 2:'hind knee', 3:'hind paw', 5:'hind leg', 6:'hind knee', 7:'hind paw', 9:'chest',
+  10:'front leg', 11:'front knee', 12:'front paw', 13:'front leg', 14:'front knee', 15:'front paw', 16:'head', 17:'tail',
+  18:'tail', 19:'tail tip', 22:'neck' };
+const boneName = (ch, b) => (ch.skeleton === 6 ? SPIKE[b] : HUMAN[b]) || '';
+
+// ---------------------------------------------------------------- state
+let data = null;          // the loaded character export
+let vram = null;          // Uint16Array 1024 x 512
+let actors = [];          // { uid, char (index), name, pos[3], yaw, keys: [{t, ease, pos, yaw, q: [[x,y,z,w] per slot]}], group, parts[], meshes[] }
+let sel = null, selSlot = -1, selKey = -1;
+let time = 0, length = 4, mode = 'loop', playing = false, speed = 1, autoKey = true;
+let clipboard = null;
+let undoStack = [], redoStack = [];
+let uidNext = 1;
+let shading = false;
+const texCache = new Map();
+
+// ---------------------------------------------------------------- three.js scene
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2b2f38);
+const camera = new THREE.PerspectiveCamera(45, 1, 10, 400000);
+camera.position.set(2500, 1500, 3500);
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enableDamping = true;
+// the game's world: y down. Turned 180 degrees about x for display (a rotation, so nothing is mirrored).
+const world = new THREE.Group();
+world.rotation.x = Math.PI;
+scene.add(world);
+const grid = new THREE.GridHelper(20000, 40, 0x56607a, 0x3a404e);
+scene.add(grid);
+scene.add(new THREE.AmbientLight(0xffffff, 1.0));
+const sun = new THREE.DirectionalLight(0xffffff, 0);
+sun.position.set(0.5, 1, 0.8);
+scene.add(sun);
+const tc = new TransformControls(camera, renderer.domElement);
+tc.setSpace('local');
+tc.setMode('rotate');
+tc.setSize(0.9);
+scene.add(tc);
+tc.addEventListener('dragging-changed', e => {
+  orbit.enabled = !e.value;
+  if (e.value) pushUndo();
+  else { if (tc.mode === 'translate' && sel) commitActorMove(); else commitEdit(); }
+});
+tc.addEventListener('objectChange', () => {
+  if (tc.mode === 'translate' && sel) { readActorFromGroup(sel); refreshActorPanel(); }
+  refreshBonePanel(false);
+});
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+// ---------------------------------------------------------------- textures (decoded from the VRAM dump)
+const c15 = h => [(h & 31) * 255 / 31 | 0, ((h >> 5) & 31) * 255 / 31 | 0, ((h >> 10) & 31) * 255 / 31 | 0];
+function texture(tpage, clut) {
+  const key = tpage + ':' + clut;
+  if (texCache.has(key)) return texCache.get(key);
+  const px = (tpage & 15) * 64, py = ((tpage >> 4) & 1) * 256, depth = (tpage >> 7) & 3;
+  const cx = (clut & 63) * 16, cy = (clut >> 6) & 511;
+  const img = new Uint8Array(256 * 256 * 4);
+  for (let v = 0; v < 256; v++) for (let u = 0; u < 256; u++) {
+    const y = py + v;
+    if (y >= 512) continue;
+    let h;
+    if (depth === 0) { const w = vram[y * 1024 + ((px + (u >> 2)) & 1023)]; h = vram[cy * 1024 + cx + ((w >> ((u & 3) * 4)) & 15)]; }
+    else if (depth === 1) { const w = vram[y * 1024 + ((px + (u >> 1)) & 1023)]; h = vram[cy * 1024 + ((cx + ((w >> ((u & 1) * 8)) & 255)) & 1023)]; }
+    else h = vram[y * 1024 + ((px + u) & 1023)];
+    const o = (v * 256 + u) * 4;
+    if (h === 0) { img[o + 3] = 0; continue; }   // colour 0 = see-through
+    const c = c15(h);
+    img[o] = c[0]; img[o + 1] = c[1]; img[o + 2] = c[2]; img[o + 3] = 255;
+  }
+  const t = new THREE.DataTexture(img, 256, 256, THREE.RGBAFormat);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  texCache.set(key, t);
+  return t;
+}
+const materials = new Map();
+function material(key, tex) {
+  const k = key + (shading ? 'L' : 'B');
+  if (materials.has(k)) return materials.get(k);
+  const opts = { side: THREE.DoubleSide };
+  if (tex) { opts.map = tex; opts.alphaTest = 0.5; } else opts.vertexColors = true;
+  const m = shading ? new THREE.MeshLambertMaterial(opts) : new THREE.MeshBasicMaterial(opts);
+  materials.set(k, m);
+  return m;
+}
+
+// one part mesh -> THREE.Mesh with a group per texture
+const geoCache = new Map();
+function buildMesh(mi) {
+  let g = geoCache.get(mi);
+  if (!g) {
+    const m = data.meshes[mi], V = m.v;
+    const groups = new Map();   // key -> {pos, uv, col}
+    for (const f of m.f) {
+      const key = f.t ? 't' + f.t[0] + ':' + f.t[1] : 'c';
+      if (!groups.has(key)) groups.set(key, { pos: [], uv: [], col: [], t: f.t });
+      const G = groups.get(key);
+      const tris = f.i.length === 4 ? [[0, 1, 2], [1, 3, 2]] : [[0, 1, 2]];
+      for (const tr of tris) for (const k of tr) {
+        const vi = f.i[k];
+        G.pos.push(V[vi * 3], V[vi * 3 + 1], V[vi * 3 + 2]);
+        if (f.t) G.uv.push((f.t[2 + k * 2] + 0.5) / 256, (f.t[3 + k * 2] + 0.5) / 256);
+        else { const c = f.c[k]; G.col.push(c[0] / 255, c[1] / 255, c[2] / 255); }
+      }
+    }
+    const geo = new THREE.BufferGeometry(), pos = [], uv = [], col = [], mats = [];
+    let start = 0;
+    for (const [key, G] of groups) {
+      const n = G.pos.length / 3;
+      pos.push(...G.pos);
+      if (G.t) { uv.push(...G.uv); for (let i = 0; i < n; i++) col.push(1, 1, 1); }
+      else { col.push(...G.col); for (let i = 0; i < n; i++) uv.push(0, 0); }
+      geo.addGroup(start, n, mats.length);
+      mats.push({ key, t: G.t });
+      start += n;
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    g = { geo, mats };
+    geoCache.set(mi, g);
+  }
+  const mats = g.mats.map(m => material(m.key, m.t ? texture(m.t[0], m.t[1]) : null));
+  return new THREE.Mesh(g.geo, mats);
+}
+
+// ---------------------------------------------------------------- quaternions
+// game quaternion (x,y,z,w; 4096 = 1) -> the part's local rotation in three.js = its conjugate (the game's part
+// matrix is the transpose of the textbook one: checked against the game's joint matrices).
+const gameToLocal = q => { const v = new THREE.Quaternion(-q[0], -q[1], -q[2], q[3]); const n = v.length(); return n ? v.normalize() : new THREE.Quaternion(); };
+const localToGame = l => [-l.x, -l.y, -l.z, l.w];
+
+// ---------------------------------------------------------------- actors
+function makeActor(ci, from) {
+  const ch = data.characters[ci];
+  const a = from || { uid: uidNext++, char: ci, name: ch.name, pos: ch.pos.slice(), yaw: 0, keys: [] };
+  if (from) uidNext = Math.max(uidNext, from.uid + 1);
+  a.group = new THREE.Group();
+  a.parts = [];
+  a.meshes = [];
+  const stack = [];
+  ch.parts.forEach((p, s) => {
+    const o = new THREE.Object3D();
+    o.position.set(p.off[0], p.off[1], p.off[2]);
+    o.quaternion.copy(gameToLocal(p.q));
+    o.userData = { actor: a, slot: s };
+    const d = Math.max(1, p.depth);
+    stack.length = d - 1;
+    (stack.length ? stack[stack.length - 1] : a.group).add(o);
+    stack.push(o);
+    a.parts.push(o);
+    if (p.mesh >= 0) {
+      const m = buildMesh(p.mesh);
+      m.userData = { actor: a, slot: s };
+      o.add(m);
+      a.meshes.push(m);
+    }
+  });
+  a.start = a.parts.map(o => o.quaternion.clone());     // the save state's pose
+  world.add(a.group);
+  placeGroup(a);
+  if (!a.keys.length) a.keys.push(captureKey(a, 0));
+  return a;
+}
+function placeGroup(a) { a.group.position.set(a.pos[0], a.pos[1], a.pos[2]); a.group.rotation.set(0, a.yaw * D2R, 0); }
+function readActorFromGroup(a) {
+  a.pos = [Math.round(a.group.position.x), Math.round(a.group.position.y), Math.round(a.group.position.z)];
+}
+function captureKey(a, t) {
+  return { t, ease: $('tEase').value, pos: a.pos.slice(), yaw: a.yaw, q: a.parts.map(o => o.quaternion.toArray()) };
+}
+function charOf(a) { return data.characters[a.char]; }
+
+// ---------------------------------------------------------------- animation sampling
+function easeF(e, u) { return e === 'linear' ? u : e === 'hold' ? 0 : u * u * (3 - 2 * u); }
+function sample(a, t) {
+  const K = a.keys;
+  if (!K.length) return;
+  let i = 0;
+  while (i < K.length - 1 && K[i + 1].t <= t) i++;
+  const k0 = K[i], k1 = K[Math.min(i + 1, K.length - 1)];
+  let u = 0;
+  if (k1 !== k0 && t > k0.t) u = easeF(k0.ease, Math.min(1, (t - k0.t) / (k1.t - k0.t)));
+  if (t < k0.t) u = 0;
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+  a.parts.forEach((o, s) => {
+    qa.fromArray(k0.q[s]); qb.fromArray(k1.q[s]);
+    o.quaternion.slerpQuaternions(qa, qb, u);
+  });
+  a.pos = k0.pos.map((v, j) => Math.round(v + (k1.pos[j] - v) * u));
+  a.yaw = k0.yaw + (k1.yaw - k0.yaw) * u;
+  placeGroup(a);
+}
+function playTime(t) {   // the time inside the clip that playback shows at running time t
+  if (mode === 'pingpong') { const p = t % (2 * length); return p > length ? 2 * length - p : p; }
+  if (mode === 'once') return Math.min(t, length);
+  return t % length;
+}
+function applyTime() { for (const a of actors) sample(a, time); refreshBonePanel(false); refreshActorPanel(); drawBar(); }
+
+// ---------------------------------------------------------------- edits, keys, undo
+function snapshot() { return JSON.stringify(actors.map(a => ({ uid: a.uid, keys: a.keys, pos: a.pos, yaw: a.yaw }))); }
+function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack = []; }
+function restore(s) {
+  const st = JSON.parse(s);
+  for (const a of actors) { const x = st.find(y => y.uid === a.uid); if (x) { a.keys = x.keys; a.pos = x.pos; a.yaw = x.yaw; } }
+  selKey = -1;
+  applyTime();
+}
+function undo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); }
+function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); }
+function keyAt(a, t) { return a.keys.findIndex(k => Math.abs(k.t - t) < 0.5 / TICKS * 10); }
+function setKey(a) {
+  const k = captureKey(a, round3(time));
+  const i = keyAt(a, time);
+  if (i >= 0) { k.ease = a.keys[i].ease; a.keys[i] = k; }
+  else { a.keys.push(k); a.keys.sort((x, y) => x.t - y.t); }
+  selKey = a.keys.indexOf(k);
+}
+function commitEdit() {   // after a bone / actor change: store it as a key when auto key is on
+  if (sel && autoKey) setKey(sel);
+  refreshActors();
+  drawBar();
+  saveLocal();
+}
+function commitActorMove() {
+  if (!sel) return;
+  if (autoKey) setKey(sel);
+  else for (const k of sel.keys) { k.pos = sel.pos.slice(); }   // no auto key: move the whole animation
+  drawBar(); saveLocal();
+}
+const round3 = v => Math.round(v * 1000) / 1000;
+
+// ---------------------------------------------------------------- selection + panels
+function selectActor(a, slot = -1) {
+  sel = a; selSlot = slot; selKey = -1;
+  attachGizmo();
+  refreshActors(); refreshActorPanel(); refreshBones(); refreshBonePanel(true); refreshLibrary(); drawBar();
+}
+// cutscene pose library: poses of this character's id, else of any character with the same bones
+function libraryFor(a) {
+  if (!data || !data.poses || !a) return [];
+  const ch = charOf(a);
+  const own = data.poses.filter(p => p.id === ch.id);
+  if (own.length) return own;
+  const mine = ch.bones.map((s, b) => s !== 255 ? b : -1).filter(b => b >= 0).join();
+  return data.poses.filter(p => Object.keys(p.bones).map(Number).sort((x, y) => x - y).join() === mine);
+}
+function refreshLibrary() {
+  const L = libraryFor(sel), el = $('pSel');
+  el.innerHTML = '<option value="-1">' + (L.length ? `(${L.length} poses)` : '(none)') + '</option>' +
+    L.map((p, i) => `<option value="${i}">${p.src}</option>`).join('');
+}
+function applyLibrary(i) {
+  const L = libraryFor(sel);
+  if (!sel || i < 0 || i >= L.length) return;
+  pushUndo();
+  const ch = charOf(sel);
+  for (const [b, q] of Object.entries(L[i].bones)) {
+    const slot = ch.bones[+b];
+    if (slot === undefined || slot === 255) continue;
+    const l = gameToLocal(q);
+    if (+b === 0 && !$('pRoot').checked) {   // the pose's lean / tilt, the actor's own turn about the vertical
+      const twist = v => new THREE.Quaternion(0, v.y, 0, v.w).normalize();
+      const swing = l.clone().multiply(twist(l).invert());
+      sel.parts[slot].quaternion.copy(swing.multiply(twist(sel.parts[slot].quaternion)));
+    } else sel.parts[slot].quaternion.copy(l);
+  }
+  commitEdit(); refreshBonePanel(false);
+}
+$('pSel').onchange = () => applyLibrary(+$('pSel').value);
+const stepLib = d => { const el = $('pSel'), n = el.options.length - 1; if (n < 1) return; let v = +el.value + d; if (v < 0) v = n - 1; if (v >= n) v = 0; el.value = v; applyLibrary(v); };
+$('pPrev').onclick = () => stepLib(-1);
+$('pNext').onclick = () => stepLib(1);
+
+function selectSlot(slot) { selSlot = slot; attachGizmo(); refreshBones(); refreshBonePanel(true); }
+function attachGizmo() {
+  tc.detach();
+  if (!sel) return;
+  if (tc.mode === 'translate') tc.attach(sel.group);
+  else if (selSlot >= 0) tc.attach(sel.parts[selSlot]);
+}
+function refreshActors() {
+  const el = $('actors');
+  el.innerHTML = '';
+  for (const a of actors) {
+    const d = document.createElement('div');
+    d.className = 'item' + (a === sel ? ' sel' : '');
+    d.textContent = a.name + '  (' + a.keys.length + ' key' + (a.keys.length === 1 ? '' : 's') + ')';
+    d.onclick = () => selectActor(a);
+    el.appendChild(d);
+  }
+}
+function refreshActorPanel() {
+  const el = $('actorPanel');
+  if (!sel) { el.className = 'hint'; el.textContent = 'Select or add an actor.'; return; }
+  if (el.dataset.uid !== String(sel.uid) || !el.querySelector('input')) {
+    el.className = ''; el.dataset.uid = sel.uid;
+    const ch = charOf(sel);
+    el.innerHTML = `<div class="row"><label>Name</label><input type="text" id="aName" style="width:180px"></div>
+      <div class="row"><label>x</label><input type="number" id="aX"><label>y</label><input type="number" id="aY"></div>
+      <div class="row"><label>z</label><input type="number" id="aZ"><label>yaw</label><input type="number" id="aYaw" step="5"></div>
+      <div class="hint">${ch.name}: character id ${ch.id.toString(16)}, skeleton ${ch.skeleton}. Exported from room ${ch.room} at ${ch.pos.join(', ')}.</div>`;
+    const upd = () => {
+      pushUndo();
+      sel.name = $('aName').value;
+      sel.pos = [+$('aX').value, +$('aY').value, +$('aZ').value];
+      sel.yaw = +$('aYaw').value;
+      placeGroup(sel);
+      if (autoKey) setKey(sel); else for (const k of sel.keys) { k.pos = sel.pos.slice(); k.yaw = sel.yaw; }
+      refreshActors(); drawBar(); saveLocal();
+    };
+    for (const id of ['aName', 'aX', 'aY', 'aZ', 'aYaw']) $(id).onchange = upd;
+  }
+  const set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
+  set('aName', sel.name); set('aX', sel.pos[0]); set('aY', sel.pos[1]); set('aZ', sel.pos[2]); set('aYaw', round3(sel.yaw));
+}
+function refreshBones() {
+  const el = $('bones');
+  el.innerHTML = '';
+  if (!sel) return;
+  const ch = charOf(sel);
+  const bone = s => ch.bones.indexOf(s);
+  ch.parts.forEach((p, s) => {
+    const b = bone(s);
+    const d = document.createElement('div');
+    d.className = 'item' + (s === selSlot ? ' sel' : '');
+    d.style.paddingLeft = (6 + 12 * Math.max(0, p.depth - 1)) + 'px';
+    d.innerHTML = b >= 0 ? `<span class="n">${b}</span>${boneName(ch, b) || 'bone ' + b}`
+      : `<span class="n">-</span><span style="color:#6d7380">fixed part (no bone number)</span>`;
+    if (b >= 0) d.onclick = () => selectSlot(s);
+    else d.title = 'The game gives this part no bone number, so it cannot be posed (it follows its parent).';
+    el.appendChild(d);
+  });
+}
+let euler = new THREE.Euler(0, 0, 0, 'XYZ');
+function refreshBonePanel(rebuild) {
+  const el = $('bonePanel');
+  if (!sel || selSlot < 0) { el.className = 'hint'; el.textContent = 'Click a body part or pick a bone.'; el.dataset.k = ''; return; }
+  const k = sel.uid + ':' + selSlot;
+  if (rebuild || el.dataset.k !== k) {
+    el.className = ''; el.dataset.k = k;
+    const ch = charOf(sel), b = ch.bones.indexOf(selSlot);
+    el.innerHTML = `<div class="hint" style="margin-bottom:4px">${sel.name}: bone ${b} ${boneName(ch, b)}</div>` +
+      ['x', 'y', 'z'].map(ax => `<div class="slider"><label>${ax}</label><input type="range" id="r${ax}" min="-180" max="180" step="0.5"><input type="number" id="n${ax}" step="1"></div>`).join('') +
+      `<div class="hint">Angles are the bone's own turn from its parent (x, then y, then z). The rings in the view do the same.</div>`;
+    for (const ax of ['x', 'y', 'z']) {
+      $('r' + ax).addEventListener('pointerdown', () => pushUndo());
+      $('r' + ax).addEventListener('input', () => setEuler(ax, +$('r' + ax).value));
+      $('r' + ax).addEventListener('change', commitEdit);
+      $('n' + ax).addEventListener('change', () => { pushUndo(); setEuler(ax, +$('n' + ax).value); commitEdit(); });
+    }
+  }
+  euler.setFromQuaternion(sel.parts[selSlot].quaternion, 'XYZ');
+  for (const ax of ['x', 'y', 'z']) {
+    const v = Math.round(euler[ax] * R2D * 10) / 10;
+    if (document.activeElement !== $('r' + ax)) $('r' + ax).value = v;
+    if (document.activeElement !== $('n' + ax)) $('n' + ax).value = v;
+  }
+}
+function setEuler(ax, deg) {
+  const o = sel.parts[selSlot];
+  euler.setFromQuaternion(o.quaternion, 'XYZ');
+  euler[ax] = deg * D2R;
+  o.quaternion.setFromEuler(euler);
+  const other = ['x', 'y', 'z'].filter(a => a !== ax);
+  for (const a of [ax]) { if (document.activeElement !== $('n' + a)) $('n' + a).value = deg; }
+  void other;
+}
+
+// ---------------------------------------------------------------- timeline bar
+function drawBar() {
+  const bar = $('bar'), W = bar.clientWidth;
+  bar.innerHTML = '';
+  const step = length <= 2 ? 0.1 : length <= 6 ? 0.5 : length <= 20 ? 1 : 5;
+  for (let t = 0; t <= length + 1e-6; t += step) {
+    const x = t / length * W;
+    const d = document.createElement('div'); d.className = 'tick'; d.style.left = x + 'px'; bar.appendChild(d);
+    if (Math.abs(t / step - Math.round(t / step)) < 1e-6 && (Math.round(t / step) % (step < 1 ? 5 : 1) === 0)) {
+      const l = document.createElement('div'); l.className = 'lab'; l.style.left = x + 'px'; l.textContent = round3(t) + 's'; bar.appendChild(l);
+    }
+  }
+  if (sel) sel.keys.forEach((k, i) => {
+    const d = document.createElement('div');
+    d.className = 'key' + (i === selKey ? ' sel' : '');
+    d.style.left = (k.t / length * W) + 'px';
+    d.title = k.t + ' s (' + k.ease + ')';
+    d.addEventListener('pointerdown', e => {
+      e.stopPropagation();
+      selKey = i; time = k.t; $('tEase').value = k.ease; applyTime();
+      const startX = e.clientX, t0 = k.t;
+      let moved = false;
+      const mv = ev => {
+        const nt = Math.max(0, Math.min(length, round3(t0 + (ev.clientX - startX) / W * length)));
+        if (!moved && Math.abs(ev.clientX - startX) > 3) { moved = true; pushUndo(); }
+        if (moved) { k.t = Math.round(nt * TICKS) / TICKS; time = k.t; drawBar(); $('tTime').value = round3(time); }
+      };
+      const up = () => {
+        removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+        if (moved) { sel.keys.sort((x, y) => x.t - y.t); selKey = sel.keys.indexOf(k); applyTime(); saveLocal(); }
+      };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up);
+    });
+    bar.appendChild(d);
+  });
+  const h = document.createElement('div'); h.className = 'head'; h.style.left = (time / length * W) + 'px'; bar.appendChild(h);
+  $('tTime').value = round3(time);
+}
+$('bar').addEventListener('pointerdown', e => {
+  const r = $('bar').getBoundingClientRect();
+  const go = ev => { time = Math.max(0, Math.min(length, (ev.clientX - r.left) / r.width * length)); selKey = -1; applyTime(); };
+  go(e);
+  const up = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', up); };
+  addEventListener('pointermove', go); addEventListener('pointerup', up);
+});
+new ResizeObserver(drawBar).observe($('bar'));
+
+// ---------------------------------------------------------------- picking
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4 || tc.dragging || e.button !== 0) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(actors.flatMap(a => a.meshes), false)[0];
+  if (!hit) return;
+  let { actor, slot } = hit.object.userData;
+  while (slot > 0 && charOf(actor).bones.indexOf(slot) < 0) slot = actor.parts.indexOf(actor.parts[slot].parent);   // fixed part: its parent
+  if (actor !== sel) selectActor(actor, tc.mode === 'rotate' ? slot : -1); else selectSlot(slot);
+});
+
+// ---------------------------------------------------------------- files
+function loadChars(json) {
+  if (json.posekit !== 1) throw new Error('not a posekit character export');
+  for (const a of actors) world.remove(a.group);
+  actors = []; sel = null; selSlot = -1;
+  texCache.clear(); materials.clear(); geoCache.clear();
+  data = json;
+  const bin = atob(json.vram);
+  vram = new Uint16Array(bin.length / 2);
+  for (let i = 0; i < vram.length; i++) vram[i] = bin.charCodeAt(2 * i) | bin.charCodeAt(2 * i + 1) << 8;
+  $('addChar').innerHTML = data.characters.map((c, i) => `<option value="${i}">${c.name}</option>`).join('');
+  $('fileInfo').textContent = `Level db ${data.db}: ${data.characters.length} characters.`;
+  $('drop').style.display = 'none';
+  const pending = localProject();
+  if (pending && pending.db === data.db && confirm('Restore the last session\'s scene (' + pending.actors.length + ' actors)?')) openProject(pending);
+  refreshActors(); refreshActorPanel(); refreshBones(); refreshBonePanel(true); drawBar();
+}
+function addActor(ci) {
+  pushUndo();
+  const a = makeActor(ci);
+  if (actors.some(b => b.name === a.name)) a.name += ' ' + (actors.filter(b => b.char === ci).length + 1);
+  actors.push(a);
+  selectActor(a);
+  focus();
+  saveLocal();
+}
+function removeActor() {
+  if (!sel || !confirm('Remove ' + sel.name + ' and its keys?')) return;
+  world.remove(sel.group);
+  actors = actors.filter(a => a !== sel);
+  sel = null; tc.detach();
+  refreshActors(); refreshActorPanel(); refreshBones(); refreshBonePanel(true); drawBar(); saveLocal();
+}
+
+// The project = what gets put into the game. Quaternions are the game's (x, y, z, w; 4096 = 1) per BONE number,
+// with the actor's yaw folded into bone 0 the way the runtime's posed actors do it (object facing left at 0).
+function projectJSON() {
+  return {
+    posekit_project: 1, db: data ? data.db : 0, length, playback: mode, ticks_per_second: TICKS,
+    note: 'Pose Kit project: bone rotations per key in the game convention (x, y, z, w with 4096 = 1, by bone number); ' +
+          'bone 0 includes the yaw. Positions are world units. t = seconds, ticks = 300 Hz game ticks.',
+    actors: actors.map(a => {
+      const ch = charOf(a);
+      return {
+        uid: a.uid, name: a.name, character: ch.name, id: ch.id, skeleton: ch.skeleton,
+        keys: a.keys.map(k => {
+          const bones = {};
+          k.q.forEach((arr, s) => {
+            const b = ch.bones.indexOf(s);
+            if (b < 0) return;
+            let l = new THREE.Quaternion().fromArray(arr);
+            if (s === 0 && k.yaw) l = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), k.yaw * D2R).multiply(l);
+            bones[b] = localToGame(l).map(v => Math.round(v * 4096));
+          });
+          return { t: k.t, ticks: Math.round(k.t * TICKS), ease: k.ease, pos: k.pos, yaw: round3(k.yaw), bones, local: k.q.map(q => q.map(round6)) };
+        }),
+      };
+    }),
+  };
+}
+const round6 = v => Math.round(v * 1e6) / 1e6;
+function openProject(p) {
+  if (!data) { alert('Load the character export first.'); return; }
+  for (const a of actors) world.remove(a.group);
+  actors = []; sel = null; tc.detach();
+  length = p.length || 4; mode = p.playback || 'loop';
+  $('tLen').value = length; $('tMode').value = mode;
+  for (const pa of p.actors) {
+    let ci = data.characters.findIndex(c => c.id === pa.id && c.skeleton === pa.skeleton);
+    if (ci < 0) ci = data.characters.findIndex(c => c.skeleton === pa.skeleton);
+    if (ci < 0) { alert('No character with skeleton ' + pa.skeleton + ' (' + pa.character + ') in this export: skipped.'); continue; }
+    const keys = pa.keys.map(k => ({ t: k.t, ease: k.ease || 'smooth', pos: k.pos, yaw: k.yaw || 0, q: k.local }));
+    const a = makeActor(ci, { uid: pa.uid, char: ci, name: pa.name, pos: keys[0].pos.slice(), yaw: keys[0].yaw, keys });
+    actors.push(a);
+  }
+  time = 0; undoStack = []; redoStack = [];
+  if (actors.length) selectActor(actors[0]);
+  applyTime(); refreshActors(); focus();
+}
+function download(name, text) {
+  const u = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const l = document.createElement('a'); l.href = u; l.download = name; l.click();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+}
+let projName = 'posekit.pose.json';
+let fileHandle = null;   // File System Access (Chrome / Edge): saving goes straight to the chosen file
+const projText = () => JSON.stringify(projectJSON(), null, 1);
+async function writeHandle() {
+  const w = await fileHandle.createWritable();
+  await w.write(projText());
+  await w.close();
+  $('fileInfo').textContent = `Level db ${data.db}: ${data.characters.length} characters. Saved to ${fileHandle.name} at ${new Date().toLocaleTimeString()}.`;
+}
+async function saveProject(as) {
+  if (!data) return;
+  try {
+    if (window.showSaveFilePicker) {
+      if (!fileHandle || as) fileHandle = await showSaveFilePicker({ suggestedName: projName, types: [{ description: 'Pose Kit project', accept: { 'application/json': ['.json'] } }] });
+      projName = fileHandle.name;
+      await writeHandle();
+      return;
+    }
+  } catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
+  const n = prompt('File name (the browser saves it in your downloads folder)', projName);
+  if (!n) return;
+  projName = n.endsWith('.json') ? n : n + '.pose.json';
+  download(projName, projText());
+}
+let liveBusy = false, livePending = false;
+async function liveWrite() {   // Live: every change goes to the file (one write at a time)
+  if (!$('live').checked || !fileHandle) return;
+  if (liveBusy) { livePending = true; return; }
+  liveBusy = true;
+  try { await writeHandle(); } catch (e) { console.warn(e); }
+  liveBusy = false;
+  if (livePending) { livePending = false; liveWrite(); }
+}
+$('live').onchange = () => { if ($('live').checked && !fileHandle) saveProject(true).then(() => { if (!fileHandle) $('live').checked = false; }); };
+function saveLocal() { if (data) { try { localStorage.setItem('posekit.last', JSON.stringify(projectJSON())); } catch (e) { /* full */ } liveWrite(); } }
+function localProject() { try { return JSON.parse(localStorage.getItem('posekit.last')); } catch (e) { return null; } }
+function readFile(f, fn) { const r = new FileReader(); r.onload = () => { try { fn(JSON.parse(r.result)); } catch (e) { alert(f.name + ': ' + e.message); } }; r.readAsText(f); }
+$('bLoadChars').onclick = () => $('fChars').click();
+$('fChars').onchange = e => { const f = e.target.files[0]; if (f) readFile(f, loadChars); e.target.value = ''; };
+$('bOpen').onclick = () => $('fProj').click();
+$('fProj').onchange = e => { const f = e.target.files[0]; if (f) { projName = f.name; fileHandle = null; readFile(f, openProject); } e.target.value = ''; };
+if (window.showOpenFilePicker) $('bOpen').onclick = async () => {   // keep the file so Save writes back to it
+  try {
+    const [h] = await showOpenFilePicker({ types: [{ description: 'Pose Kit project', accept: { 'application/json': ['.json'] } }] });
+    const f = await h.getFile();
+    fileHandle = h; projName = h.name;
+    openProject(JSON.parse(await f.text()));
+  } catch (e) { if (e.name !== 'AbortError') alert(e.message); }
+};
+$('bSave').onclick = () => saveProject(false);
+$('bSaveAs').onclick = () => saveProject(true);
+view.addEventListener('dragover', e => e.preventDefault());
+view.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (f) readFile(f, j => j.posekit === 1 ? loadChars(j) : j.posekit_project ? (projName = f.name, openProject(j)) : alert('Unknown file'));
+});
+
+// ---------------------------------------------------------------- buttons
+$('bAdd').onclick = () => data && addActor(+$('addChar').value);
+$('bDel').onclick = removeActor;
+function setMode(m) {
+  tc.setMode(m);
+  $('mRot').classList.toggle('on', m === 'rotate'); $('mMove').classList.toggle('on', m === 'translate');
+  tc.setSpace(m === 'translate' ? 'world' : ($('mLocal').classList.contains('on') ? 'local' : 'world'));
+  attachGizmo();
+}
+$('mRot').onclick = () => setMode('rotate');
+$('mMove').onclick = () => setMode('translate');
+$('mLocal').onclick = () => { $('mLocal').classList.toggle('on'); if (tc.mode === 'rotate') tc.setSpace($('mLocal').classList.contains('on') ? 'local' : 'world'); };
+$('mShade').onclick = () => {
+  shading = !shading; $('mShade').classList.toggle('on', shading);
+  sun.intensity = shading ? 2.2 : 0; scene.children.find(o => o.isAmbientLight).intensity = shading ? 0.9 : 1;
+  for (const a of actors) for (const m of a.meshes) m.material = m.material.map(x => {
+    const tex = x.map; const key = [...materials.entries()].find(([, v]) => v === x)[0].slice(0, -1);
+    return material(key, tex);
+  });
+};
+function focus() {
+  if (!sel) return;
+  const box = new THREE.Box3().setFromObject(sel.group), c = box.getCenter(new THREE.Vector3());
+  const r = Math.max(400, box.getSize(new THREE.Vector3()).length());
+  const dir = camera.position.clone().sub(orbit.target).normalize();
+  orbit.target.copy(c);
+  camera.position.copy(c).addScaledVector(dir, r * 1.4);
+  grid.position.set(Math.round(c.x / 500) * 500, box.min.y, Math.round(c.z / 500) * 500);
+}
+$('mFocus').onclick = focus;
+$('bResetBone').onclick = () => { if (sel && selSlot >= 0) { pushUndo(); sel.parts[selSlot].quaternion.copy(sel.start[selSlot]); commitEdit(); refreshBonePanel(false); } };
+$('bResetAll').onclick = () => { if (sel) { pushUndo(); sel.parts.forEach((o, s) => o.quaternion.copy(sel.start[s])); commitEdit(); refreshBonePanel(false); } };
+$('bRest').onclick = () => { if (sel) { pushUndo(); sel.parts.forEach(o => o.quaternion.identity()); commitEdit(); refreshBonePanel(false); } };
+$('bCopy').onclick = () => { if (sel) clipboard = { skel: charOf(sel).skeleton, q: sel.parts.map(o => o.quaternion.toArray()) }; };
+$('bPaste').onclick = () => {
+  if (!sel || !clipboard) return;
+  if (clipboard.skel !== charOf(sel).skeleton) { alert('That pose was copied from a different skeleton.'); return; }
+  pushUndo(); sel.parts.forEach((o, s) => o.quaternion.fromArray(clipboard.q[s])); commitEdit(); refreshBonePanel(false);
+};
+$('bUndo').onclick = undo; $('bRedo').onclick = redo;
+$('tPlay').onclick = () => togglePlay();
+let playClock = 0;
+function togglePlay() {
+  playing = !playing;
+  $('tPlay').textContent = playing ? '❚❚ Pause' : '▶ Play';
+  if (playing) { playClock = time; tc.detach(); } else attachGizmo();
+}
+$('tKey').onclick = () => { if (sel) { pushUndo(); setKey(sel); drawBar(); refreshActors(); saveLocal(); } };
+$('tDelKey').onclick = deleteKey;
+function deleteKey() {
+  if (!sel) return;
+  const i = selKey >= 0 ? selKey : keyAt(sel, time);
+  if (i < 0) return;
+  if (sel.keys.length === 1) { alert('An actor needs at least one key.'); return; }
+  pushUndo(); sel.keys.splice(i, 1); selKey = -1; applyTime(); refreshActors(); saveLocal();
+}
+$('tAuto').onclick = () => { autoKey = !autoKey; $('tAuto').classList.toggle('on', autoKey); };
+$('tTime').onchange = () => { time = Math.max(0, Math.min(length, +$('tTime').value)); applyTime(); };
+$('tLen').onchange = () => { length = Math.max(0.1, +$('tLen').value); time = Math.min(time, length); drawBar(); saveLocal(); };
+$('tMode').onchange = () => { mode = $('tMode').value; saveLocal(); };
+$('tEase').onchange = () => { if (sel && selKey >= 0) { pushUndo(); sel.keys[selKey].ease = $('tEase').value; applyTime(); saveLocal(); } };
+$('tSpeed').onchange = () => { speed = +$('tSpeed').value; };
+function stepKey(dir) {
+  if (!sel || !sel.keys.length) return;
+  const K = sel.keys;
+  let i = dir > 0 ? K.findIndex(k => k.t > time + 1e-6) : K.map(k => k.t < time - 1e-6).lastIndexOf(true);
+  if (i < 0) i = dir > 0 ? 0 : K.length - 1;
+  selKey = i; time = K[i].t; $('tEase').value = K[i].ease; applyTime();
+}
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.target.tagName === 'SELECT') return;
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
+  else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Z')) { e.preventDefault(); redo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveProject(false); }
+  else if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'k') $('tKey').click();
+  else if (e.key === 'Delete') deleteKey();
+  else if (e.key === ',') stepKey(-1);
+  else if (e.key === '.') stepKey(1);
+  else if (e.key === 'r') setMode('rotate');
+  else if (e.key === 'g') setMode('translate');
+  else if (e.key === 'l') $('mLocal').click();
+  else if (e.key === 'f') focus();
+});
+
+// ---------------------------------------------------------------- loop
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (playing && actors.length) {
+    playClock += dt * speed;
+    if (mode === 'once' && playClock >= length) { playClock = length; togglePlay(); }
+    time = playTime(playClock);
+    for (const a of actors) sample(a, time);
+    const h = $('bar').querySelector('.head');
+    if (h) h.style.left = (time / length * $('bar').clientWidth) + 'px';
+    $('tTime').value = round3(time);
+  }
+  orbit.update();
+  renderer.render(scene, camera);
+  if (sel) $('status').textContent = `${sel.name}  at ${sel.pos.join(', ')}  yaw ${round3(sel.yaw)}   t ${round3(time)} s` +
+    (selSlot >= 0 ? `   bone ${charOf(sel).bones.indexOf(selSlot)} ${boneName(charOf(sel), charOf(sel).bones.indexOf(selSlot))}` : '');
+  requestAnimationFrame(frame);
+}
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

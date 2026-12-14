@@ -225,6 +225,36 @@ player's own disc to work. Don't put files extracted from the disc (or edited co
 share. `[files]` is meant for files that are entirely your own work: your own text, pictures you drew, sounds you
 recorded.
 
+## Posing and animating characters: the Pose Kit
+
+Two parts: `recomp/tools/posekit.py` exports a level's characters (models, textures, current poses, plus about 2,900
+poses from the cutscenes on your disc), and `recomp/tools/posekit.html` is the editor. The game plays what you save.
+The editor's own instructions: [tools/POSEKIT.md](tools/POSEKIT.md).
+
+1. Export, from a save state of the level (the hub, db 1, for the backyard):
+
+   ```bat
+   python -I recomp\tools\posekit.py "Rugrats - Test Build\saves\rugrats_slot1.state"
+   ```
+
+   It runs the dev build (`build\Rugrats.exe`) on the state for a few seconds and writes
+   `build\posekit\rugrats_slot1.json`. That file holds game data: keep it on your PC, never share it.
+2. Open `recomp\tools\posekit.html` in Chrome or Edge (double-click; it needs the internet once for three.js).
+   **Load characters…** and pick the export. **Add** a character, type its spot (x y z yaw, the game's world
+   coordinates; the export lists where everyone was, so a save near the spot you want gives you the numbers),
+   pick a starting pose under *Poses from the game's cutscenes*, then click body parts and drag the rings (or use
+   the x / y / z sliders). With **Auto key** on, every change is a key at the current time; move the time, change
+   the pose, and the editor blends between keys. **Back and forth** plays the clip forwards then backwards.
+3. **Save as…** `posekit.pose.json` into the game's folder (next to `Rugrats.exe`) and tick **Live**: every change
+   is written at once and the running game picks it up within a second. Without Chrome / Edge's file access the
+   file goes to your downloads folder: copy it next to `Rugrats.exe`. `RUGRATS_POSEFILE=<path>` points the game at
+   another file; `RUGRATS_POSELOG=1` logs what it does.
+
+In the game each actor is the level's own character object with that id (the hub has Tommy, Chuckie, Phil, Lil,
+Angelica, Spike, Stu, DiDi and Grandpa, one of each; Tommy is the player and is never taken). The preview runs only
+in the project's level, in gameplay, not during cutscenes. Characters added this way have no collision of their own.
+A finished `.pose.json` is ours to share (bone rotations, positions and times only).
+
 ## Useful addresses
 
 All of them were found while building this port; more are in the comments of `recomp/runtime/hooks.c`.

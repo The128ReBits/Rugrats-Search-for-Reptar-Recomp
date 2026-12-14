@@ -24,8 +24,9 @@ would have to be rewritten and the repo may already be copied). These rules are 
 
 `README.md`, `PUBLISHING.md`, `LICENSE`, `Launcher.bat` (starts `recomp/launcher.py`), `.gitignore`,
 `.gitattributes`, and `recomp/` source files (`.c .h .py
-.lua .md .txt .hlsl .java`; shader source we wrote, never compiled shaders: `.spv` files are build output; `.java` is the
-Android installer app in `recomp/android/`), plus `recomp/mods/<id>/mod.ini` (example mods we wrote: names, addresses and values only;
+.lua .md .txt .hlsl .java .html`; shader source we wrote, never compiled shaders: `.spv` files are build output; `.java` is the
+Android installer app in `recomp/android/`; `.html` is the pose editor `recomp/tools/posekit.html`, which loads three.js
+from a CDN and never holds game data: character exports from `posekit.py` and saved `.pose.json` projects stay local), plus `recomp/mods/<id>/mod.ini` (example mods we wrote: names, addresses and values only;
 never a file from the game, never a mod someone else made without their licence). Example mods may also carry
 `.txt` files we wrote ourselves (e.g. `custom_hint/hint01.txt`); never a file extracted from the disc, an edited
 copy of one, or a `.bps` patch (patches carry the changed game bytes; they belong to mod authors, not this repo). Hardware constants from the psx-spx docs are fine; tables copied out of the game are not.

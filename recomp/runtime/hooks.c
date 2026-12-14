@@ -3750,6 +3750,7 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) { void hooks_hubblock_frame(void); hooks_hubblock_frame(); }   /* Hub World Enhancements: alphabet block */
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
     if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */
+    if (!lbl_inside) { void posefile_frame(void); posefile_frame(); }   /* Pose Kit preview (posefile.c), after the posed parents */
     if (!lbl_inside) { void hooks_objmove_frame(void); hooks_objmove_frame(); }
     if (!lbl_inside) { void hooks_night_frame(void); hooks_night_frame(); void hooks_leaf_frame(void); hooks_leaf_frame();
                        void hooks_sky_rooms_log(void); hooks_sky_rooms_log();
