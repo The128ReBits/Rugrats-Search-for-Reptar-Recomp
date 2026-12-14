@@ -14,7 +14,7 @@ would have to be rewritten and the repo may already be copied). These rules are 
 - save states (`.state`) and memory cards (`.mcd`): they hold the game's RAM (code and data)
 - screenshots, VRAM dumps, recordings, audio/video clips of the game
 - `backup/`, `bench/`, `saves_kept/`, `Rugrats - Test Build/`, `HANDOFF.md` (private dev notes with local paths)
-- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/`, `build_nod3d/`, `build_sdlgpu/`, `build_android/` (like `build/`), `build_installer/` (the installer APK; it holds no game code, but APKs are
+- `recomp/thirdparty/` (SDL3 dev package unpacked for local builds: not ours) and `build_sdl/`, `build_sdlposix/`, `build_nod3d/`, `build_sdlgpu/`, `build_android/`, `build_linux/` (like `build/`), `build_installer/` (the installer APK; it holds no game code, but APKs are
   release downloads, never repo files); `recomp/thirdparty/` also holds the Android NDK, SDK, JDK and SDL3 source / Android build (not ours) and the APK signing key (`android-keystore/`: private, never share), and the Termux clang / lld packages for the installer (`dl-termux/`,
   `termux-clang/`, `termux-sysroot/`: not ours)
 - anything with personal info (names, e-mail, local paths)

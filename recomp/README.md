@@ -87,6 +87,23 @@ such a `.zip` (only `saves/*.mcd|*.state` and `rugrats.ini` are taken) or a bare
 writes anything, the current files are copied to `saves/before-import-<date>/`. After an import while the game ran
 (same process) **Play** restarts the app so the game does not write its old memory card back.
 
+## Linux
+
+`python -I recomp/build.py <disc.bin> --target linux --out build_linux` cross-compiles an x86_64 Linux build on
+Windows: `build_linux/rugrats` (+ `rugrats.ini`; set `disc=` to the disc's Linux path, or pass it as the first
+argument). Same as Android: `--host sdl --plat posix --sdlgpu` (SDL_GPU on Vulkan, SPIR-V shaders), compiled with
+the NDK's clang + lld for `x86_64-linux-gnu` against a Debian 13 sysroot. `recomp/tools/linux_sysroot.py --fetch`
+downloads it once (7 pinned .debs, SHA256 checked: glibc, kernel headers, libgcc, SDL3 3.2) into
+`recomp/thirdparty/linux-sysroot`; `-D_GNU_SOURCE` because glibc hides POSIX calls under `-std=c11`.
+
+The program needs only `libSDL3.so.0`, `libm` and `libc` (glibc >= 2.38, as every distro that packages SDL3:
+Debian 13, Ubuntu 25.04, Fedora 42, Arch, SteamOS) plus a Vulkan driver. It links SDL 3.2 and runs with any SDL3 >=
+3.2; `runtime/sdl34.h` names the SDL 3.4 calls the GPU renderer needs (`SDL_CreateGPURenderer`, GPU-texture wrapping,
+`SDL_LoadPNG`/`SDL_SavePNG` for texture packs) and looks them up at run time. With SDL < 3.4 `host_sdl.c` uses the
+CPU renderer (logged). Files live next to the program, as on Windows. Not yet: Discord status (Windows pipe only),
+DualSense extras (`pad_dualsense.c`, Windows; SDL still drives the pad), running `build.py` on Linux itself, a
+test on a Linux machine.
+
 ## High frame rate
 
 Set `fps=` in `rugrats.ini` (or press F8). Gameplay runs at that rate at correct game speed.

@@ -26,6 +26,7 @@
 #include "plat.h"
 #ifdef PLAT_SDLGPU
 #include <SDL3/SDL.h>
+#include "sdl34.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>

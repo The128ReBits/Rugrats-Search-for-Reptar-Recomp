@@ -83,6 +83,12 @@ version or an emulator); the disc screen offers **Import saves** too. The APK co
 Full details (controls, every option, how the recompiler and runtime work, debugging switches):
 [recomp/README.md](recomp/README.md).
 
+## Linux
+
+Early: `python -I recomp/build.py <disc.bin> --target linux --out build_linux` cross-compiles a Linux (x86_64)
+build on Windows after `python -I recomp/tools/linux_sysroot.py --fetch`. It needs SDL3 (3.4 for the GPU
+renderer, else the CPU one) and Vulkan on the Linux machine. Not tested on Linux yet; see recomp/README.md.
+
 ## Licence
 
 The code and documentation in this repository are under the [MIT licence](LICENSE). That covers only our own work:

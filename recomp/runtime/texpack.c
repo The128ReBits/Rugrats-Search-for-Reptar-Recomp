@@ -41,6 +41,7 @@
 #include "present_d3d11.h"
 #else
 #include <SDL3/SDL.h>
+#include "sdl34.h"
 #endif
 #include <stdio.h>
 #include <stdlib.h>

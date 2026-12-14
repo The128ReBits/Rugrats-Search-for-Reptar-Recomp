@@ -19,6 +19,10 @@ else recomp/thirdparty/sdl3-android/arm64-v8a: include/ lib/libSDL3.so) into <ou
 Java activity loads, then packages <out>/Rugrats.apk (see make_apk) with the Android SDK (--android-sdk, else
 recomp/thirdparty/android-sdk: platforms/android-35, build-tools/<ver>), a JDK (--jdk, else recomp/thirdparty/jdk/jdk-*)
 and SDL's Java code (--sdl-src, else recomp/thirdparty/sdl3-src/SDL3-*). No Gradle.
+--target linux cross-compiles for x86_64 Linux (glibc; = --host sdl --plat posix --sdlgpu, Vulkan only) with the
+NDK's clang (any clang with lld: --cc) against the Debian sysroot of tools/linux_sysroot.py (--sysroot, else
+recomp/thirdparty/linux-sysroot; SDL 3.2 headers + libSDL3.so from it) into <out>/rugrats. The player's system
+provides SDL3 (>= 3.2: libsdl3-0 / sdl3 package) and a Vulkan driver.
 """
 import argparse
 import concurrent.futures
@@ -281,13 +285,21 @@ def main():
     ap.add_argument("--sdlgpu", action="store_true")
     ap.add_argument("--dxc", default="")
     ap.add_argument("--dxc-dxil", default="")
-    ap.add_argument("--target", choices=["native", "android"], default="native")
+    ap.add_argument("--target", choices=["native", "android", "linux"], default="native")
+    ap.add_argument("--sysroot", default="")
     ap.add_argument("--ndk", default="")
     ap.add_argument("--android-sdk", default="")
     ap.add_argument("--jdk", default="")
     ap.add_argument("--sdl-src", default="")
     a = ap.parse_args()
     android = a.target == "android"
+    linux = a.target == "linux"
+    if linux:
+        a.host, a.plat, a.sdlgpu, a.dxc_dxil = "sdl", "posix", True, "none"
+        if not a.sysroot:
+            sys.path.insert(0, TOOLS)
+            import linux_sysroot
+            a.sysroot = linux_sysroot.sysroot()
     if android:
         a.host, a.plat, a.sdlgpu, a.dxc_dxil = "sdl", "posix", True, "none"
         if not a.sdl:
@@ -314,6 +326,10 @@ def main():
         cc = os.path.join(ndk, "toolchains", "llvm", "prebuilt", "windows-x86_64", "bin", "clang.exe")
         if not os.path.isfile(cc):
             sys.exit(f"no NDK clang at {cc}")
+    elif linux and a.cc == "clang":   # the NDK's clang + lld target any platform
+        cc = os.path.join(find_ndk(a.ndk), "toolchains", "llvm", "prebuilt", "windows-x86_64", "bin", "clang.exe")
+        if not os.path.isfile(cc):
+            cc = find_cc(a.cc)
     else:
         cc = find_cc(a.cc)
     os.makedirs(obj, exist_ok=True)
@@ -322,6 +338,9 @@ def main():
     srcs = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if f.endswith(".c")]
     if android:
         common += [f"--target=aarch64-linux-android{ANDROID_API}", "-fPIC"]
+    if linux:
+        common += ["--target=x86_64-linux-gnu", "--sysroot=" + os.path.abspath(a.sysroot),
+                   "-D_GNU_SOURCE"]   # glibc hides POSIX calls (fseeko, ...) under -std=c11; Android's libc does not
     if a.plat == "posix":
         common += ["-DPLAT_POSIX", "-pthread"]
     if a.no_d3d11:
@@ -334,12 +353,12 @@ def main():
         if dxil:
             build_shaders(dxil, shaders, "dxil")
             common += ["-DSDLGPU_DXIL"]
-        elif not android:
+        elif not android and not linux:
             print("sdlgpu: no DXIL shaders (Windows SDK dxc + dxil.dll not found): Vulkan only")
     skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
     srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c") and f not in skip]
     sdl = ""
-    if a.host == "sdl":
+    if a.host == "sdl" and not linux:   # linux: SDL3 headers + library come from the sysroot
         sdl = os.path.abspath(a.sdl) if a.sdl else find_sdl()
         common += ["-I", os.path.join(sdl, "include")]
 
@@ -360,7 +379,7 @@ def main():
                 sys.exit(1)
             objs.append(o)
 
-    exe = os.path.join(out, "libmain.so" if android else "Rugrats.exe")
+    exe = os.path.join(out, "libmain.so" if android else "rugrats" if linux else "Rugrats.exe")
     libs = ["-L", os.path.join(sdl, "lib"), "-lSDL3"] if sdl else []
     if a.plat == "posix":
         libs += ["-pthread"]
@@ -374,6 +393,9 @@ def main():
     if android:   # a shared library for SDL's Java activity (SDL_main); the C runtime and libm come with the NDK
         win = [f"--target=aarch64-linux-android{ANDROID_API}", "-shared", "-Wl,--no-undefined", "-landroid", "-llog", "-lm",
                "-Wl,-z,max-page-size=16384"]   # 16 KB pages (Android 15+ devices may use them)
+    if linux:
+        libs = ["-lSDL3"]
+        win = ["--target=x86_64-linux-gnu", "--sysroot=" + os.path.abspath(a.sysroot), "-fuse-ld=lld", "-lm", "-ldl"]
     run([cc] + objs + ["-o", exe] + libs + win + ([] if a.debug else ["-s"]))
 
     if android:

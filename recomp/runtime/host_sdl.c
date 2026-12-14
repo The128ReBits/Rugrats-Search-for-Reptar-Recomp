@@ -6,6 +6,7 @@
    _TESTBTN, _SHOTFROM and _PACED work). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include "sdl34.h"   /* SDL 3.4 names when built against older SDL3 headers (Linux) */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1391,6 +1392,12 @@ void host_init(void) {
     win = SDL_CreateWindow("Rugrats: Search for Reptar (native, SDL)", cw, ch, wf);
     if (!win) rt_fatal("SDL window: %s\n", SDL_GetError());
 #ifdef PLAT_SDLGPU
+    if (opt.renderer && SDL_GetVersion() < SDL_VERSIONNUM(3, 4, 0)) {   /* gpu_sdl.c shows its frames through SDL 3.4's
+                             GPU-texture wrapping; an older system SDL (Linux builds link 3.2) would show nothing */
+        rt_logf("gpu: SDL %d.%d is older than 3.4, using the CPU renderer\n", SDL_VERSIONNUM_MAJOR(SDL_GetVersion()),
+                SDL_VERSIONNUM_MINOR(SDL_GetVersion()));
+        opt.renderer = 0;
+    }
     if (opt.renderer) {   /* shaders (gpu_sdl.hlsl): SPIR-V = Vulkan, DXIL = D3D12 (Windows builds). Vulkan first (SDL alone
                              would take D3D12 on Windows), then whatever SDL finds; RUGRATS_GPUDRIVER=vulkan /
                              direct3d12 asks for one; RUGRATS_GPUDEBUG=1 = validation layers */
