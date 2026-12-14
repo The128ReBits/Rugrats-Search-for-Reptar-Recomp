@@ -223,7 +223,25 @@ def main():
                 rc |= check_entries(tree_entries(c), "pushed commit " + c[:10])
                 rc |= check_meta(c, "pushed commit " + c[:10])
         return rc
-    return check_entries(staged_entries(), "staged files") | check_identity()
+    return check_entries(staged_entries(), "staged files") | check_identity() | check_recomp_tables()
+
+
+def check_recomp_tables():
+    """tools/recomp.c (the C recompiler) must carry recomp.py's hook tables (recomp.py c_tables())."""
+    tools = os.path.join(ROOT, "recomp", "tools")
+    src = os.path.join(tools, "recomp.c")
+    if not os.path.exists(src):
+        return 0
+    sys.path.insert(0, tools)
+    import recomp
+    t = open(src, encoding="utf8").read()
+    m = re.search(r"/\* ---- TABLES:[^\n]*\n(.*?)/\* ---- end of TABLES ---- \*/", t, re.S)
+    if not m or m.group(1) != recomp.c_tables():
+        print("REFUSED: recomp/tools/recomp.c hook tables differ from recomp.py (paste recomp.py c_tables() between "
+              "its TABLES markers)")
+        return 1
+    print("release check ok (recomp.c tables match recomp.py)")
+    return 0
 
 
 if __name__ == "__main__":

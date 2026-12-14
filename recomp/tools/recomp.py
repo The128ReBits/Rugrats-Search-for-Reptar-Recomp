@@ -171,6 +171,22 @@ STEP_HOOKS = {
 RESUME_POINTS = [0x8001d0a8, 0x8001d400, 0x80019038, 0x80018208, 0x80018828, 0x8009788c]
 
 
+def c_tables():
+    """The hook tables as C, for tools/recomp.c (the C port of these tools, used where there is no Python, e.g. on
+    the phone). release_check.py refuses a commit while recomp.c's block between its TABLES markers differs."""
+    def lit(s):
+        return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    lines = []
+    for name, d in (("HOOKS", HOOKS), ("STEP_HOOKS", STEP_HOOKS), ("LOAD_HOOKS", LOAD_HOOKS)):
+        lines.append(f"static const Hook {name}[] = {{")
+        lines += [f"    {{ 0x{a:08x}u, {lit(s)} }}," for a, s in d.items()]
+        lines.append("};")
+    lines.append("static const uint32_t RESUME_POINTS[] = { " + ", ".join(f"0x{a:08x}u" for a in RESUME_POINTS) + " };")
+    lines += [f"#define TAG_RANGE0 0x{TAG_RANGE[0]:08x}u", f"#define TAG_RANGE1 0x{TAG_RANGE[1]:08x}u",
+              f"#define FUNCS_PER_FILE {FUNCS_PER_FILE}"]
+    return "\n".join(lines) + "\n"
+
+
 class Program:
     def __init__(self, extract_dir):
         info = json.load(open(os.path.join(extract_dir, "disc.json")))
@@ -667,7 +683,7 @@ class Emitter:
         out.append("}")
         # labels that were added late (a+8 after delay-slot targets) must exist
         text = "\n".join(out)
-        for lab in labels:
+        for lab in sorted(labels):   # (sorted: the same order in tools/recomp.c)
             if f"L_{lab:08x}:" not in text:
                 # jump target outside emitted code -> stub label that tail calls
                 text = text[:-1] + f"L_{lab:08x}: f_{lab:08x}(); return;\n}}" if lab in p.entries else \

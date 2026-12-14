@@ -53,6 +53,12 @@ Saves: `build/saves/card1.mcd` (standard 128 KB memory card image, emulator comp
 4. `runtime/` — CPU state, memory map, HLE BIOS, GTE, software GPU, CD controller (reads the
    `.bin` at runtime), SPU, pad, Win32 host.
 
+`tools/recomp.c` is steps 1-3 in one C program, for places without Python (the phone builds the game itself):
+`recomp <disc.bin> <out_dir> [tools/tagsites.txt]` writes the same `gen/` files byte for byte as the three Python
+tools (checked on the PC and on a Pixel 7 Pro, ~3 s there). Its hook tables are recomp.py's (`c_tables()`): when
+recomp.py's HOOKS / STEP_HOOKS / LOAD_HOOKS / RESUME_POINTS change, paste `c_tables()`'s output between recomp.c's
+TABLES markers; `release_check.py` refuses a commit while they differ. Any other rule change goes in both files.
+
 ## High frame rate
 
 Set `fps=` in `rugrats.ini` (or press F8). Gameplay runs at that rate at correct game speed.
