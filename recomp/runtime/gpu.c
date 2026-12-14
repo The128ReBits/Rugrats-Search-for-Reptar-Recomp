@@ -192,6 +192,7 @@ static inline float objsort_store(float iz) {   /* depth value a DM_TW pixel sto
    stored them, model id 0 (hides nothing: every object depth check needs an id): MAX with the room depth, then MIN
    with zl. D3D11 can do that in two draws (it cannot read and clear oz in one); the CPU path does the same. What
    survives are exactly the object values that were kept on screen. (Fills still clear.) */
+int gpu_objsort_on(void) { return opt.objsort; }   /* gpu_sdl.c: no oz work at all without it */
 int gpu_room_obj(void) {
     static int r = -1;
     if (r < 0) r = getenv("RUGRATS_ROOMOBJ") ? atoi(getenv("RUGRATS_ROOMOBJ")) != 0 : 1;

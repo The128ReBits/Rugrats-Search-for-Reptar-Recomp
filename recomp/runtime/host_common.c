@@ -193,7 +193,11 @@ void config_load(void) {
     opt.voice_restore = ini_int("audio", "voice_restore", 1) != 0;
     opt.voice_hub = ini_int("audio", "voice_hub", 1) != 0;
     opt.voice_golf = ini_int("audio", "voice_golf", 1) != 0;
+#ifdef __ANDROID__
+    opt.view_ext = ini_int("video", "view_ext", 0);   /* phones: default Off (user 2026-12-13) */
+#else
     opt.view_ext = ini_int("video", "view_ext", 2);   /* default Medium (user 2026-11-18) */
+#endif
     if (opt.view_ext < 0 || opt.view_ext > 3) opt.view_ext = 2;
     opt.bar_roar = ini_int("audio", "bar_roar", 1);
     if (opt.bar_roar < 0 || opt.bar_roar > 2) opt.bar_roar = 1;
@@ -233,9 +237,18 @@ void config_load(void) {
     opt.stretch2d = ini_int("video", "stretch2d", 1) != 0;
     opt.widecull = ini_int("video", "widecull", 1) != 0;
     {   /* Renderer Fixes (one row since 2026-11-26): an ini from before has the three parts as separate keys; off if any was off */
+#ifdef __ANDROID__
+        /* Android: the object sort part is its own row, off by default (too slow on phone GPUs, see hw.h objsort_row) */
+        const int old3 = ini_int("video", "depthfix", 1) && ini_int("video", "dupfix", 1);
+        opt.render_fixes = ini_int("video", "render_fixes", old3) != 0;
+        opt.objsort_row = ini_int("video", "objsort", 0) != 0;
+        opt.depthfix = opt.dupfix = opt.render_fixes;
+        opt.objsort = opt.render_fixes && opt.objsort_row;
+#else
         const int old3 = ini_int("video", "depthfix", 1) && ini_int("video", "dupfix", 1) && ini_int("video", "objsort", 1);
         opt.render_fixes = ini_int("video", "render_fixes", old3) != 0;
         opt.depthfix = opt.dupfix = opt.objsort = opt.render_fixes;
+#endif
     }
     opt.perspective = ini_int("video", "perspective", 1) != 0;
     opt.dither = ini_int("video", "dither", 1);
@@ -260,6 +273,9 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_WIDECULL"))) opt.widecull = atoi(e) != 0;
     if ((e = getenv("RUGRATS_STRETCH2D"))) opt.stretch2d = atoi(e) != 0;
     if ((e = getenv("RUGRATS_RENDERFIXES"))) opt.render_fixes = opt.depthfix = opt.dupfix = opt.objsort = atoi(e) != 0;
+#ifdef __ANDROID__
+    if (e) opt.objsort = opt.render_fixes && opt.objsort_row;   /* the separate row still applies */
+#endif
     if ((e = getenv("RUGRATS_DEPTHFIX"))) opt.depthfix = atoi(e) != 0;
     if ((e = getenv("RUGRATS_DUPFIX"))) opt.dupfix = atoi(e) != 0;
     if ((e = getenv("RUGRATS_OBJSORT"))) opt.objsort = atoi(e) != 0;

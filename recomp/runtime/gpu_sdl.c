@@ -43,6 +43,7 @@ extern uint16_t vram[512 * 1024];
 int gpu_msaa(void);
 int gpu_room_test(void);
 int gpu_room_obj(void);
+int gpu_objsort_on(void);
 int gpu_room_obj_wnt(void);
 int gpu_room_obj_span(void);
 int gpu_propsort(void);
@@ -569,6 +570,34 @@ static int seg_clear(int K, int self, const HwVert *v, int n, const float *bb) {
     return 1;
 }
 
+/* can runs a and b share a pixel? (oz queue in hw_flush) 1 = maybe: the same conservative test as run merging */
+static int runs_overlap(int a, int b) {
+    if (box_apart(run_bb[a], run_bb[b])) return 0;
+    int budget = LOOK_TRIS;
+    for (int s = run_seg0[a]; s >= 0; s = segs[s].next) {
+        const float sa[4] = { segs[s].x0, segs[s].y0, segs[s].x1, segs[s].y1 };
+        if (box_apart(sa, run_bb[b])) continue;
+        for (int u = run_seg0[b]; u >= 0; u = segs[u].next) {
+            const float sb[4] = { segs[u].x0, segs[u].y0, segs[u].x1, segs[u].y1 };
+            if (box_apart(sa, sb)) continue;
+            for (int i = 0; i + 3 <= segs[s].n; i += 3) {
+                const HwVert *ta = verts + segs[s].first + i;
+                float ba[4];
+                tri_box(ta, 3, ba);
+                if (box_apart(ba, sb)) continue;
+                for (int j = 0; j + 3 <= segs[u].n; j += 3) {
+                    const HwVert *tb = verts + segs[u].first + j;
+                    if (--budget < 0) return 1;
+                    float bb[4];
+                    tri_box(tb, 3, bb);
+                    if (!box_apart(ba, bb) && tri_overlap(ta, tb)) return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, int cy1) {
     if (!S || n <= 0) return;
     if (!dtex) dm = HW_DM_NONE;
@@ -766,7 +795,10 @@ static int oc_test(SDL_GPUCommandBuffer *cb) {
     return k;
 }
 
+/* RUGRATS_PROF counters (host_sdl.c prints and clears them): flushes, render passes, VRAM copies, downloads */
+unsigned gsdl_n_flush, gsdl_n_pass, gsdl_n_copy, gsdl_n_down;
 void hw_flush(void) {
+    gsdl_n_flush++;
     rd_x0 = 1 << 30; rd_x1 = -1;
     if (!S || !nverts) return;
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
@@ -839,7 +871,7 @@ void hw_flush(void) {
         SDL_GPUDepthStencilTargetInfo d_ = { 0 }; \
         d_.texture = dtex; d_.load_op = SDL_GPU_LOADOP_LOAD; d_.store_op = SDL_GPU_STOREOP_STORE; \
         d_.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE; d_.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE; \
-        rp = SDL_BeginGPURenderPass(cb, &c_, 1, dtex ? &d_ : NULL); \
+        rp = SDL_BeginGPURenderPass(cb, &c_, 1, dtex ? &d_ : NULL); gsdl_n_pass++; \
         SDL_BindGPUVertexBuffers(rp, 0, &vbb, 1); \
         SDL_GPUTextureSamplerBinding sb_[2] = { { !(z) && otex ? otex : odummy, osamp }, { atlas ? atlas : adummy, lsamp } }; \
         SDL_BindGPUFragmentSamplers(rp, 0, sb_, 2); \
@@ -882,9 +914,43 @@ void hw_flush(void) {
     }
     oc_nb = oc_nv = 0;   /* boxes without a room depth pass in this batch get no answer (= not hidden) */
     /* object sort fix (oz, see ps_to): objects test it, TW stores into it, room pieces and fills clear it */
-    const int ozon = otex && fs[SH_TO] && fs[SH_OW] && fs[SH_OC] && fs[SH_OCH];
+    /* only DM_TW (opt.objsort) ever stores oz: without it the clears and the oz tests do nothing, so skip them all (on
+       Android, where objsort is off by default, that is ~30 render passes a frame less). oz starts empty again when
+       it comes back on. */
+    static int ozon_was = 1;
+    const int ozon = otex && fs[SH_TO] && fs[SH_OW] && fs[SH_OC] && fs[SH_OCH] && gpu_objsort_on();
+    if (ozon && !ozon_was) {
+        if (rp) { SDL_EndGPURenderPass(rp); rp = NULL; on_oz = -1; }
+        SDL_GPUColorTargetInfo c0 = { 0 };
+        c0.texture = otex; c0.load_op = SDL_GPU_LOADOP_CLEAR; c0.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cb, &c0, 1, NULL));
+        OPEN(0);
+    }
+    ozon_was = ozon;
     const int ro = ozon && fs[SH_RT] && fs[SH_RH] && fs[SH_R] && fs[SH_OM] && fs[SH_OMH] && gpu_room_obj();   /* room over object */
     int pass = -1;
+    /* oz queue (RUGRATS_OZBATCH, default 1; 0 = one colour <-> oz switch per draw). Each switch between the colour
+       and oz targets is a new render pass, and tile GPUs (phones) load and store the whole targets per pass: ~250
+       switches a gameplay frame took a Pixel 7 Pro to ~17 fps at 2x and ~4 fps at 5x. oz draws wait in a list and
+       go out together in one oz pass only before a colour draw that needs them: one that reads oz (TO, TOE, R, RT,
+       RH) or writes depth (the oz draws depth-test) over a pixel a queued oz draw covers (runs_overlap: triangle
+       against triangle, as run merging; rectangles alone flushed ~110 times a frame, objects overlap their own
+       earlier faces' boxes). Same pixels as 0: the order of the oz draws is kept and nothing in between touches
+       their pixels. (2026-12-13: an "all oz first" mode was tried and dropped: faces vanished, e.g. Stu's crate.) */
+    static int ozb = -1;
+    if (ozb < 0) { const char *e = getenv("RUGRATS_OZBATCH"); ozb = e ? atoi(e) != 0 : 1; }
+    static struct { int i, zp, bl, zt, bias, span; SDL_Rect sc; } ozq[RUN_MAX];
+    int nozq = 0;
+#define OZ_FLUSH() do { if (nozq) { \
+        OPEN(1); \
+        for (int q_ = 0; q_ < nozq; q_++) { \
+            SDL_SetGPUScissor(rp, &ozq[q_].sc); \
+            set_pass(cb, 0, 0); \
+            BIND(pipe(ozq[q_].zp, ozq[q_].bl, ozq[q_].zt ? DS_TEST : DS_OFF, ozq[q_].bias)); \
+            DRAW(ozq[q_].i); \
+            if (ozq[q_].span) { set_pass(cb, 3, 0); BIND(pipe(ozq[q_].zp, BL_MIN, ozq[q_].zt ? DS_TEST : DS_OFF, ozq[q_].bias)); DRAW(ozq[q_].i); } \
+        } \
+        nozq = 0; pass = -1; } } while (0)
     for (int i = 0; i < nruns; i++) {
         const int dmode = runs[i].dm;
         const int tst = dmode == HW_DM_TEST || dmode == HW_DM_TW || (rtest && dmode == HW_DM_WRITE);
@@ -898,6 +964,9 @@ void hw_flush(void) {
         const int bias = wr && dmode != HW_DM_CLEAR;
         SDL_Rect sc = { runs[i].x0 * SI, runs[i].y0 * SI, (runs[i].x1 - runs[i].x0 + 1) * SI, (runs[i].y1 - runs[i].y0 + 1) * SI };
         if (sc.w <= 0 || sc.h <= 0) continue;
+        if (nozq && (sh == SH_TO || sh == SH_TOE || sh == SH_R || sh == SH_RT || sh == SH_RH || ds == DS_WRITE))
+            for (int q = nozq - 1; q >= 0; q--)
+                if (SDL_HasRectIntersection(&sc, &ozq[q].sc) && runs_overlap(i, ozq[q].i)) { OZ_FLUSH(); break; }
         OPEN(0);
         SDL_SetGPUScissor(rp, &sc);
         if (!runs[i].sub) {
@@ -929,6 +998,12 @@ void hw_flush(void) {
             const int zp = m == HW_DM_TW ? (ez ? SH_OWE : SH_OW) : (m == HW_DM_WNT && rtest) ? (rm ? SH_OMH : SH_OCH) :
                            rm ? (ez ? SH_OME : SH_OM) : ez ? SH_OCE : SH_OC;
             const int zt = m == HW_DM_TW || (rtest && (m == HW_DM_WRITE || m == HW_DM_WNT));
+            if (ozb) {
+                ozq[nozq].i = i; ozq[nozq].zp = zp; ozq[nozq].bl = m == HW_DM_TW || rm ? BL_MAX : BL_OPAQUE;
+                ozq[nozq].zt = zt; ozq[nozq].bias = bias; ozq[nozq].span = rm && gpu_room_obj_span(); ozq[nozq].sc = sc;
+                nozq++;
+                continue;
+            }
             OPEN(1);
             SDL_SetGPUScissor(rp, &sc);
             if (pass != 0) { set_pass(cb, 0, 0); pass = 0; }
@@ -941,6 +1016,8 @@ void hw_flush(void) {
             }
         }
     }
+    OZ_FLUSH();
+#undef OZ_FLUSH
 #undef OPEN
 #undef BIND
 #undef DRAW
@@ -963,6 +1040,7 @@ static void copy_piece(SDL_GPUCommandBuffer *cb, int sx, int sy, int dx, int dy,
     if (dy + h > 512) { int a = 512 - dy; copy_piece(cb, sx, sy, dx, dy, w, a); copy_piece(cb, sx, (sy + a) & 511, dx, 0, w, h - a); return; }
     const int pw = w * SI, ph = h * SI;
     if (pw <= 0 || ph <= 0) return;
+    gsdl_n_copy++;
     if (!scratch || scratch_w < pw || scratch_h < ph) {
         if (scratch) SDL_ReleaseGPUTexture(dev, scratch);
         int nw = pw > scratch_w ? pw : scratch_w, nh = ph > scratch_h ? ph : scratch_h;
@@ -1039,6 +1117,7 @@ static SDL_GPUTexture *pic(void) { return F > 1 && rt1 ? rt1 : rt; }
 /* rect x, y, w, h of the scale-S picture -> CPU (RGBA8, row pitch w * 4), resolved first; waits for the GPU.
    NULL = failed. */
 static const uint8_t *download(int x, int y, int w, int h) {
+    gsdl_n_down++;
     const Uint32 need = (Uint32)w * (Uint32)h * 4u;
     if (!down || down_size < need) {
         if (down) SDL_ReleaseGPUTransferBuffer(dev, down);

@@ -68,7 +68,11 @@ static void show_scale(int v, char *out, int n) {
     snprintf(out, n, "%dx  (%d x %d)", v, w, 240 * v);
 }
 #endif
+#ifdef __ANDROID__
+static void ap_renderfix(void) { opt.depthfix = opt.dupfix = opt.render_fixes; opt.objsort = opt.render_fixes && opt.objsort_row; }   /* Renderer Fixes, Fix model sort glitches */
+#else
 static void ap_renderfix(void) { opt.depthfix = opt.dupfix = opt.objsort = opt.render_fixes; }   /* Renderer Fixes */
+#endif
 static void ap_minorfix(void) { opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.portrait = opt.garage_opener = opt.toy_land = opt.minor_fixes; }              /* Minor Fixes */
 static void show_res(int v, char *out, int n) {
     const char *tag = v == 9 ? "4K" : v == 6 ? "1440p" : v == 4 ? "~1080p" : NULL;   /* short: must fit the value box */
@@ -149,8 +153,15 @@ static MenuItem menu_items[] = {
       "Fixes" },
     { "Perspective textures", MI_CHOICE, &opt.perspective, v_bool, 2, off_on, NULL, NULL, "video", "perspective", NULL,
       "On: textures on walls and floors stay straight (no PS1 warping on big near walls). Needs Renderer Fixes. Off: original.", T_VIDEO },
+#ifdef __ANDROID__
+    { "Renderer Fixes", MI_CHOICE, &opt.render_fixes, v_bool, 2, off_on, NULL, NULL, "video", "render_fixes", ap_renderfix,
+      "Objects stay hidden behind nearer walls; doubled faces no longer flicker (toy store stands); props right at the camera keep their faces up to the screen edge. Off: original.", T_VIDEO },
+    { "Fix model sort glitches", MI_CHOICE, &opt.objsort_row, v_bool, 2, off_on, NULL, NULL, "video", "objsort", ap_renderfix,
+      "A model's solid parts hide its parts behind them (toy store box tops). Needs Renderer Fixes. Slow on phones: expect a much lower frame rate. Off: original.", T_VIDEO },
+#else
     { "Renderer Fixes", MI_CHOICE, &opt.render_fixes, v_bool, 2, off_on, NULL, NULL, "video", "render_fixes", ap_renderfix,
       "Objects stay hidden behind nearer walls; doubled faces no longer flicker (toy store stands); a model's solid parts hide its parts behind them (toy store box tops); props right at the camera keep their faces up to the screen edge. Off: original.", T_VIDEO },
+#endif
     { "Volume", MI_CHOICE, &opt.volume, v_vol, 11, NULL, "%d%%", NULL, "audio", "volume", NULL,
       "Master volume.", T_AUDIO, "Audio" },
     { "Music", MI_CHOICE, &opt.vol_music, v_vol, 11, NULL, "%d%%", NULL, "audio", "music", NULL,

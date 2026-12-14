@@ -141,6 +141,8 @@ typedef struct {
     int depthfix;        /* 1 = hi-res depth check: world objects stay hidden behind nearer room geometry */
     int dupfix;          /* 1 = hi-res picture leaves out exact repeats of a triangle drawn earlier in the frame */
     int objsort;         /* 1 = front-facing opaque object triangles also store depth (needs depthfix), see gpu.c DM_TW */
+    int objsort_row;     /* Android only: its own row Fix model sort glitches (ini [video] objsort, default 0): objsort =
+                            render_fixes && this. On phones it costs ~250 GPU passes a frame (gpu_sdl.c oz queue) */
     int scale;           /* window scale */
     int fps_unlock;      /* unused (kept for config compatibility) */
     int fps;             /* frames shown per second (60, 120, 144, ...) */

@@ -13,6 +13,10 @@
 #include "savestate.h"
 #include "host_common.h"
 #include "plat.h"
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <unistd.h>
+#endif
 
 void rt_boot(void);
 void mods_init(const char *exe_dir, const char *ini);
@@ -1556,6 +1560,42 @@ static void menu_loop(void) {
     last_frame = SDL_GetPerformanceCounter();
 }
 
+/* Android performance hints (ADPF, Android 13+, looked up at run time): each frame reports how long the game thread
+   worked (game + show, not the pacing sleep) against the frame time, so the system clocks the CPU for it. Without
+   them the Pixel 7 Pro kept the game thread on a middle core at ~700 MHz and gameplay ran at ~17 fps. */
+#ifdef __ANDROID__
+typedef struct APerformanceHintManager APerformanceHintManager;
+typedef struct APerformanceHintSession APerformanceHintSession;
+static APerformanceHintSession *(*ph_create)(APerformanceHintManager *, const int32_t *, size_t, int64_t);
+static int (*ph_report)(APerformanceHintSession *, int64_t);
+static int (*ph_target)(APerformanceHintSession *, int64_t);
+static APerformanceHintSession *ph_sess;
+static int64_t ph_ns;
+static void perf_hint(int64_t work_ns) {
+    static int tried;
+    const int64_t target = 1000000000LL / (PRESENT_FPS > 0 ? PRESENT_FPS : 60);
+    if (!tried) {
+        tried = 1;
+        if (getenv("RUGRATS_NOHINT")) return;
+        void *h = dlopen("libandroid.so", RTLD_NOW);
+        APerformanceHintManager *(*gm)(void) = h ? (APerformanceHintManager *(*)(void))dlsym(h, "APerformanceHint_getManager") : NULL;
+        if (h) {
+            ph_create = (APerformanceHintSession *(*)(APerformanceHintManager *, const int32_t *, size_t, int64_t))dlsym(h, "APerformanceHint_createSession");
+            ph_report = (int (*)(APerformanceHintSession *, int64_t))dlsym(h, "APerformanceHint_reportActualWorkDuration");
+            ph_target = (int (*)(APerformanceHintSession *, int64_t))dlsym(h, "APerformanceHint_updateTargetWorkDuration");
+        }
+        APerformanceHintManager *m = gm && ph_create && ph_report ? gm() : NULL;
+        int32_t tid = (int32_t)gettid();
+        if (m) ph_sess = ph_create(m, &tid, 1, target);
+        ph_ns = target;
+        rt_logf("perf: Android performance hints %s\n", ph_sess ? "on" : "not available");
+    }
+    if (!ph_sess) return;
+    if (target != ph_ns && ph_target) { ph_target(ph_sess, target); ph_ns = target; }
+    if (work_ns > 0) ph_report(ph_sess, work_ns);
+}
+#endif
+
 void host_present(void) {
     pump();
     if (quit) { rt_logf("quit\n"); exit(0); }
@@ -1563,7 +1603,23 @@ void host_present(void) {
     if (quit) { rt_logf("quit\n"); exit(0); }
     int sync = want_vsync();
     if (sync != vsync_on) { SDL_SetRenderVSync(ren, sync ? 1 : 0); vsync_on = sync; }
+    /* RUGRATS_PROF=1 (debug): every 120 frames, average and worst ms of game work (guest code, software raster, since
+       the last frame ended), show (GPU draws, overlay, present: waits for the display with VSync) and pacing sleep */
+    static int prof = -1;
+    static uint64_t p_end, p_show0, p_sum[3], p_max[3];
+    static int p_n;
+    if (prof < 0) prof = getenv("RUGRATS_PROF") != NULL;
+    static uint64_t w_start;   /* this frame's work began when the last pacing sleep ended */
+    uint64_t p0 = prof ? SDL_GetTicksNS() : 0;
+    if (prof && p_end) { uint64_t d = p0 - p_end; p_sum[0] += d; if (d > p_max[0]) p_max[0] = d; }
     show();
+#ifdef __ANDROID__
+    {   /* the present may wait for the display (VSync): still counted, the hint wants the whole frame's busy time */
+        uint64_t now = SDL_GetTicksNS();
+        perf_hint(w_start ? (int64_t)(now - w_start) : 0);
+    }
+#endif
+    if (prof) { uint64_t d = SDL_GetTicksNS() - p0; p_sum[1] += d; if (d > p_max[1]) p_max[1] = d; p_show0 = SDL_GetTicksNS(); }
     update_title();
     frame_no++;
     test_t60 += 60.0 / PRESENT_FPS;
@@ -1633,6 +1689,24 @@ void host_present(void) {
         else last_frame = target;
     } else {
         last_frame = SDL_GetPerformanceCounter();
+    }
+    w_start = SDL_GetTicksNS();
+    if (prof) {
+        p_end = w_start;
+        uint64_t d = p_end - p_show0; p_sum[2] += d; if (d > p_max[2]) p_max[2] = d;
+        if (++p_n == 120) {
+            unsigned fl = 0, pa = 0, co = 0, dn = 0;
+#ifdef PLAT_SDLGPU
+            extern unsigned gsdl_n_flush, gsdl_n_pass, gsdl_n_copy, gsdl_n_down;
+            fl = gsdl_n_flush; pa = gsdl_n_pass; co = gsdl_n_copy; dn = gsdl_n_down;
+            gsdl_n_flush = gsdl_n_pass = gsdl_n_copy = gsdl_n_down = 0;
+#endif
+            rt_logf("prof: f%d game %.2f (max %.1f) show %.2f (max %.1f) wait %.2f ms, vsync %d, %d fps target; per frame "
+                    "%.1f flushes %.1f passes %.1f copies %.2f downloads\n", frame_no,
+                    p_sum[0] / 120e6, p_max[0] / 1e6, p_sum[1] / 120e6, p_max[1] / 1e6, p_sum[2] / 120e6, sync, PRESENT_FPS,
+                    fl / 120.0, pa / 120.0, co / 120.0, dn / 120.0);
+            p_n = 0; memset(p_sum, 0, sizeof p_sum); memset(p_max, 0, sizeof p_max);
+        }
     }
 }
 
