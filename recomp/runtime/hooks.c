@@ -2175,7 +2175,11 @@ static void fp_carry(void) {
      lifts toward the middle (wind-up, VM_WIND s).
    - Flight: when the toy leaves the hand its draws are moved from where the corner pose last showed it onto its
      real path over VM_FLY s (offset eased out, rotation slerped), so it leaves the view and lands on the floor
-     where the game puts it. RUGRATS_FPHELD=0 = off (the old hidden toy), RUGRATS_FPHELDLOG=1 logs. */
+     where the game puts it. RUGRATS_FPHELD=0 = off (the old hidden toy), RUGRATS_FPHELDLOG=1 logs.
+   - Flashlight (Let There Be Light, user 2026-12-13: Tommy starts the level holding it, nothing showed in first
+     person): the game draws it as part of Tommy's hand (skeleton slot 5 mesh, hidden with the limbs); the held object
+     player+0x1f0 has no draw routine (obj+0x40 = 0) but a flashlight model at +0x88, so the corner draws that
+     model with 80031b84, lens forward. Triangle there turns the light on, so no throw window for it. */
 void f_80031b84(void);
 void f_8003205c(void);
 #define VM_SX    125.0
@@ -2289,7 +2293,7 @@ static void fp_vm_tick(double dt) {
     static int tri_prev = 1;
     const int tri = !(host_pad_buttons(0) & 0x1000);
     const int st = mem_r8(RCAM_PLAYER + 0x18d);   /* Triangle throws only standing (walking: the game ignores it) */
-    if (vm_on && held && tri && !tri_prev && !vm_throw && st == 0) { vm_throw = 1; vm_throw_t = 0; if (vm_lg) rt_logf("fpheld f%u throw starts, obj %08x\n", hooks_frame(), held); }
+    if (vm_on && held && mem_r32(held + 0x40) && tri && !tri_prev && !vm_throw && st == 0) { vm_throw = 1; vm_throw_t = 0; if (vm_lg) rt_logf("fpheld f%u throw starts, obj %08x\n", hooks_frame(), held); }
     tri_prev = tri;
     if (vm_throw) {
         vm_throw_t += dt;
@@ -2324,7 +2328,7 @@ static void fp_vm_draw(uint32_t a1, uint32_t a2) {
     const uint32_t o = vm_obj;
     if (!o || !fp_run || mem_r32(RCAM_PLAYER + 0x1f0) != o || vm_draw) return;
     const uint32_t fn = mem_r32(o + 0x40), model = mem_r32(o + 0x88);
-    if ((fn != 0x80031b84u && fn != 0x8003205cu) || !model) return;
+    if ((fn != 0x80031b84u && fn != 0x8003205cu && fn != 0) || !model) return;   /* 0 = the flashlight (below) */
     double ox, oy, H, ww;
     gte_proj_params(&ox, &oy, &H, &ww);
     static double vsx = VM_SX, vsy = VM_SY, vpix = VM_PIX, vspin = VM_SPIN, vtilt = VM_TILT, vfront = VM_FRONT; static int vinit;
@@ -2349,6 +2353,7 @@ static void fp_vm_draw(uint32_t a1, uint32_t a2) {
             const int lx = hi[0] - lo[0], lz = hi[2] - lo[2];
             if (lx > lz * 13 / 10) { fr_has = 1; fr_phi = -lo[0] > hi[0] ? -90 : 90; }        /* front -x / +x */
             else if (lz > lx * 13 / 10) { fr_has = 1; fr_phi = -lo[2] > hi[2] ? 180 : 0; }   /* front -z / +z */
+            if (fn == 0 && fr_has) fr_phi += 180;   /* the flashlight: its lens end (+z) is the shorter one */
             if (vm_lg) rt_logf("fpheld model %08x x %d..%d z %d..%d front %s %.0f\n", model, lo[0], hi[0], lo[2], hi[2], fr_has ? "yes" : "no", fr_phi);
         }
     }
@@ -2390,7 +2395,7 @@ static void fp_vm_draw(uint32_t a1, uint32_t a2) {
     memcpy(save, cpu.r, sizeof save);
     cpu.r[4] = o; cpu.r[5] = a1; cpu.r[6] = a2; cpu.r[31] = 0x800323ecu;
     vm_draw = 1;
-    if (fn == 0x80031b84u) f_80031b84(); else f_8003205c();
+    if (fn == 0x8003205cu) f_8003205c(); else f_80031b84();
     vm_draw = 0;
     memcpy(cpu.r, save, sizeof save);
     cpu.hi = hi; cpu.lo = lo;
