@@ -1459,6 +1459,10 @@ void hooks_state(StateIO *s) {
     hooks_egg_state(s);
     if (st_loading(s) && !st_has(s, "hubblk_done")) hubblk_done = 0;   /* older state: show it on load */
     ST(s, hubblk_done);
+    void eggrival_state(StateIO *s);
+    st_prefix(s, "eggrival");
+    eggrival_state(s);
+    st_prefix(s, "hooks");
     void hooks_grandpa_state(StateIO *s);
     hooks_grandpa_state(s);
     void hooks_didi_state(StateIO *s);
@@ -3747,6 +3751,7 @@ int rt_hook_80072d38(void) {
 int rt_hook_80072bf0(void) {
     if (!lbl_inside) { tv_frame(); bonus_frame(); }   /* TV to Final Level, bonus entrances: once per game frame */
     if (!lbl_inside) egg_toys_frame();   /* Egg Hunt Toys */
+    if (!lbl_inside) { void eggrival_frame(void); eggrival_frame(); }   /* Angelica in Egg Hunt (eggrival.c) */
     if (!lbl_inside) { void hooks_hubblock_frame(void); hooks_hubblock_frame(); }   /* Hub World Enhancements: alphabet block */
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
     if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */
@@ -4533,6 +4538,50 @@ static void obj_lens_rescue(int nv) {
 }
 int rt_hook_800102dc(void) { static int in; if (in || !(near_pass || pair_model || obj_lens_on() || obj_trace)) return 0; near_face(f_800102dc, &in, 4); return 1; }
 int rt_hook_80010174(void) { static int in; if (in || !(near_pass || pair_model || obj_lens_on() || obj_trace)) return 0; near_face(f_80010174, &in, 3); return 1; }
+/* Angelica in Egg Hunt (eggrival.c): the egg in her hands, drawn right after her. The level's eggs (model id 0x1f0) are
+   sprites: their draw 800324a0 calls 8008afc4(+0xb0, position, &size +0xb4, &colour +0xb8, [sp+16] picture +0xac).
+   The same call with the taken egg's values (kept by eggrival.c) and her hands' position. */
+void f_8008afc4(void);
+static void er_draw(uint32_t o) {
+    int eggrival_egg(uint32_t obj, double pos[3], uint32_t spr[6]);
+    double p[3];
+    uint32_t spr[6];
+    if (vm_draw || !eggrival_egg(o, p, spr)) return;
+    uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
+    memcpy(save, cpu.r, sizeof save);
+    const uint32_t sp = cpu.r[29] = save[29] - 80;
+    for (int a = 0; a < 3; a++) mem_w32(sp + 24 + 4u * (uint32_t)a, (uint32_t)(int32_t)lround(p[a]));
+    mem_w32(sp + 36, 0);
+    for (int k = 2; k < 6; k++) mem_w32(sp + 32 + 4u * (uint32_t)k, spr[k]);   /* size at +40, colour at +44 .. +52 */
+    mem_w32(sp + 16, spr[0]);
+    cpu.r[4] = spr[1]; cpu.r[5] = sp + 24; cpu.r[6] = sp + 40; cpu.r[7] = sp + 44; cpu.r[31] = 0x8003250cu;
+    f_8008afc4();
+    memcpy(cpu.r, save, sizeof save);
+    cpu.hi = hi; cpu.lo = lo;
+}
+/* The contest's rules (eggrival.c): */
+int eggrival_contest(void); int eggrival_count(void); void eggrival_round(void);
+void f_800797ec(void);
+int rt_hook_80079670(void) { if (mem_r32(0x800C5678u) == 18) eggrival_round(); return 0; }   /* a round begins */
+int rt_hook_800797ec(void) {   /* the round is over: lost if player+425 < the goal 0x800E2744 */
+    static int in;
+    if (in || !eggrival_contest()) return 0;
+    const uint32_t goal = mem_r32(0x800E2744u);
+    const int mine = mem_r8(0x800E2B48u + 425), hers = eggrival_count();
+    mem_w32(0x800E2744u, mine > hers ? 0 : 1000);
+    in = 1; f_800797ec(); in = 0;
+    mem_w32(0x800E2744u, goal);
+    rt_logf("eggrival: round over, player %d, Angelica %d: %s\n", mine, hers, mine > hers ? "won" : "lost");
+    return 1;
+}
+int rt_hook_80090214(void) {   /* set a counter's text (a0 = text object, a1 = string): the player's eggs count up */
+    if (cpu.r[4] && cpu.r[4] == mem_r32(0x800E2B48u + 544) && eggrival_contest()) {
+        char s[8];
+        snprintf(s, sizeof s, "%d", mem_r8(0x800E2B48u + 425));
+        for (int i = 0; i < 4; i++) { mem_w8(cpu.r[5] + (uint32_t)i, (uint8_t)s[i]); if (!s[i]) break; }
+    }
+    return 0;
+}
 int rt_hook_8003205c(void) {
     static int in;
     if (!in) { void hooks_night_obj(uint32_t obj); hooks_night_obj(cpu.r[4]); }   /* "Let There Be Light" Fixes */
@@ -4562,6 +4611,7 @@ int rt_hook_8003205c(void) {
     fp_hide_mesh = fp_skip_mesh = 0; fp_body = 0;
     hooks_stu_stretch(o, 0);
     if (o == RCAM_PLAYER) fp_vm_draw(a1, a2);   /* first person: the held toy in the corner */
+    else er_draw(o);                            /* Angelica in Egg Hunt: the egg in her hands */
     return 1;
 }
 /* Object near cull in widescreen (2026-11-14, user: kitchen counter cabinet popping at the left screen edge while
@@ -6489,6 +6539,7 @@ int rt_hook_8007412c(void) {
     if (pad < 0) { const char *e = getenv("RUGRATS_CUTPAD"); pad = e ? atoi(e) != 0 : 1; }
     cut_last_vbl = hooks_frame(); cut_seen = 1;   /* cutscene_prop(): a streamed cutscene is running */
     if (inside) return 0;
+    { void eggrival_release(void); eggrival_release(); }     /* Angelica in Egg Hunt: the ending gets her as the game left her */
     { void hooks_grandpa_cut(void); hooks_grandpa_cut(); }   /* Hub World Enhancements: Grandpa's eyes open again */
     { void hubrooms_golf_cut(void); hubrooms_golf_cut(); }   /* Hub World Enhancements: golf bag on the bedside table */
     uint32_t gp = cpu.r[28];

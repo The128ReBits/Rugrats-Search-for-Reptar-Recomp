@@ -212,6 +212,7 @@ void config_load(void) {
     opt.hub_world = ini_int("game", "hub_world", 1) != 0;
     opt.cookie_fixes = ini_int("game", "cookie_fixes", 1) != 0;
     opt.egg_fixes = ini_int("game", "egg_fixes", 1) != 0;
+    opt.egg_angelica = ini_int("game", "egg_angelica", 1) != 0;
     opt.golf_fixes = ini_int("game", "golf_fixes", 1) != 0;
     /* Minor Fixes (2026-12-02): Character Turning + Armchair Cushion; an ini from before has the two old keys */
     opt.minor_fixes = ini_int("game", "minor_fixes",

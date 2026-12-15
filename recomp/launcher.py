@@ -253,6 +253,9 @@ SETTINGS = [
      "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, and "
      "the toys that can be picked up in the house (and the alphabet block) can be picked up too. "
      "Applies when Egg Hunt starts. Original: as on the disc."),
+    ("Enhancements", "Angelica in Egg Hunt", "game", "egg_angelica", 1, BOOL, OFF_ON,
+     "On: Egg Hunt is a contest. Angelica runs around the house and takes eggs too; her count is at the top right. The round "
+     "ends when all eggs are taken or the time is up, and you win if you have more than she has. Off: original, find all 35."),
     ("Enhancements", "Minigolf Fixes", "game", "golf_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group cheers); "
      "Cross jumps in the golf holes when standing or walking (not while lining up, hitting, or the ball is rolling). "

@@ -1461,6 +1461,22 @@ stick and bone (678 679 680; Egg Hunt's glass doors stay shut, so these can't be
 them up and puts them down as in the house. Nothing else about them changes. Debug:
 `RUGRATS_EGGTOYSLOG=1`.
 
+Angelica in Egg Hunt (Enhancements page, ini `[game] egg_angelica`: 1 On = default, 0 Off = original;
+`RUGRATS_EGGANGELICA=0/1`; `runtime/eggrival.c`). The stage is about beating her, but on the disc she is only in its
+cutscenes and the goal is to find all 35 eggs in 170 s. On: a real contest. She runs around the ground floor, bends down
+and takes the eggs. Two counters count up from 0: yours top left, hers top right. The round ends when every egg is taken
+or the time is up; you win with more eggs than she has (a tie is lost). Six of the 66 possible egg places are on high
+furniture and only you can get those (and the gold bonus egg). She needs about 5 s an egg (`ER_REST` = her pause after each
+one). She has no collision; with the player in front of her she stops, takes another way, and after 2 seconds walks on.
+Switched off in a round where she already has eggs, the contest goes on until that round ends.
+How: the level keeps her cutscene object (script id 0x258) parked in room 255; each gameplay frame it is placed and posed, and
+put back exactly as it was before a cutscene starts. Egg Hunt has no walking animations for her, so they are read from the
+player's own disc (her level, db 5: DB05ANM / FRM / ROT.BIN; format in the file's header comment). She takes an egg through
+the game's pickup routine `800514b0` with the item type blanked, so nothing is counted for the player. Her counter is built
+with the game's HUD calls. The end check `800797ec` compares your count with the goal at 0x800E2744; the goal is swapped for
+that one call. Route: 60 places to stand at an egg and 25 way points in `er_node[]`. Tests: `RUGRATS_EGGANGLOG=1` logs,
+`RUGRATS_EGGANGSTART=<n>` starts her at egg place n.
+
 Final Level Behavior (Enhancements page, ini `[game] final_level`: 1 Enhanced = default, 0 Default = original;
 `RUGRATS_FINALLEVEL`). Enhanced = four parts, all on or all off: (1) stay in the level after the last piece, (2) a
 "Final level unlocked!" screen, (3) the hub TV as the final-level entrance, (4) progress kept after the credits.

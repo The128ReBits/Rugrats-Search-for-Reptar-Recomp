@@ -228,6 +228,9 @@ static MenuItem menu_items[] = {
     { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
       "Fixed: the bulbs over the bathroom mirror get their texture (no green squares) and the living-room toys "
       "and alphabet block can be picked up as in the house. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
+    { "Angelica in Egg Hunt", MI_CHOICE, &opt.egg_angelica, v_bool, 2, off_on, NULL, NULL, "game", "egg_angelica", NULL,
+      "On: Egg Hunt is a contest. Angelica runs around and takes eggs too (her count: top right). When all are "
+      "gone or time is up, you win with more eggs than she has. Off: original, find all 35.", T_ENH },
     { "Minigolf Fixes", MI_CHOICE, &opt.golf_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "golf_fixes", NULL,
       "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group "
       "cheers); Cross jumps in the golf holes when standing or walking (not while lining up, hitting, or the ball is "
