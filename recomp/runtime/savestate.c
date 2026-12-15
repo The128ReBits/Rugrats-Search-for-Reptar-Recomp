@@ -322,6 +322,8 @@ static void state_export(void) {
     FILE *f;
     snprintf(p, sizeof p, "%s" PLAT_SEP "ram.bin", dir);
     if ((f = fopen(p, "wb"))) { fwrite(ram, 1, 0x200000, f); fclose(f); }
+    snprintf(p, sizeof p, "%s" PLAT_SEP "ram_full.bin", dir);   /* the port's whole 8 MB (heap extensions above 2 MB) */
+    if ((f = fopen(p, "wb"))) { fwrite(ram, 1, sizeof ram, f); fclose(f); }
     snprintf(p, sizeof p, "%s" PLAT_SEP "scratch.bin", dir);
     if ((f = fopen(p, "wb"))) { fwrite(scratch, 1, sizeof scratch, f); fclose(f); }
     snprintf(p, sizeof p, "%s" PLAT_SEP "vram.bin", dir);

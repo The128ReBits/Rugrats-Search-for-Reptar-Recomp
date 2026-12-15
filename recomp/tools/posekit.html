@@ -68,6 +68,21 @@
     <div class="row"><label style="min-width:0" title="Every change is written to the saved file at once. Save it as posekit.pose.json in the game's folder and the running game shows it within a second."><input type="checkbox" id="live"> Live: write every change to the file</label></div>
     <div class="hint" id="fileInfo">No characters loaded.</div>
 
+    <h3>Level</h3>
+    <div class="row">
+      <label style="min-width:0"><input type="checkbox" id="lvShow" checked> Level</label>
+      <label style="min-width:0"><input type="checkbox" id="lvProps" checked> Props</label>
+      <label style="min-width:0" title="Draw walls and ceilings from behind too (the game doesn't)"><input type="checkbox" id="lvBack"> Back faces</label>
+    </div>
+    <div class="row">
+      <button id="lvAerial" title="Look straight down on the whole level">Aerial view</button>
+      <button id="lvAerialSel" title="Look straight down on the selected actor">Above actor</button>
+    </div>
+    <div class="slider" style="grid-template-columns: 70px 1fr 58px" title="Hide everything higher than this (game y: smaller = higher). Use it to look into a floor from above.">
+      <label style="min-width:0">Cut above</label><input type="range" id="lvCut"><input type="number" id="lvCutN">
+    </div>
+    <div class="hint">Shift+click the level to put the selected actor there.</div>
+
     <h3>Actors in this scene</h3>
     <div class="row">
       <select id="addChar"></select>
@@ -187,7 +202,8 @@ const texCache = new Map();
 
 // ---------------------------------------------------------------- three.js scene
 const view = $('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+renderer.localClippingEnabled = true;
 renderer.setPixelRatio(window.devicePixelRatio);
 view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -598,6 +614,91 @@ $('bar').addEventListener('pointerdown', e => {
 });
 new ResizeObserver(drawBar).observe($('bar'));
 
+// ---------------------------------------------------------------- level (rooms + props, from the export's "level" / "props")
+let levelGroup = null, propGroup = null, levelMeshes = [], levelBox = null;
+const cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e9);   // keeps display y <= constant
+const levelMats = [];
+function levelMaterial(tex) {
+  const m = new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, alphaTest: 0.5, clippingPlanes: [cutPlane],
+    side: $('lvBack').checked ? THREE.DoubleSide : THREE.FrontSide });
+  levelMats.push(m);
+  return m;
+}
+const lit = c => Math.pow(c / 128, 2.2);   // the PS1 multiplies the texel by c/128 in screen colour space
+function buildLevel() {
+  if (levelGroup) { world.remove(levelGroup); world.remove(propGroup); }
+  levelGroup = propGroup = null; levelMeshes = []; levelMats.length = 0; levelBox = null;
+  const L = data.level;
+  if (!L) { $('lvShow').disabled = true; return; }
+  levelGroup = new THREE.Group();
+  const groups = new Map();   // texture entry key -> arrays
+  for (const room of L.rooms) {
+    const V = room.v, C = room.c, o = room.o;
+    for (const f of room.f) {
+      const n = f.length - 1, t = L.tex[f[n]], key = t[0] + ':' + t[1];
+      if (!groups.has(key)) groups.set(key, { t, pos: [], uv: [], col: [] });
+      const G = groups.get(key);
+      for (const k of n === 4 ? [0, 2, 1, 1, 2, 3] : [0, 2, 1]) {   // the game's faces wind the other way round
+        const vi = f[k];
+        G.pos.push(V[vi * 3] + o[0], V[vi * 3 + 1] + o[1], V[vi * 3 + 2] + o[2]);
+        G.uv.push((t[2 + k * 2] + 0.5) / 256, (t[3 + k * 2] + 0.5) / 256);
+        G.col.push(lit(C[vi * 3]), lit(C[vi * 3 + 1]), lit(C[vi * 3 + 2]));
+      }
+    }
+  }
+  const box = new THREE.Box3();
+  for (const G of groups.values()) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(G.pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(G.uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(G.col, 3));
+    geo.computeBoundingBox(); box.union(geo.boundingBox);
+    const m = new THREE.Mesh(geo, levelMaterial(texture(G.t[0], G.t[1])));
+    m.userData.level = true;
+    levelGroup.add(m); levelMeshes.push(m);
+  }
+  levelBox = box;   // game coordinates
+  world.add(levelGroup);
+  propGroup = new THREE.Group();
+  for (const p of data.props || []) {
+    const m = buildMesh(p.mesh);
+    // the object's matrix (obj+4) is stored transposed: world = M^T v + position
+    const M = p.m.map(v => v / 4096);
+    m.matrixAutoUpdate = false;
+    m.matrix.set(M[0], M[3], M[6], p.pos[0], M[1], M[4], M[7], p.pos[1], M[2], M[5], M[8], p.pos[2], 0, 0, 0, 1);
+    m.material = m.material.map(x => { const c = x.clone(); c.clippingPlanes = [cutPlane]; return c; });
+    m.userData.level = true;
+    propGroup.add(m); levelMeshes.push(m);
+  }
+  world.add(propGroup);
+  const lo = Math.floor(box.min.y), hi = Math.ceil(box.max.y);
+  for (const id of ['lvCut', 'lvCutN']) { $(id).min = lo; $(id).max = hi; $(id).step = 64; $(id).value = lo; }
+  setCut(lo);
+  applyLevelVis();
+}
+function setCut(y) { cutPlane.constant = -y + 1; $('lvCut').value = y; $('lvCutN').value = y; }   // keep game y >= cut
+function applyLevelVis() {
+  if (!levelGroup) return;
+  levelGroup.visible = $('lvShow').checked; propGroup.visible = $('lvShow').checked && $('lvProps').checked;
+}
+$('lvShow').onchange = applyLevelVis; $('lvProps').onchange = applyLevelVis;
+$('lvBack').onchange = () => { for (const m of levelMats) { m.side = $('lvBack').checked ? THREE.DoubleSide : THREE.FrontSide; m.needsUpdate = true; } };
+$('lvCut').oninput = () => setCut(+$('lvCut').value);
+$('lvCutN').onchange = () => setCut(+$('lvCutN').value);
+function lookDown(cx, cz, ySurface, extent) {   // game coordinates
+  const d = extent / 2 / Math.tan(camera.fov * Math.PI / 360) * 1.1;
+  orbit.target.set(cx, -ySurface, -cz);
+  camera.position.set(cx, -ySurface + d, -cz + d * 0.001);
+  camera.up.set(0, 1, 0);
+  grid.position.set(Math.round(cx / 500) * 500, -ySurface, Math.round(-cz / 500) * 500);
+}
+$('lvAerial').onclick = () => {
+  if (!levelBox) return;
+  const c = levelBox.getCenter(new THREE.Vector3()), sz = levelBox.getSize(new THREE.Vector3());
+  lookDown(c.x, c.z, levelBox.max.y, Math.max(sz.x, sz.z * camera.aspect) * Math.max(1, 1 / camera.aspect));
+};
+$('lvAerialSel').onclick = () => { if (sel) lookDown(sel.pos[0], sel.pos[2], sel.pos[1], 6000); };
+
 // ---------------------------------------------------------------- picking
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
 let downAt = null;
@@ -607,6 +708,18 @@ renderer.domElement.addEventListener('pointerup', e => {
   const r = renderer.domElement.getBoundingClientRect();
   mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
   ray.setFromCamera(mouse, camera);
+  if (e.shiftKey && sel && levelMeshes.length) {   // put the selected actor on the clicked spot
+    const h = ray.intersectObjects(levelMeshes.filter(m => m.parent.visible), false)[0];
+    if (h) {
+      pushUndo();
+      const p = world.worldToLocal(h.point.clone());
+      sel.pos = [Math.round(p.x), Math.round(p.y), Math.round(p.z)];
+      placeGroup(sel);
+      if (autoKey) setKey(sel); else for (const k of sel.keys) k.pos = sel.pos.slice();
+      refreshActorPanel(); refreshActors(); drawBar(); saveLocal();
+    }
+    return;
+  }
   const hit = ray.intersectObjects(actors.flatMap(a => a.meshes), false)[0];
   if (!hit) return;
   let { actor, slot } = hit.object.userData;
@@ -627,6 +740,8 @@ function loadChars(json) {
   $('addChar').innerHTML = data.characters.map((c, i) => `<option value="${i}">${c.name}</option>`).join('');
   $('fileInfo').textContent = `Level db ${data.db}: ${data.characters.length} characters.`;
   $('drop').style.display = 'none';
+  buildLevel();
+  if (levelBox) $('lvAerial').click();
   const pending = localProject();
   if (pending && pending.db === data.db && confirm('Restore the last session\'s scene (' + pending.actors.length + ' actors)?')) openProject(pending);
   refreshActors(); refreshActorPanel(); refreshBones(); refreshBonePanel(true); drawBar();
@@ -634,6 +749,16 @@ function loadChars(json) {
 function addActor(ci) {
   pushUndo();
   const a = makeActor(ci);
+  if (levelMeshes.length && levelGroup.visible && !(data.characters[ci].room < 255)) {   // parked off the map: put it where the view looks
+    ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const h = ray.intersectObjects(levelMeshes.filter(m => m.parent.visible), false)[0];
+    if (h) {
+      const p = world.worldToLocal(h.point.clone());
+      a.pos = [Math.round(p.x), Math.round(p.y), Math.round(p.z)];
+      for (const k of a.keys) k.pos = a.pos.slice();
+      placeGroup(a);
+    }
+  }
   if (actors.some(b => b.name === a.name)) a.name += ' ' + (actors.filter(b => b.char === ci).length + 1);
   actors.push(a);
   selectActor(a);

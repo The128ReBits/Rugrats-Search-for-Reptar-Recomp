@@ -64,13 +64,16 @@ class Ram:
     def __init__(self, data):
         self.d = data
 
-    def u32(self, a): return struct.unpack_from("<I", self.d, a & 0x1FFFFF)[0]
-    def s32(self, a): return struct.unpack_from("<i", self.d, a & 0x1FFFFF)[0]
-    def s16(self, a): return struct.unpack_from("<h", self.d, a & 0x1FFFFF)[0]
-    def u16(self, a): return struct.unpack_from("<H", self.d, a & 0x1FFFFF)[0]
-    def u8(self, a): return self.d[a & 0x1FFFFF]
+    def u32(self, a): return struct.unpack_from("<I", self.d, a & self.m)[0]
+    def s32(self, a): return struct.unpack_from("<i", self.d, a & self.m)[0]
+    def s16(self, a): return struct.unpack_from("<h", self.d, a & self.m)[0]
+    def u16(self, a): return struct.unpack_from("<H", self.d, a & self.m)[0]
+    def u8(self, a): return self.d[a & self.m]
 
-    def ok(self, a): return 0x80000000 <= a < 0x80200000
+    @property
+    def m(self): return len(self.d) - 1   # 2 MB, or the port's 8 MB (ram_full.bin: heap extensions above 2 MB)
+
+    def ok(self, a): return 0x80000000 <= a < 0x80000000 + len(self.d)
 
 
 def mesh(r, m):
@@ -199,8 +202,106 @@ def cutscene_poses(step=45):
     return out
 
 
+def level(r):
+    """The level as loaded (LEVELnn.BIN in RAM, so the hub's added rooms are in it): room table *0x800C4A8C
+    (count *0x800C4A9C), 112-byte records (+0 origin x y z = the room's centre; vertices are relative to it), then a
+    byte per room (+ that many extra bytes), 4-aligned (always at least 1 byte of padding), a u32 blob length per
+    room, the blobs, and the texture table {u32 count, 12-byte entries: u0 v0 clut u1 v1 tpage u2 v2 u3 v3}.
+    Blob: u32 sections, u32 size each; section = 28-byte header (+20 vertex count, +24 face list offset), 12-byte
+    vertices {s16 x y z, u16 0, u8 r g b (light, 128 = 1.0), u8}, face groups {u16 type 97 quad / 96 tri, u16 count}
+    + count x {4 vertex index bytes, u32 texture index}, type 0xff ends. -> (rooms, textures) or None."""
+    tbl, nr = r.u32(0x800C4A8C), r.u32(0x800C4A9C)
+    if not r.ok(tbl) or not 1 <= nr <= 128:
+        return None
+    e0 = tbl + 112 * nr
+    e1 = e0 + nr + sum(r.u8(e0 + i) for i in range(nr))
+    for x in [e1 + 4 - (e1 % 4)] + list(range((e0 + nr + 3) & ~3, e0 + nr + 260, 4)):
+        lens = [r.u32(x + 4 * i) for i in range(nr)]
+        if any(n_ > 0x100000 for n_ in lens):
+            continue
+        b = x + 4 * nr + sum(lens)
+        nt = r.u32(b)
+        if 1 <= nt <= 16384 and r.ok(b + 4 + 12 * nt):
+            break
+    else:
+        return None
+    tex = []
+    for i in range(nt):
+        e = b + 4 + 12 * i
+        tex.append([r.u16(e + 6), r.u16(e + 2), r.u8(e), r.u8(e + 1), r.u8(e + 4), r.u8(e + 5), r.u8(e + 8), r.u8(e + 9),
+                    r.u8(e + 10), r.u8(e + 11)])
+    rooms, p = [], x + 4 * nr
+    for i in range(nr):
+        rec = tbl + 112 * i
+        room = {"o": [r.s32(rec), r.s32(rec + 4), r.s32(rec + 8)], "v": [], "c": [], "f": []}
+        blob, end = p, p + lens[i]
+        p = end
+        ns = r.u32(blob)
+        if ns > 64:
+            rooms.append(room)
+            continue
+        q = blob + 4 + 4 * ns
+        for k in range(ns):
+            size = r.u32(blob + 4 + 4 * k)
+            nv, fo = r.u32(q + 20), r.u32(q + 24)
+            if q + size > end or nv > 4096 or fo != 28 + 12 * nv:
+                q += size
+                continue
+            base = len(room["v"]) // 3
+            for v in range(nv):
+                a = q + 28 + 12 * v
+                room["v"] += [r.s16(a), r.s16(a + 2), r.s16(a + 4)]
+                room["c"] += [r.u8(a + 8), r.u8(a + 9), r.u8(a + 10)]
+            g = q + fo
+            while g + 4 <= q + size:
+                t, c = r.u16(g), r.u16(g + 2)
+                if t not in (96, 97):
+                    break
+                n_ = 4 if t == 97 else 3
+                for j in range(c):
+                    fa = g + 4 + 8 * j
+                    idx = [r.u8(fa + m) for m in range(n_)]
+                    ti = r.u32(fa + 4)
+                    if max(idx) < nv and ti < nt:
+                        room["f"].append([base + m for m in idx] + [ti])
+                g += 4 + 8 * c
+            q += size
+        rooms.append(room)
+    return rooms, tex
+
+
+def props(r, mesh_ix, meshes):
+    """Objects in the rooms' prop lists (room record +0x48: nodes {+4 next, +8 object}) that have a model
+    (obj+0x88): position obj+0x18, rotation matrix obj+4 (3 x 3, 4096 = 1, stored transposed: world = M^T v, as the
+    joint records; hooks.c fp toy notes), model id obj+150."""
+    tbl, nr = r.u32(0x800C4A8C), r.u32(0x800C4A9C)
+    out, seen = [], set()
+    for ri in range(nr if r.ok(tbl) and nr <= 128 else 0):
+        nd, g = r.u32(tbl + 112 * ri + 0x48), 0
+        while nd and r.ok(nd) and g < 1024:
+            o, nd, g = r.u32(nd + 8), r.u32(nd + 4), g + 1
+            if not r.ok(o) or o in seen or r.u8(o + 0xA6) == 1:
+                continue
+            seen.add(o)
+            m = r.u32(o + 0x88)
+            if not r.ok(m):
+                continue
+            if m not in mesh_ix:
+                me = mesh(r, m)
+                mesh_ix[m] = len(meshes) if me and me["f"] else -1
+                if mesh_ix[m] >= 0:
+                    meshes.append(me)
+            if mesh_ix[m] < 0:
+                continue
+            out.append({"mesh": mesh_ix[m], "room": ri, "model": r.u16(o + 150),
+                        "pos": [r.s32(o + 0x18 + 4 * k) for k in range(3)],
+                        "m": [r.s16(o + 4 + 2 * k) for k in range(9)]})
+    return out
+
+
 def export(dump, out):
-    r = Ram(open(os.path.join(dump, "ram.bin"), "rb").read())
+    full = os.path.join(dump, "ram_full.bin")
+    r = Ram(open(full if os.path.isfile(full) else os.path.join(dump, "ram.bin"), "rb").read())
     regs = [int(x, 16) for x in open(os.path.join(dump, "regs.txt")).read().split()]
     gp = regs[1 + 28]
     db = r.u32(0x800C5678)
@@ -244,13 +345,20 @@ def export(dump, out):
         if c["name"].startswith("character") and c["skeleton"] in SKEL_NAMES:
             c["name"] = SKEL_NAMES[c["skeleton"]]
     vram = open(os.path.join(dump, "vram.bin"), "rb").read()
+    lv = level(r)
+    pr = props(r, mesh_ix, meshes)
     poses = cutscene_poses()
     doc = {"posekit": 1, "db": db, "characters": chars, "meshes": meshes, "poses": poses,
+           "level": {"rooms": lv[0], "tex": lv[1]} if lv else None, "props": pr,
            "vram": base64.b64encode(vram).decode("ascii")}
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w") as f:
         json.dump(doc, f, separators=(",", ":"))
     print("db %d: %d characters, %d meshes, %d cutscene poses -> %s" % (db, len(chars), len(meshes), len(poses), out))
+    if lv:
+        print("  level: %d rooms, %d faces, %d textures, %d props" % (len(lv[0]), sum(len(x["f"]) for x in lv[0]), len(lv[1]), len(pr)))
+    else:
+        print("  level: not found in RAM")
     for c in chars:
         print("  id %-3x %-14s skeleton %-3d room %-3d at %s, %d parts" % (c["id"], c["name"], c["skeleton"], c["room"],
                                                                          c["pos"], len(c["parts"])))

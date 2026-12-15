@@ -229,6 +229,8 @@ recorded.
 
 Two parts: `recomp/tools/posekit.py` exports a level's characters (models, textures, current poses, plus about 2,900
 poses from the cutscenes on your disc), and `recomp/tools/posekit.html` is the editor. The game plays what you save.
+The editor also shows the level (rooms and props read from the same save, so the hub's added rooms are in it), with an
+aerial view, a height cut for the house's two floors, and Shift+click to place a character.
 The editor's own instructions: [tools/POSEKIT.md](tools/POSEKIT.md).
 
 1. Export, from a save state of the level (the hub, db 1, for the backyard):
