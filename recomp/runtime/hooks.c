@@ -3884,6 +3884,20 @@ static int prop_still(uint32_t obj) {
     if (t[i].n < ACTOR_STILL) t[i].n++;
     return t[i].n >= ACTOR_STILL;
 }
+/* Flashlight in Tommy's hand (Let There Be Light, 2026-12-15, user: slivers of the barrel were missing and his diaper
+   showed through). Nothing was missing: the flashlight is part of the hand mesh (skeleton slot 5), and the game sorts
+   each face by its average depth, so a diaper face could be drawn over a long barrel face that is nearer at that
+   spot. The same-model sort fix did not apply, each body part being its own model. While he holds it, his parts share
+   the model id OID_FLASH (gte.c never hashes to it), with the usual object gap.
+   (Only the hand and the hips was tried: his belly still cut into the barrel.) RUGRATS_FLASHSORT=0 = off. */
+static int flash_sort(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_FLASHSORT"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || mem_r32(0x800C5678u) != 12) return 0;
+    const uint32_t held = mem_r32(RCAM_PLAYER + 0x1f0);
+    if (held >> 24 != 0x80 || mem_r32(held + 0x40) || !mem_r32(held + 0x88)) return 0;   /* no draw routine = the flashlight */
+    return 1;
+}
 static int dcls_run(void (*fn)(void), int *inside, int cls) {
     if (*inside || !opt.depthfix) return 0;
     int prev = gte_dcls;
@@ -3907,6 +3921,7 @@ static int dcls_run(void (*fn)(void), int *inside, int cls) {
         { int hooks_posed_obj(uint32_t obj);
           const int pk = m && !actor && cpu.r[31] == ACTOR_LIST_RA ? hooks_posed_obj(cpu.r[4]) : 0;
           gte_oid_fixed = pk ? 4092u + (unsigned)pk : 0;   /* 4093..4095: gpu.c gives them their own small gap */
+          if (m && cpu.r[4] == RCAM_PLAYER && flash_sort()) gte_oid_fixed = OID_FLASH;
           /* and they are characters: still props (Stu's crate) drawn after them are hidden behind their pixels, as
              behind the player (2026-11-28, user: the crate showed through Stu's back and seat from a close camera
              behind him; the game's sort drew the crate top after him). RUGRATS_POSEDACTOR=0 = off. */

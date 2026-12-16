@@ -473,6 +473,9 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   draw `ps_ow`, blend MAX); room runs use `ps_rt` / `ps_rh` / `ps_r` (skip those object pixels; near limit in vertex
   flags bits 16-28) and an oz mark draw (`ps_om` / `ps_omh`, blend MAX; with the span rule a second one, MIN, pass 3), fill runs get an oz
   clear draw (`ps_oc`; room runs too with `RUGRATS_ROOMOBJ=0`). GP0 log: `depth test+store`.
+  **Flashlight in Tommy's hand** (Let There Be Light, `RUGRATS_FLASHSORT=0` = off): the flashlight is part of his hand, a
+  separate model from his body, and the game's average-depth order could draw his diaper over the barrel. While he
+  holds it all his parts count as one model (`flash_sort` in hooks.c), so the nearer face stays on top.
 - **Sub-pixel 3D** (`subpixel` in `[video]`: 0 Off, 1 Near only = default, 2 On; F1 row "Sub-pixel 3D").
   Near only skips vertices deeper than SZ 16000 (`RUGRATS_SUBPXZ=<SZ>` changes the limit): separate meshes that
   meet in the distance can be up to a pixel apart, which the PS1's whole-pixel snap hides but exact positions show as

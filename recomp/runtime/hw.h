@@ -73,6 +73,7 @@ void gpu_glass_flush(void);                            /* draws the held-back gl
 #define OID_MASK 0x1FFFu                               /* the part stored with object depth and compared */
 int gpu_propsort(void);                                /* still props hide each other's faces behind them (gpu.c) */
 extern unsigned gte_oid_bits;                          /* OID_ACTOR / OID_STATIC of the object being drawn (hooks.c) */
+#define OID_FLASH 4090u                                /* reserved model id: Tommy holding the flashlight (hooks.c flash_sort) */
 extern unsigned gte_oid_fixed;                         /* != 0: model id for every point of the object being drawn (hooks.c, posed parents) */
 int subpx_oid(uint32_t sxy);                           /* model id of the object point(s) on that pixel, 0 = none / mixed */
 extern uint16_t vram[512 * 1024];
