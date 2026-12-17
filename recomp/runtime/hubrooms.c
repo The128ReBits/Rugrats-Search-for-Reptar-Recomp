@@ -125,6 +125,41 @@ static uint32_t golfmoved, chest;   /* build(): golf bag records moved into the 
    db 16 has the house's default start (5775,779,19403: the game never sends it there), golf holes 23..31 the spot in
    front of the golf bag's old corner (26808,779,-8518). With the toy chest / the bag moved they get spots in front
    of them (Tommy's room floor y -5365 as db 12's; the front room by the closet door). Option off: the exe's own. */
+/* Angelica's cookie box (2026-12-17, user; hooks.c pa_angel sits her under the backyard tree eating from it): the green
+   COOKIES box she holds in Cookie Race, object 442 (bank 760, already in the hub's bank: the hub spawns 442 upstairs as
+   the Cookie Race entrance). One more spawn record, no entrance fields (+46 / +66 0). Model 398 wide, 559 tall (y -339
+   top .. 220), 207 deep (z -76 front .. 131). Standing, it came up to her shoulders, so it lies on its back between
+   her legs (label up, its open top end toward her, 2026-12-17 user: first had it facing away): turned -90 degrees
+   about its x, then about y so the open end faces her (she faces 40 degrees from +x toward +z). Lying, it spans
+   y -76..131: origin 131 over the floor (1393). Its open end is 400 ahead of her hip (origin 739 ahead): her skirt
+   reaches 385 forward at hip height and the box is taller than her hip, so any nearer and it cuts into her; her
+   shoes end to either side of the open end (scratch clip.py checked every munch pose and the reach).
+   hubrooms_tree_box_frame keeps its pick-up bit clear (442's object record has it: Angelica carries it in Cookie
+   Race). RUGRATS_TREEBOX=x,y,z,qx,qy,qz,qw (4.12) moves / turns it (tests; applies when the house loads). */
+#define TREE_BOX_OBJ 442
+static int32_t tree_box[7] = { 29054, 1262, 43722, -2625, 1224, 1224, 2625 };
+static void tree_box_cfg(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    const char *e = getenv("RUGRATS_TREEBOX");
+    if (e) sscanf(e, "%d,%d,%d,%d,%d,%d,%d", &tree_box[0], &tree_box[1], &tree_box[2], &tree_box[3], &tree_box[4],
+                  &tree_box[5], &tree_box[6]);
+}
+int hubrooms_on(void);
+void hubrooms_tree_box_frame(void) {   /* hooks_didi_frame, house gameplay */
+    if (!hubrooms_on()) return;
+    tree_box_cfg();
+    int g = 0;
+    for (uint32_t n = mem_r32(0x800C4C24u); n && g < 512; n = mem_r32(n + 4), g++) {   /* every object */
+        const uint32_t o = mem_r32(n + 8);
+        if (!o || mem_r16(o + 150) != TREE_BOX_OBJ || (int32_t)mem_r32(o + 24) != tree_box[0] ||
+            (int32_t)mem_r32(o + 32) != tree_box[2]) continue;
+        if (mem_r32(o) & 0x10000u) mem_w32(o, mem_r32(o) & ~0x10000u);
+        if (mem_r32(o + 84)) mem_w32(o + 84, 0);
+        return;
+    }
+}
 #define RET_TAB    0x800B8718u
 static const int32_t ret_chest[3] = { 39700, -5365, 11900 }, ret_golf[3] = { 28200, 779, -6144 };
 #define GOLF_OBJ   399
@@ -981,6 +1016,15 @@ static int build(void) {
             const int32_t v[5] = { 1, 169, 46617, -2108, 10115 };
             memcpy(r, v, 20);
             wr32(r + 36, 4096);
+            put(&lp, r, 96); cnt++; added++;
+        }
+        {   /* Angelica's cookie box under the backyard tree (see tree_box) */
+            tree_box_cfg();
+            uint8_t r[96];
+            memset(r, 0, sizeof r);
+            int32_t v[5] = { 1, TREE_BOX_OBJ, tree_box[0], tree_box[1], tree_box[2] };
+            memcpy(r, v, 20);
+            for (int k = 0; k < 4; k++) wr32(r + 24 + 4 * k, (uint32_t)tree_box[3 + k]);
             put(&lp, r, 96); cnt++; added++;
         }
         if (closet && golfmoved == 1) {   /* the lampless bedside table where the golf bag stood (see TABLE_OBJ) */

@@ -1314,7 +1314,7 @@ the game's `80075304(13, 1)` once per visit; a streamed cutscene puts the open f
 made in the house by an older build) the shut frame is read from the disc's `GREYES.TIM` and written to VRAM directly. Debug: `RUGRATS_GRANDPALOG=1`; `RUGRATS_OBJLIST=<vblank>[,...]` (one value < 100 = every n*100
 vblanks) logs every object in the room lists and the id table cutscenes use.
 
-DiDi at the sink, Stu at the computer (same option; hooks.c "Posed parents", `hooks_didi_frame`): DiDi (character
+DiDi at the sink, Stu at the computer (same option; hub_actors.h "Posed parents", `hooks_didi_frame`): DiDi (character
 id 0x10) and Stu (0xf) are parked out of sight by the front door like Grandpa. In house gameplay DiDi stands at the
 kitchen sink washing up and Stu sits on a basement crate typing at the computer: both use their standing idle (111
 poses) read once from `CINEPAK4.BIN` on the player's disc (streamed cutscene files interleave 4 streams; each data
@@ -1336,6 +1336,40 @@ per part in the model draw hook `80010000`) are hidden behind his body (id 4093)
 skips drawing those parts. Debug per character (prefix `DIDI` /
 `STU`): `RUGRATS_<p>=0/1`, `<p>LOG`, `<p>POS=x,y,z[,yaw]`, `<p>ROT=bone:ax,ay,az[:amx,amy,amz[:phase]];...` (replaces
 the pose), `<p>HZ`, `<p>CLIP`, `<p>ID`; `RUGRATS_OBJMOVE=<hex obj>,x,y,z` (header comment in hooks.c).
+
+Angelica under the backyard tree (same option; hub_actors.h `pa_angel`, hubrooms.c `tree_box`): Angelica (0x258) is parked
+by the front door in the house too. In house gameplay she sits on the lawn with her back against the big tree, in
+the notch of its foot that faces the yard, legs out and apart, the green COOKIES box she carries in Cookie Race
+just past her feet (object 442, lying on its back with its open end toward her, far enough out that only her hands
+go into it: one more spawn record, so it appears when the house loads; its
+pick-up bit is kept clear). Her arms and head play the cookie-eating shot of a Cookie Race cutscene, read from
+`CINEPAKE.BIN` on the player's disc (stream 0, packets 63..91, at the cutscene's own 18.75 per second), twice
+forwards and back, then she leans in and dips both hands into the box (1.6 s) and starts again. Cutscenes only move
+upper bodies, so the seat (thighs forward and apart) is added per bone, as for Stu. She shares DiDi's draw id.
+Debug: prefix `ANGEL` as above, plus `RUGRATS_ANGELREACH=<ROT syntax>` (the reach pose), `RUGRATS_ANGELCYC=<munch
+passes>,<reach s>,<poses/s>` (1000 = hold the reach), `RUGRATS_TREEBOX=x,y,z,qx,qy,qz,qw` (the box's spawn record).
+
+Phil and Lil in the sandbox (same option; hub_actors.h `pa_phil` / `pa_lil` / `twin_bucket`): the twins (0x261 / 0x260,
+parked by the front door too) sit in the backyard sandbox facing each other, Phil on the +x side, Lil on the -x side,
+with the yard's yellow toy bucket (object 1152, moved from the lawn beside the sandbox; its pick-up bit is kept
+clear) between their feet. The seat is the Circus Angelicus cutscene's (`CINEPAKA.BIN`, stream 1, packets 70..180,
+where both sit on the floor); their arms play a key track on top: one hand down into the sand at that side, up over
+the rim, a dip into the bucket, back, then the other hand. They keep out of step: own cycle lengths (7.0 / 7.9 s),
+every pass its own speed, pause and reach, and a slow head sway. The bucket moves at once, also in old states.
+Debug: prefixes `PHIL` / `LIL` as above, plus `RUGRATS_<p>KEYS=cycle,phase|t:<ROT syntax>|t:...` (replaces the key
+track; `|` between keys), `RUGRATS_<p>KVAR=<variation>` (0 = every pass the same), `RUGRATS_TWINBUCKET=x,y,z`.
+
+Chuckie and Susie kick a ball (same option; hub_actors.h `pa_chuckie` / `pa_susie` / `kb_*`): on the backyard lawn
+Chuckie (0x6f0, parked in the hub) stands 1150 in front of where Tommy stood in the user's save, Susie 5000 (~10
+feet) further on, facing each other, and they kick the yard's purple ball (prop 0x48c, moved from the lawn; not
+pickable while the option is on) back and forth: every 3 s one kicks (wind-up, swing, follow-through: a
+Catmull-Rom key track on the hip, knee, ankle and waist), the ball rolls to the other's feet in 1.4..2.1 s with a
+first hop, turning as it rolls. Susie is otherwise only in Mini Golf: her skeleton and models are read from Mini
+Golf hole 1's `DB23HIE.BIN` / `DB23MOD.BIN` on the player's disc and built into RAM at 0x80780000 (the way the game
+loads Chuckie's), and she is drawn as a second draw of Chuckie's object with her skeleton swapped in; her textures
+are on the shared character page every level loads. Both stand on Chuckie's quiet standing stretch of the House
+cutscene (`CINEPAK3.BIN`, stream 0, packets 151..250). Debug: prefixes `CHUCKIE` / `SUSIE` as above
+(`RUGRATS_CHUCKIELOG=1` also logs each kick).
 
 Bonus stage replay (same option; hubrooms.c `bonus[]` + hooks.c `bonus_frame`): the game sends you to a bonus stage instead of
 the house after a count of first-time level clears (2nd -> No More Cookies, 3rd -> Mirrorland, 5th -> Touchdown Tommy,

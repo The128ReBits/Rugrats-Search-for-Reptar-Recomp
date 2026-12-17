@@ -246,7 +246,9 @@ SETTINGS = [
      "your disc; the garage has its door opener from Let There Be Light), and the closet behind the front room's door stands open (from Touchdown Tommy), with the golf bag "
      "(Ice Cream Mountain) inside and a bedside table in its old corner; the toy chest in Tommy's room takes you "
      "to the Training Level (and you come back to it); "
-     "Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "
+     "Grandpa naps in his armchair, DiDi washes up, Stu types at the basement computer, Angelica sits under the "
+     "backyard tree eating from her box of cookies, Phil and Lil sit in the sandbox scooping sand into the bucket "
+     "and Chuckie and Susie kick a ball back and forth on the lawn; "
      "an alphabet block is back on the living room floor. "
      "Applies when the house loads."),
     ("Enhancements", "Egg Hunt Fixes", "game", "egg_fixes", 1, BOOL, ["Original", "Fixed"],
