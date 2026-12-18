@@ -265,6 +265,34 @@ void config_load(void) {
 }
 
 int fs_ini = -1;
+int pad_style;
+
+const char *pad_text(const char *s) {
+    static const char *const pairs[][3] = {
+        { "LB / RB, L1 / R1", "LB / RB", "L1 / R1" }, { "A / Cross", "A", "Cross" }, { "B / Circle", "B", "Circle" }, { "X / Square", "X", "Square" },
+        { "Y / Triangle", "Y", "Triangle" }, { "LB / L1", "LB", "L1" }, { "RB / R1", "RB", "R1" },
+        { "LT / L2", "LT", "L2" }, { "RT / R2", "RT", "R2" }, { "Back / Share", "Back", "Share" },
+        { "Start / Options", "Start", "Options" } };
+    static char buf[4][512];
+    static int next;
+    if (!pad_style || !s) return s;
+    char *o = buf[next++ & 3];
+    size_t n = 0;
+    while (*s && n < sizeof buf[0] - 1) {
+        size_t k = 0;
+        for (; k < sizeof pairs / sizeof pairs[0]; k++)
+            if (!strncmp(s, pairs[k][0], strlen(pairs[k][0]))) break;
+        if (k < sizeof pairs / sizeof pairs[0]) {
+            const char *r = pairs[k][pad_style];
+            while (*r && n < sizeof buf[0] - 1) o[n++] = *r++;
+            s += strlen(pairs[k][0]);
+        } else {
+            o[n++] = *s++;
+        }
+    }
+    o[n] = 0;
+    return o;
+}
 
 FILE *log_open(const char *dir, const char *sep) {
     char p[3][1100];
@@ -278,6 +306,9 @@ FILE *log_open(const char *dir, const char *sep) {
 
 void config_env(void) {
     const char *e;
+    if ((e = getenv("RECOMPLAUNCHER_PAD"))) pad_style = !strcmp(e, "xbox") ? 1 : !strcmp(e, "playstation") ? 2 : 0;
+    if ((e = getenv("RUGRATS_PADNAMES"))) pad_style = atoi(e);   /* test: 0 both, 1 Xbox, 2 PlayStation */
+    if (pad_style < 0 || pad_style > 2) pad_style = 0;
     if ((e = getenv("RECOMPLAUNCHER_MODE")) && !strcmp(e, "bigpicture") && !opt.fullscreen) {
         fs_ini = 0;
         opt.fullscreen = 1;

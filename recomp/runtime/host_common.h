@@ -25,6 +25,12 @@ void config_load(void);
    writes back instead of the forced 1); -1 when nothing was forced. */
 void config_env(void);
 extern int fs_ini;
+/* controller button names on screen: 0 = both ("A / Cross", as before), 1 = Xbox ("A"), 2 = PlayStation ("Cross").
+   Set from RECOMPLAUNCHER_PAD (xbox / playstation: the pad RecompLauncher sees) in config_env. */
+extern int pad_style;
+/* s with every "A / Cross"-style pair cut to the pad_style's name (s itself for style 0). The result lives in one of
+   four static buffers, so it stays valid for a few calls. */
+const char *pad_text(const char *s);
 
 /* opens <dir><sep>rugrats.log for writing; the last two runs' logs are kept as rugrats.1.log and rugrats.2.log */
 FILE *log_open(const char *dir, const char *sep);

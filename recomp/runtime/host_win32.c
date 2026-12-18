@@ -1456,9 +1456,9 @@ static void lvl_draw(HDC dc, int cw, int ch) {
     int hy = sy1 + rowh / 4;
     if (lvl_err) text(dc, lvl_err, x0 + pad, hy, x0 + pw - pad, hy + rowh * 3 / 4, UI_WHITE, DT_CENTER);
     else text(dc, "The level you leave is not saved.", x0 + pad, hy, x0 + pw - pad, hy + rowh * 3 / 4, val, DT_CENTER);
-    text(dc, "Up/Down select   Left/Right page   Enter / A / Cross go", x0 + pad, hy + rowh * 3 / 4, x0 + pw - pad,
+    text(dc, pad_text("Up/Down select   Left/Right page   Enter / A / Cross go"), x0 + pad, hy + rowh * 3 / 4, x0 + pw - pad,
          hy + rowh * 3 / 2, dim, DT_CENTER);
-    text(dc, "Esc / B / Circle back   Mouse: click a level, wheel scrolls", x0 + pad, hy + rowh * 3 / 2,
+    text(dc, pad_text("Esc / B / Circle back   Mouse: click a level, wheel scrolls"), x0 + pad, hy + rowh * 3 / 2,
          x0 + pw - pad, hy + rowh * 9 / 4, dim, DT_CENTER);
 }
 
@@ -1560,7 +1560,7 @@ static void mod_draw(HDC dc, int cw, int ch) {
         DrawTextA(dc, mods_desc(mod_sel), -1, &r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     int hy = dy1 + rowh / 6;
-    text(dc, "Up/Down select   Enter / A / Cross on/off   Esc / B / Circle back", x0 + pad, hy, x0 + pw - pad,
+    text(dc, pad_text("Up/Down select   Enter / A / Cross on/off   Esc / B / Circle back"), x0 + pad, hy, x0 + pw - pad,
          hy + rowh * 3 / 4, dim, DT_CENTER);
     text(dc, "Mouse: click switches a mod. Load order and adding mods: launcher.", x0 + pad, hy + rowh * 3 / 4,
          x0 + pw - pad, hy + rowh * 3 / 2, dim, DT_CENTER);
@@ -1690,7 +1690,7 @@ static void ach_draw(HDC dc, int cw, int ch) {
         text(dc, "This set has no achievements.", x0 + pad, dy0, x0 + pw - pad, dy0 + rowh, fg, DT_CENTER);
     }
     int ky = dy1 + rowh / 6;
-    text(dc, "Up/Down select   Left/Right page   Esc / B / Circle back", x0 + pad, ky, x0 + pw - pad,
+    text(dc, pad_text("Up/Down select   Left/Right page   Esc / B / Circle back"), x0 + pad, ky, x0 + pw - pad,
          ky + rowh * 3 / 4, dim, DT_CENTER);
     text(dc, "Casual mode. Mouse: click an achievement, wheel scrolls.", x0 + pad, ky + rowh * 3 / 4,
          x0 + pw - pad, ky + rowh * 3 / 2, dim, DT_CENTER);
@@ -1804,7 +1804,7 @@ static void bnd_draw(HDC dc, int cw, int ch) {
             int cx0 = c ? c2 + g : c1, cx1 = c ? c3 : c2 - g, on = sel && bnd_col == c;
             char buf[64];
             if (on && bnd_wait) snprintf(buf, sizeof buf, "%s", c ? "Press a button..." : "Press a key...");
-            else if (c) snprintf(buf, sizeof buf, "%s", pb_names[bind_pad[r]]);
+            else if (c) snprintf(buf, sizeof buf, "%s", pad_text(pb_names[bind_pad[r]]));
             else key_name(bind_key[r], buf, sizeof buf);
             fill(dc, cx0, y + g, cx1, y + rowh - g, on ? (bnd_wait ? UI_ACCENT_LO : accent) : UI_FIELD);
             text(dc, buf, cx0, y, cx1, y + rowh, on ? dark : val, DT_CENTER | DT_END_ELLIPSIS);
@@ -1833,7 +1833,7 @@ static void bnd_draw(HDC dc, int cw, int ch) {
     }
     SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
     int ky = cy1 + rowh / 6;
-    text(dc, "Up/Down select   Left/Right Keyboard / Controller   Enter / A / Cross change   Esc / B / Circle back",
+    text(dc, pad_text("Up/Down select   Left/Right Keyboard / Controller   Enter / A / Cross change   Esc / B / Circle back"),
          x0 + pad, ky, x0 + pw - pad, ky + rowh * 3 / 4, dim, DT_CENTER);
     text(dc, "Menus always use the default controls. L3 / R3 / PS and the right stick can't be bound.", x0 + pad,
          ky + rowh * 3 / 4, x0 + pw - pad, ky + rowh * 3 / 2, dim, DT_CENTER);
@@ -2024,9 +2024,9 @@ static void menu_draw_panel(HDC dc, int cw, int ch) {
         SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
     }
     int ky = hy + rowh * 2 + rowh / 8;
-    text(dc, "Up/Down select   Left/Right change   Enter / A / Cross ok   Esc / B / Circle / F1 close", x0 + pad,
+    text(dc, pad_text("Up/Down select   Left/Right change   Enter / A / Cross ok   Esc / B / Circle / F1 close"), x0 + pad,
          ky, x0 + pw - pad, ky + rowh * 3 / 4, dim, DT_CENTER);
-    text(dc, "Page: Q / E, Tab, PgUp / PgDn, LB / RB, L1 / R1, or click a tab", x0 + pad,
+    text(dc, pad_text("Page: Q / E, Tab, PgUp / PgDn, LB / RB, L1 / R1, or click a tab"), x0 + pad,
          ky + rowh * 3 / 4, x0 + pw - pad, ky + rowh * 3 / 2, dim, DT_CENTER);
 }
 
@@ -2056,7 +2056,7 @@ static void confirm_draw(HDC dc, int cw, int ch) {
         text(dc, b ? "Yes, quit" : "No", bx, cq_y0, bx + bw, cq_y1, sel ? dark : fg, DT_CENTER);
     }
     SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
-    text(dc, "Enter / A / Cross choose     Esc / B / Circle cancel", x0 + pad, y0 + ph - rowh * 4 / 5,
+    text(dc, pad_text("Enter / A / Cross choose     Esc / B / Circle cancel"), x0 + pad, y0 + ph - rowh * 4 / 5,
          x0 + pw - pad, y0 + ph - rowh / 5, dim, DT_CENTER);
 }
 

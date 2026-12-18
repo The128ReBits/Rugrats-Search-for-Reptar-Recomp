@@ -1221,7 +1221,7 @@ static void menu_draw(SDL_Renderer *r) {
                 char b[64];
                 int on = i == menu_sel && bnd_col == c && bnd_wait;
                 if (on) snprintf(b, sizeof b, "%s", c ? "Press..." : "Press...");
-                else if (c) snprintf(b, sizeof b, "%s", pb_names[bind_pad[i - 1]]);
+                else if (c) snprintf(b, sizeof b, "%s", pad_text(pb_names[bind_pad[i - 1]]));
                 else snprintf(b, sizeof b, "%s", SDL_GetScancodeName(bind_key[i - 1]));
                 float a = c ? c2 + g : c1, e = c ? px + pw - pad : c2 - g;
                 float cs = ts, w = 8 * cs * (float)strlen(b);
