@@ -36,10 +36,11 @@ then replace `rcheevos/include` and `rcheevos/src` with the new ones (delete wha
 | Copyright | Copyright (c) 2026 Ripalda (github.com/elripalda) |
 | Upstream | https://github.com/elripalda/RecompAchievements |
 | Version | commit `3b95f14d195a56e24cc12608d52b408398bd561a` (main, 2026-12-11; the library's own version 1.2, SDK format 1). No tags upstream |
-| Changes | none. Kept: `sdk/include/rl_achievements.h`, `sdk/include/rl_retroachievements.h` (rl_ra.c includes it), `sdk/src/rl_achievements.c`, `sdk/src/rl_ra.c`, `sdk/src/rl_internal.h`. Left out: `rl_ra_http.c`, bridges, tests, samples, docs, their copies of rcheevos and cJSON (we use the ones here) |
+| Changes | none. Kept: `sdk/include/rl_achievements.h`, `sdk/include/rl_retroachievements.h` (rl_ra.c includes it), `sdk/src/rl_achievements.c`, `sdk/src/rl_ra.c`, `sdk/src/rl_ra_http.c`, `sdk/src/rl_internal.h`. Left out: bridges, tests, samples, docs, their copies of rcheevos and cJSON (we use the ones here) |
 
-`build.py` compiles `rl_achievements.c` and `rl_ra.c` without `RL_ACH_WITH_RA`, so `rl_ra.c` is only empty stubs: its
-RetroAchievements part is not built (ours is `ra.c`). Compiled only when rcheevos is here.
+`build.py` (and the Android installer) compiles `rl_achievements.c`, `rl_ra.c` and `rl_ra_http.c` with `RL_ACH_WITH_RA`:
+`runtime/rla.c` uses the Recomp Achievements part, `runtime/ra.c` the RetroAchievements part. `ra.c` gives the library
+its own HTTP (`rl_ra_set_http`), so `rl_ra_http.c` is linked but not used. Compiled only when rcheevos is here.
 
 ## cJSON
 

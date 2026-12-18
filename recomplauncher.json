@@ -1601,5 +1601,6 @@
         "d3d11": "10_0"
       }
     }
-  }
+  },
+  "retroachievements": true
 }

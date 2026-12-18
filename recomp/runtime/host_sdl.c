@@ -670,7 +670,7 @@ static const char *menu_hint(void) {
         const RaAch *x = &a[r - 1];
         char d[400];
         ascii_fold(d, sizeof d, x->desc);
-        snprintf(b, sizeof b, "%s   %s%s", d, x->unlocked ? "Earned " : x->progress[0] ? "Progress " : "Not earned yet",
+        snprintf(b, sizeof b, "%s   %s%s", d, x->unlocked ? (x->when[0] ? "Earned " : "Earned") : x->progress[0] ? "Progress " : "Not earned yet",
                  x->unlocked ? x->when : x->progress);
         return b;
     }
@@ -681,7 +681,8 @@ static const char *menu_hint(void) {
                  ra_edit ? "Type, then Enter (or tap the row again) when done." :
                  r == 2 ? "Your password goes to RetroAchievements only and is never saved: the game keeps a login token." :
                  r == 4 ? "Log out: forgets the token and turns achievements off." :
-                 "Casual mode only. Tap a field to type (your RetroAchievements account), then Log in.");
+                 "Casual mode only. Tap a field to type (your RetroAchievements account), then Log in.   "
+                 "Powered by RetroAchievements (retroachievements.org)");
         return b;
     }
     default:

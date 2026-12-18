@@ -1729,29 +1729,31 @@ as "Invalid Client ID").
 
 The game can earn the existing [RetroAchievements](https://retroachievements.org/game/826) set for Rugrats: Search for
 Reptar. RetroAchievements allows recompilations in **casual (softcore) mode only**, so that is all this port does:
-hardcore is switched off, and `runtime/ra.c` refuses to send any request that asks for hardcore (or a leaderboard
-entry, which RA ranks in hardcore only). Windows, Android and Linux; off unless you turn it on.
+hardcore can't be turned on, and `runtime/ra.c` refuses to send any request that asks for hardcore (or a leaderboard
+entry, which RA ranks in hardcore only). Windows, Android and Linux; off unless you turn it on. It works however the
+game is started: from our launcher, from RecompLauncher (its page shows "Works with RetroAchievements (casual)"), or
+`Rugrats.exe` on its own.
 
-Build: nothing to install. rcheevos (RetroAchievements' own C library, MIT licence) comes with this repo, unmodified,
-in `recomp/vendor/rcheevos` (a pinned commit after v12.5.0, which the Recomp Achievements library needs; version and
-update steps in `recomp/vendor/README.md`); `build.py` compiles it in (it
-prints `retroachievements: rcheevos found`; the Android installer packs it too and compiles it on the phone). The
+Build: nothing to install. `runtime/ra.c` goes through the RetroAchievements part of the Recomp Achievements library
+(`recomp/vendor/rl_achievements`, built with `RL_ACH_WITH_RA`), which runs rcheevos (RetroAchievements' own C library,
+MIT licence) in `recomp/vendor/rcheevos`: both unmodified, a pinned rcheevos commit after v12.5.0 (versions and update
+steps in `recomp/vendor/README.md`). `build.py` compiles them in (it prints `retroachievements: rcheevos found` and
+`recomp achievements: library found`; the Android installer packs them too and compiles them on the phone). The
 network goes through what each system has: WinHTTP on Windows (the exe still needs only Windows' own DLLs), Java's
 HTTP client on Android (the app asks for the Internet permission), the system's libcurl on Linux, loaded only when
 achievements are on (`libcurl.so.4`, installed on nearly every desktop distro; without it the F1 row says
 `On - needs libcurl` and the game runs as usual).
 
-Log in with the launcher: **Settings > Game/Input > RetroAchievements...** Enter your RetroAchievements user name
-and password and press **Log in**. The password goes only to RetroAchievements (HTTPS) and is never saved: the
-launcher writes your user name and a login token to `rugrats.ini` and turns achievements on. The same dialog has
-**Log out** (removes the token) and **Earn achievements while playing** (on / off, you stay logged in).
-Without the window: `python -I recomp/launcher.py --ra-login <user>` (asks for the password), `--ra-logout`,
-`--ra-status`.
+Log in from the game: **Settings (F1) > Game/Input > RetroAchievements login...** On Windows a small window opens
+over the game: type your RetroAchievements user name and password (Tab moves on) and press **Log in** (or Enter). On
+Android and Linux it is a menu page: tap **User name** and **Password** to type (the system keyboard on a phone; Enter
+moves on), then **Log in**. The password goes only to RetroAchievements (HTTPS) and is never saved: the game keeps
+your user name and a login token in `retroachievements.json` next to `rugrats.ini` and turns achievements on. **Log
+out** forgets the token and turns them off.
 
-Android and Linux log in from the game itself: **Settings (F1) > Game/Input > RetroAchievements login...** Tap
-**User name** and **Password** to type (the system keyboard on a phone; Enter moves on), then **Log in**. As with
-the launcher the password is sent to RetroAchievements only and never saved: the game writes your user name and a
-token to `rugrats.ini` and turns achievements on. **Log out** there forgets the token and turns them off.
+Our launcher can do it too: **Settings > Game/Input > RetroAchievements...**, the same fields plus **Earn achievements
+while playing** (on / off, you stay logged in); it writes the same file. Without the window:
+`python -I recomp/launcher.py --ra-login <user>` (asks for the password), `--ra-logout`, `--ra-status`.
 
 In game: **F1 > Game/Input > RetroAchievements** shows the state (`Off`, `On - logging in...`, `On - <name>, 3/24`
 = unlocked / total, `On - not logged in`, `On - login failed`, `On - offline`, `On - disc not known`) and turns it
@@ -1761,11 +1763,11 @@ The ini keys, if you prefer to edit them:
 ```ini
 [retroachievements]
 enabled=1
-user=YourRAName
-token=...        ; written by the launcher
-; password=...   ; also accepted once: the game logs in, writes token= and erases the password
+user=YourRAName  ; for display; the login itself is in retroachievements.json
+; password=...   ; also accepted once: the game logs in, keeps a token and erases the password
 sound=1          ; 0 = unlock toasts without the chime
 ```
+A `token=` left here by an older build is moved to `retroachievements.json` when the game starts.
 
 How it works:
 - The game is identified by RA's own hash of your disc (`00b93b848effbecf9c519ffec3bdf0e3` for the USA disc this
@@ -1773,7 +1775,8 @@ How it works:
 - RA reads the PS1's main RAM (0x000000-0x1FFFFF) and scratchpad (0x200000-0x2003FF), the same bytes the game uses.
 - Achievements are checked once per 60 Hz vblank, whatever the frame rate, so timed conditions keep PS1 timing.
 - Network calls run on a background thread; the game never waits on them. Offline unlocks are retried while the game
-  runs (not after you quit).
+  runs (not after you quit). A failed login or game lookup is tried again after a minute.
+- Mods with RAM writes or GameShark codes pause the checks while they are on (the set expects the original game).
 - Save states keep achievement progress; a state made without it resets the progress.
 - An unlock shows a toast at the bottom centre: the achievement's badge, "Achievement unlocked - N points", its
   title and description. It slides up, stays about 4.5 s and slides away (several queue up; hidden while F1 is
@@ -1786,7 +1789,7 @@ How it works:
 
 **F1 > Game/Input > Achievements...** lists the whole set: the ones you earned first (colour badge), then the rest
 (grey badge, dimmer), each with its points, and progress for the ones that count something (`3/10`). The selected
-one's description and the date you earned it show below. Badges for the list are downloaded the first time it opens
+one's description shows below (the library's list has no unlock dates, so none are shown). Badges for the list are downloaded the first time it opens
 and kept in memory only. On Android and Linux the menu font has no accents, so titles show them plain (`Deja vu`).
 
 Note: some enhancements change what the game does (Angelica in Egg Hunt, backyard friends, cut levels, mods with RAM
@@ -1795,7 +1798,9 @@ codes). Achievements were made for the original game, so with those on some may 
 Debug: `RUGRATS_RA=0/1` overrides `enabled`; `RUGRATS_RA_HOST=http://127.0.0.1:8765` sends every request (game and
 launcher) to a local test server instead of RetroAchievements; launcher tests: `RUGRATS_LAUNCHER_RA_TEST=<user>:<pw>`
 opens the dialog and logs in, `RUGRATS_RA_PASSWORD` answers `--ra-login`. Windows test mode: `RUGRATS_MENU=<frame>`
-`RUGRATS_MENU_ACH=1` opens the achievement list and saves two shots (`shots/menu0.bmp`, `menu1.bmp`). SDL builds in test mode:
+`RUGRATS_MENU_ACH=1` opens the achievement list and saves two shots (`shots/menu0.bmp`, `menu1.bmp`);
+`RUGRATS_RA_DLGTEST=<user>:<password>` fills in the login window when it opens (`RUGRATS_MENU_KEYS` with `E` = Enter
+opens it), saves `shots/radlg.bmp` and presses Log in. SDL builds in test mode:
 `RUGRATS_KEYIN=<frame>:k<key>;<frame>:t<text>;...` presses keys (SDL names: `F1`, `Down`, `Return`) and types text
 into the login page, like `RUGRATS_TOUCHIN` for fingers.
 
@@ -1814,7 +1819,8 @@ connects to the launcher on the same machine (a named pipe on Windows, a local s
 on Android), says which game this is (`rugrats-search-for-reptar-recomp`, version `1.0`), receives the list and checks
 its rules on PS1 memory once per vblank (`rl_ach_frame` next to `ra_vblank` in hw.c; same addresses as RetroAchievements:
 RAM at 0, scratchpad at 0x200000). The launcher shows the unlocks and keeps them; the game never talks to the internet for
-this. RetroAchievements (`ra.c`) is not involved and keeps working however the game is started; both can run at once.
+this. RetroAchievements (`ra.c`) uses the same library and the same frame call but stays separate: its unlocks go to
+retroachievements.org only, never to RecompLauncher, and it works however the game is started; both can run at once.
 
 Ranked or Casual: the launcher ranks an unlock only when the session was fair, so the game tells it about a quick load
 (`save_state`), the Debug page (Level Select, Freecam, Puzzle pieces, Reptar bars: `debug`), mods with RAM writes or

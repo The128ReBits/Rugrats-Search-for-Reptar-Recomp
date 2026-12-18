@@ -8,7 +8,8 @@ would have to be rewritten and the repo may already be copied). These rules are 
 
 - the disc image (`.bin`, `.cue`, any other image format) or any file from it
 - `build/` — all of it: `extract/` (the game's EXE and file list), `gen/` (the game's code translated to C),
-  `obj/`, `Rugrats.exe`, `rugrats.ini`, saves, logs, screenshots, audio clips
+  `obj/`, `Rugrats.exe`, `rugrats.ini`, `retroachievements.json` (a RetroAchievements login token), saves, logs,
+  screenshots, audio clips
 - **any built `Rugrats.exe`**, including the test build, and any Android `libmain.so` / `.apk` / `.aab`: they contain the game's code. Releases ship source and the
   setup bundle (see "Before a release"), which builds the game on the user's PC from the user's own disc.
 - save states (`.state`) and memory cards (`.mcd`): they hold the game's RAM (code and data)

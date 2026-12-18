@@ -372,16 +372,17 @@ def main():
             d = os.path.join(rcv, "src", sub)
             srcs += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".c")]
         print("retroachievements: rcheevos found, compiled in")
-        # Recomp Achievements (runtime/rla.c): RecompLauncher's own achievements, reported to the launcher over a local pipe;
-        # does nothing unless RecompLauncher started the game. Its library (vendor/rl_achievements, unmodified) checks
-        # its rules with the rcheevos above; its own RetroAchievements part stays out (rl_ra.c without RL_ACH_WITH_RA is
-        # empty stubs), since ra.c is ours. cJSON (vendor/cjson) reads the launcher's messages.
+        # The Recomp Achievements library (vendor/rl_achievements, unmodified; cJSON in vendor/cjson) on top of it:
+        # runtime/rla.c (RecompLauncher's own achievements, reported to the launcher over a local pipe; nothing unless
+        # RecompLauncher started the game) and runtime/ra.c (RetroAchievements through its RetroAchievements part,
+        # rl_ra.c with RL_ACH_WITH_RA; works with or without the launcher). rl_ra_http.c is linked but unused (ra.c
+        # gives its own HTTP). Without the library ra.c builds as stubs.
         rlv = os.path.join(HERE, "vendor", "rl_achievements")
         cjv = os.path.join(HERE, "vendor", "cjson")
         if os.path.isfile(os.path.join(rlv, "include", "rl_achievements.h")) and os.path.isfile(os.path.join(cjv, "cJSON.c")):
-            common += ["-DRLA_ENABLED", "-I", os.path.join(rlv, "include"), "-I", cjv]
-            srcs += [os.path.join(rlv, "src", "rl_achievements.c"), os.path.join(rlv, "src", "rl_ra.c"),
-                     os.path.join(cjv, "cJSON.c")]
+            common += ["-DRLA_ENABLED", "-DRL_ACH_WITH_RA", "-I", os.path.join(rlv, "include"), "-I", cjv]
+            srcs += [os.path.join(rlv, "src", f) for f in ("rl_achievements.c", "rl_ra.c", "rl_ra_http.c")]
+            srcs += [os.path.join(cjv, "cJSON.c")]
             print("recomp achievements: library found, compiled in")
     sdl = ""
     if a.host == "sdl" and not linux:   # linux: SDL3 headers + library come from the sysroot

@@ -85,7 +85,8 @@ Started from RecompLauncher's Big Picture (controller) mode, the game opens full
 left as it is. If it can't find or open your disc, the launcher says so instead of reporting a crash.
 
 Started from RecompLauncher, the game also reports to [Recomp Achievements](https://recomplauncher.com/achievements),
-RecompLauncher's own achievements (separate from RetroAchievements, which keeps working however you start the game).
+RecompLauncher's own achievements (separate from RetroAchievements, which keeps working however you start the game:
+log in from the game, F1 > Game/Input > RetroAchievements login...).
 Quick loads, the Debug page tools and mods with RAM codes make that session's unlocks count as Casual there.
 
 The game keeps the logs of its last three runs next to `Rugrats.exe`: `rugrats.log` (newest), `rugrats.1.log`,
@@ -138,10 +139,10 @@ Third-party code in `recomp/vendor/` keeps its own licence: [rcheevos](https://g
 - [PCSX-Redux](https://github.com/grumpycoders/pcsx-redux) was used as a reference to compare behaviour while
   debugging; none of its code is included.
 - flamespeedy: idea for the still ceiling fan in Let There Be Light.
-- [RetroAchievements](https://retroachievements.org/): achievement support uses their
-  [rcheevos](https://github.com/RetroAchievements/rcheevos) library (MIT), included unmodified in `recomp/vendor/`.
-- [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (Ripalda): RecompLauncher's achievements use
-  their library, included unmodified in `recomp/vendor/`.
+- RetroAchievements support is Powered by RetroAchievements ([retroachievements.org](https://retroachievements.org/)):
+  their [rcheevos](https://github.com/RetroAchievements/rcheevos) library (MIT), included unmodified in `recomp/vendor/`.
+- [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (Ripalda): RecompLauncher's achievements and
+  the RetroAchievements sign-in use their library, included unmodified in `recomp/vendor/`.
 
 ## Disclaimer
 

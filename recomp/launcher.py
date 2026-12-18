@@ -95,9 +95,12 @@ def ini_del(path, sec, key):
 
 
 # ---- RetroAchievements login (casual mode only; the game: runtime/ra.c) ---------------------------------------------
-# The launcher logs in once and writes [retroachievements] user + token to rugrats.ini. The password is sent to
-# RetroAchievements only, over HTTPS, and never stored. RUGRATS_RA_HOST (tests) points it at a local mock server.
+# The launcher logs in once and writes the user name + login token to retroachievements.json next to rugrats.ini,
+# the file the game's RetroAchievements library reads (ra.c; rugrats.ini keeps [retroachievements] user + enabled).
+# The password is sent to RetroAchievements only, over HTTPS, and never stored. RUGRATS_RA_HOST (tests) points it at
+# a local mock server.
 RA_SEC = "retroachievements"
+RA_CREDIT = "Powered by RetroAchievements (retroachievements.org)"
 
 
 def ra_host():
@@ -134,14 +137,42 @@ def ra_login(user, password, timeout=20):
     return j.get("User") or user, j["Token"]
 
 
+RA_FILE = "retroachievements.json"
+
+
+def ra_file(ini):
+    return os.path.join(os.path.dirname(os.path.abspath(ini)), RA_FILE)
+
+
+def ra_saved(ini):
+    """-> (user, token) from retroachievements.json, else ("", "")"""
+    try:
+        with open(ra_file(ini), encoding="utf-8") as f:
+            j = json.load(f)
+        return str(j.get("user") or ""), str(j.get("token") or "")
+    except (OSError, ValueError, AttributeError):
+        return "", ""
+
+
 def ra_save_login(ini, user, token):
+    p = ra_file(ini)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"user": user, "token": token}, f, indent="\t")
+    if os.name != "nt":
+        os.chmod(tmp, 0o600)   # as the library writes it
+    os.replace(tmp, p)
     ini_set(ini, RA_SEC, "user", user)
-    ini_set(ini, RA_SEC, "token", token)
+    ini_del(ini, RA_SEC, "token")   # older builds kept it here
     ini_del(ini, RA_SEC, "password")
     ini_set(ini, RA_SEC, "enabled", 1)
 
 
 def ra_logout(ini):
+    try:
+        os.remove(ra_file(ini))
+    except FileNotFoundError:
+        pass
     ini_del(ini, RA_SEC, "token")
     ini_del(ini, RA_SEC, "password")
     ini_set(ini, RA_SEC, "enabled", 0)
@@ -151,8 +182,10 @@ def ra_state(ini):
     """-> (user or "", logged in, enabled)"""
     if not ini or not os.path.exists(ini):
         return "", False, False
-    user = ini_str(ini, RA_SEC, "user")
-    return user, bool(user and ini_str(ini, RA_SEC, "token")), ini_int(ini, RA_SEC, "enabled", 0) != 0
+    user, token = ra_saved(ini)
+    if not token:   # an older build's login, moved to retroachievements.json when the game starts
+        user, token = ini_str(ini, RA_SEC, "user"), ini_str(ini, RA_SEC, "token")
+    return user or ini_str(ini, RA_SEC, "user"), bool(token), ini_int(ini, RA_SEC, "enabled", 0) != 0
 
 
 INI_TEMPLATE = """[game]
@@ -920,7 +953,7 @@ def uninstall(d, purge=False, log=print):
     """Remove what install() and the game put in d. purge=False keeps rugrats.ini and saves/ (a reinstall into the
     same folder picks them up). Only known names are deleted; anything else in the folder is left alone."""
     d = os.path.abspath(d)
-    files = ["Rugrats.exe", "rugrats.log", "rugrats.1.log", "rugrats.2.log", os.path.join("disc", "rugrats.bin")] + (["rugrats.ini"] if purge else [])
+    files = ["Rugrats.exe", "rugrats.log", "rugrats.1.log", "rugrats.2.log", os.path.join("disc", "rugrats.bin")] + (["rugrats.ini", RA_FILE] if purge else [])
     trees = ["_build"] + (["saves"] if purge else [])
     for name in files:
         p = os.path.join(d, name)
@@ -1726,7 +1759,7 @@ def gui():
             "Earn the RetroAchievements set for Rugrats: Search for Reptar while you play. RetroAchievements allows "
             "PC ports like this one in casual (softcore) mode only, so unlocks count as casual. You need a free "
             "account from retroachievements.org.\n\nYour password is sent only to RetroAchievements and is not "
-            "saved: the game keeps a login token in rugrats.ini.")).grid(row=0, column=0, columnspan=2, sticky="w",
+            "saved: the game keeps a login token in retroachievements.json.\n\n" + RA_CREDIT + ".")).grid(row=0, column=0, columnspan=2, sticky="w",
                                                                          padx=16, pady=(14, 8))
         state_lbl = ttk.Label(dlg, style="Section.TLabel", text="")
         state_lbl.grid(row=1, column=0, columnspan=2, sticky="w", padx=16, pady=(4, 6))
@@ -1805,7 +1838,7 @@ def gui():
             except OSError as e:
                 messagebox.showerror(APP, str(e), parent=dlg)
                 return
-            msg.config(text="Logged out. The login token was removed from rugrats.ini.")
+            msg.config(text="Logged out. The login token was removed.")
             show()
 
         on_chk.config(command=toggle)

@@ -101,6 +101,8 @@ def manifest():
                        "11": "The game couldn't open its copy of your disc image. Press Set Up Again on its page "
                              "and pick your .bin again."},
         "system": {"windows": {"version": "10", "graphics": {"d3d11": "10_0"}}},
+        # the game signs in to RetroAchievements itself (casual), through the library's RetroAchievements part (ra.c)
+        "retroachievements": True,
     }
 
 

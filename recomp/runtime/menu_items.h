@@ -267,24 +267,16 @@ static MenuItem menu_items[] = {
       "textures_dump next to the game (GPU renderer). See MODDING.md.", T_GAME },
     { "Mods...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_mods,  /* last of the Game section */
       "Turn installed mods on or off (cheats and RAM patches take effect right away). Add mods with the launcher.", T_GAME },
-#ifdef RA_ENABLED
+#ifdef RA_ENABLED   /* both hosts define RA_LOGIN_PAGE and ac_ra (SDL: a menu page, Windows: a small window) */
     { "RetroAchievements", MI_CHOICE, &opt.ra, v_bool, 2, NULL, NULL, show_ra, "retroachievements", "enabled", ra_apply,
-#ifdef RA_LOGIN_PAGE
-      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out on the "
-      "RetroAchievements login page below.", T_GAME, "RetroAchievements" },
+      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out with "
+      "RetroAchievements login below.", T_GAME, "RetroAchievements" },
     { "Achievements...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ach,
-      "The RetroAchievements set: what you earned (and when) and what is left, with progress where an achievement "
-      "counts something.", T_GAME, NULL, 1 },
+      "The RetroAchievements set: what you earned and what is left, with progress where an achievement counts "
+      "something.", T_GAME, NULL, 1 },
     { "RetroAchievements login...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ra,
       "Log in to RetroAchievements with your user name and password (sent to RetroAchievements only, never saved: "
       "the game keeps a login token), or log out.", T_GAME, NULL, 1 },
-#else
-      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out with the "
-      "launcher: Settings > Game/Input > RetroAchievements.", T_GAME, "RetroAchievements" },
-    { "Achievements...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ach,
-      "The RetroAchievements set: what you earned (and when) and what is left, with progress where an achievement "
-      "counts something.", T_GAME, NULL, 1 },
-#endif
 #endif
     { "Analog Movement", MI_CHOICE, &opt.analog_move, v_bool, 2, off_on, NULL, NULL, "input", "analog_move", NULL,
       "On: the left stick moves in any direction, and a light push walks slower. Off: the left stick acts as the "

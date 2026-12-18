@@ -1,24 +1,33 @@
-/* RetroAchievements, casual (softcore) mode only, through rcheevos (RetroAchievements' own C library, MIT, vendored
-   unmodified in recomp/vendor/rcheevos; build.py and the Android installer compile it in and define RA_ENABLED).
+/* RetroAchievements, casual (softcore) mode only, through the RetroAchievements part of the Recomp Achievements
+   library (recomp/vendor/rl_achievements: rl_ra.c, built with RL_ACH_WITH_RA; it runs rcheevos, RetroAchievements'
+   own C library, recomp/vendor/rcheevos). Both are vendored unmodified; build.py and the Android installer compile
+   them in and define RA_ENABLED + RLA_ENABLED. It works however the game is started, with or without RecompLauncher,
+   and never goes through the launcher: RetroAchievements unlocks are not Recomp Achievements (rla.c).
 
    RA's rules for recompilations (Dec 2026, forum topic 38675): casual mode only, never send hardcore unlocks; use the
    existing set for the original game as-is (Rugrats: Search for Reptar = game 826, found by hashing the user's
-   disc); a clear, unique User-Agent.
+   disc); a clear, unique User-Agent ("RugratsRecomp/1.0 (<system>) rl_achievements/<v> rcheevos/<v>", made by the
+   library from our name and version).
 
-   - Hardcore is switched off when the client is made and every request is checked before it is sent: one that asks
-     for hardcore (h=1) is refused here and never reaches the server.
-   - Memory: RA's PS1 map is 0x000000-0x1FFFFF main RAM (ram[], the same bytes the game sees) and 0x200000-0x2003FF
-     the scratchpad (scratch[]). Our 6 MB extension at ram[0x200000..] is never shown to RA.
-   - Achievements are checked once per 60 Hz vblank (hw.c vblank -> ra_vblank), whatever the frame rate, so frame
-     counts in the set keep PS1 timing.
-   - Network: a background thread does the HTTP, with what each system has: WinHTTP on Windows, the system's
-     libcurl on Linux (loaded at run time: without it achievements stay off and the F1 row says so), Java's
-     HttpURLConnection on Android (JNI; the APK asks for the INTERNET permission). Finished replies wait in a queue
-     and their callbacks run on the game thread (ra_vblank / ra_idle), so rcheevos and the game never race.
-   - Login: on Windows the launcher (Settings > Game/Input > RetroAchievements...) logs in; on the SDL host (Android,
-     Linux) the pause menu's RetroAchievements login page (ra_login_password). Both keep [retroachievements] user +
-     token; the password is never stored. A hand-written password= also works once: after a good login it is erased
-     and the token kept. Off unless [retroachievements] enabled=1 (opt.ra; F1 > Game/Input row, ra_apply / ra_status).
+   - The library has no way to turn hardcore on. Every request still goes through ra_http here, which refuses one
+     that asks for hardcore (h=1) or a leaderboard entry: it never reaches the server.
+   - Memory: the reader rl_ach_init got (rla.c): RA's PS1 map, 0x000000-0x1FFFFF main RAM (ram[], the same bytes the
+     game sees) and 0x200000-0x2003FF the scratchpad (scratch[]). Our 6 MB extension at ram[0x200000..] is never
+     shown to RA.
+   - Achievements are checked once per 60 Hz vblank (hw.c vblank -> rla_vblank -> rl_ach_frame, which runs both
+     systems), whatever the frame rate, so frame counts in the set keep PS1 timing. Mods with RAM writes or
+     GameShark codes hold the checks (rl_ra_hold), as the library asks: the rules expect the original game.
+   - Network: our own background thread does the HTTP (rl_ra_set_http), with what each system has: WinHTTP on Windows,
+     the system's libcurl on Linux (loaded at run time: without it achievements stay off and the F1 row says so),
+     Java's HttpURLConnection on Android (JNI; the APK asks for the INTERNET permission). Finished replies wait in a
+     queue and are handed back on the game thread (ra_vblank / ra_idle), so rcheevos and the game never race.
+   - Login: in the game, F1 > Game/Input > RetroAchievements login... (ra_login_password: the Windows host's login
+     window, the SDL host's menu page), so RecompLauncher players can sign in too; our launcher can also do it
+     (Settings > Game/Input > RetroAchievements..., writing the same file). The library keeps the sign-in in
+     retroachievements.json next to rugrats.ini (user name + token, never the password); rugrats.ini keeps
+     [retroachievements] user (for display) and enabled. A token left in rugrats.ini by an older build is moved
+     there at start. A hand-written password= also works once: after a good login it is erased.
+     Off unless [retroachievements] enabled=1 (opt.ra; F1 > Game/Input row, ra_apply / ra_status).
    - Save states keep the achievement progress (ra_state).
    - Unlocks show a toast with the chime (see "unlock toast" below). */
 #include <stdarg.h>
@@ -32,7 +41,7 @@
 #include "host_common.h"
 #include "ra.h"
 
-#if defined(RA_ENABLED)
+#if defined(RA_ENABLED) && defined(RLA_ENABLED)
 #if defined(_WIN32)
 #define COBJMACROS
 #include <windows.h>
@@ -43,25 +52,21 @@
 #endif
 #if !defined(_WIN32)
 #include <dlfcn.h>
-#include <sys/utsname.h>
 #endif
 #ifdef __ANDROID__
 #include <jni.h>
-#include <sys/system_properties.h>
 #endif
 #include "cpu.h"
 #include "plat.h"
-#include "rc_client.h"
-#include "rc_consoles.h"
+#include "rl_retroachievements.h"
 
-#define RA_AGENT "RugratsRecomp/1.0"
+#define RA_NAME "RugratsRecomp"   /* the User-Agent's product name (letters, digits, . _ - only) */
+#define RA_VERSION "1.0"
 #define SEC "retroachievements"
 
-static rc_client_t *client;
 static char ini_file[1100];
 static int used_password;
 static uint32_t last_vblank_ms;
-static char agent[256];
 
 static void say(const char *fmt, ...) {
     va_list ap;
@@ -72,25 +77,13 @@ static void say(const char *fmt, ...) {
     rt_logf("ra: %s\n", state_msg);
 }
 
-/* ---- memory ---- */
-static uint32_t RC_CCONV ra_read(uint32_t a, uint8_t *buf, uint32_t n, rc_client_t *c) {
-    (void)c;
-    uint32_t i = 0;
-    for (; i < n; i++) {
-        uint32_t x = a + i;
-        if (x < 0x200000) buf[i] = ram[x];
-        else if (x < 0x200400) buf[i] = scratch[x - 0x200000];
-        else break;
-    }
-    return i;
-}
-
 /* ---- HTTP requests: a queue for the worker thread, a queue of answers for the game thread ---- */
 typedef struct Req {
     struct Req *next;
     char *url, *post, *ctype;
-    rc_client_server_callback_t cb;
-    void *cb_data;
+    rl_ra_http_done_fn done;   /* called on the game thread (pump), the same shape as rl_ra.c's */
+    void *ud;
+    char *ua;                  /* User-Agent: the library's, rl_ra_user_agent() */
     int status;
     char *body;
     size_t body_len;
@@ -163,7 +156,7 @@ static void http_loop(void) {
         while (!todo_head) q_wait();
         Req *r = pop(&todo_head, &todo_tail);
         q_unlock();
-        r->status = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
+        r->status = -1;   /* could not connect */
         http_do(r);
         q_lock();
         push(&done_head, &done_tail, r);
@@ -197,9 +190,12 @@ static int thread_start(void) {
 #if defined(_WIN32)   /* WinHTTP, a Windows system DLL */
 static HINTERNET session;
 
-static int http_init(void) {
-    wchar_t agent_w[256];
-    MultiByteToWideChar(CP_UTF8, 0, agent, -1, agent_w, 256);
+static int http_init(void) { return 1; }
+
+/* the session carries the User-Agent, so it opens with the first request (worker thread) */
+static int session_open(const char *ua) {
+    wchar_t agent_w[320];
+    MultiByteToWideChar(CP_UTF8, 0, ua ? ua : "RugratsRecomp/1.0", -1, agent_w, 320);
     session = WinHttpOpen(agent_w, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session)   /* before Windows 8.1 */
         session = WinHttpOpen(agent_w, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -210,6 +206,7 @@ static int http_init(void) {
 
 static void http_do(Req *r) {
     wchar_t url[2048];
+    if (!session && !session_open(r->ua)) return;
     if (!MultiByteToWideChar(CP_UTF8, 0, r->url, -1, url, 2048)) return;
     URL_COMPONENTS uc;
     memset(&uc, 0, sizeof uc);
@@ -296,7 +293,7 @@ static void http_do(Req *r) {
     if (JX(env) || !con) { con = NULL; goto out; }
     (*env)->CallVoidMethod(env, con, h_ct, (jint)10000);
     (*env)->CallVoidMethod(env, con, h_rt, (jint)30000);
-    (*env)->CallVoidMethod(env, con, h_prop, (*env)->NewStringUTF(env, "User-Agent"), (*env)->NewStringUTF(env, agent));
+    (*env)->CallVoidMethod(env, con, h_prop, (*env)->NewStringUTF(env, "User-Agent"), (*env)->NewStringUTF(env, r->ua ? r->ua : ""));
     if (JX(env)) goto out;
     if (r->post) {
         jsize n = (jsize)strlen(r->post);
@@ -385,7 +382,7 @@ static void http_do(Req *r) {
     Buf b = { 0 };
     struct curl_slist *hdr = NULL;
     c_setopt(h, C_URL, r->url);
-    c_setopt(h, C_USERAGENT, agent);
+    c_setopt(h, C_USERAGENT, r->ua ? r->ua : "");
     c_setopt(h, C_NOSIGNAL, 1L);
     c_setopt(h, C_CONNTIMEOUT, 10L);
     c_setopt(h, C_TIMEOUT, 30L);
@@ -426,27 +423,32 @@ static void enqueue(Req *r) {
     q_wake();
 }
 
-static void RC_CCONV server_call(const rc_api_request_t *rq, rc_client_server_callback_t cb, void *cb_data, rc_client_t *c) {
-    (void)c;
-    /* casual only: never send a hardcore flag, nor a leaderboard entry (RA ranks those in hardcore only) */
-    if (asks_hardcore(rq->url) || asks_hardcore(rq->post_data) ||
-        (rq->post_data && strstr(rq->post_data, "r=submitlbentry")) || (rq->url && strstr(rq->url, "r=submitlbentry"))) {
-        rt_logf("ra: refused a hardcore request\n");
-        rc_api_server_response_t resp = { "", 0, RC_API_SERVER_RESPONSE_CLIENT_ERROR };
-        cb(&resp, cb_data);
-        return;
-    }
+static Req *req_new(const char *url, const char *post, const char *ctype, const char *ua, rl_ra_http_done_fn done, void *ud) {
     Req *r = calloc(1, sizeof *r);
-    if (!r) {
-        rc_api_server_response_t resp = { "", 0, RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR };
-        cb(&resp, cb_data);
+    if (!r) return NULL;
+    r->url = dup_s(url);
+    r->post = dup_s(post);
+    r->ctype = dup_s(ctype);
+    r->ua = dup_s(ua);
+    r->done = done;
+    r->ud = ud;
+    return r;
+}
+
+/* the library's requests (rl_ra_set_http): any thread may call done, ours calls it on the game thread (pump) */
+static void ra_http(const char *url, const char *post, const char *ctype, const char *ua, rl_ra_http_done_fn done,
+                    void *token, void *ud) {
+    (void)ud;
+    /* casual only: never send a hardcore flag, nor a leaderboard entry (RA ranks those in hardcore only). The library
+       never asks for either; this stays as a second lock. */
+    if (asks_hardcore(url) || asks_hardcore(post) || (post && strstr(post, "r=submitlbentry")) ||
+        (url && strstr(url, "r=submitlbentry"))) {
+        rt_logf("ra: refused a hardcore request\n");
+        done(token, 403, "", 0);
         return;
     }
-    r->url = dup_s(rq->url);
-    r->post = dup_s(rq->post_data);
-    r->ctype = dup_s(rq->content_type);
-    r->cb = cb;
-    r->cb_data = cb_data;
+    Req *r = req_new(url, post, ctype, ua, done, token);
+    if (!r) { done(token, -1, "", 0); return; }
     enqueue(r);
 }
 
@@ -457,12 +459,8 @@ static void pump(void) {
         Req *r = pop(&done_head, &done_tail);
         q_unlock();
         if (!r) return;
-        rc_api_server_response_t resp;
-        resp.body = r->body ? r->body : "";
-        resp.body_length = r->body_len;
-        resp.http_status_code = r->status;
-        r->cb(&resp, r->cb_data);
-        free(r->url); free(r->post); free(r->ctype); free(r->body); free(r);
+        r->done(r->ud, r->status, r->body ? r->body : "", r->body ? r->body_len : 0);
+        free(r->url); free(r->post); free(r->ctype); free(r->ua); free(r->body); free(r);
     }
 }
 
@@ -501,132 +499,144 @@ static Badge *badge_of(uint32_t id) {
     return NULL;
 }
 
-static void RC_CCONV badge_done(const rc_api_server_response_t *r, void *ud) {
+static void badge_done(void *ud, int status, const char *body, size_t len) {
     Badge *b = badge_of((uint32_t)(uintptr_t)ud);
     if (!b) return;
     b->state = 2;
-    if (r->http_status_code == 200 && r->body_length > 8 && !memcmp(r->body, "\x89PNG", 4) &&
-        (b->png = malloc(r->body_length)) != NULL) {
-        memcpy(b->png, r->body, r->body_length);
-        b->png_len = r->body_length;
+    if (status == 200 && len > 8 && !memcmp(body, "\x89PNG", 4) && (b->png = malloc(len)) != NULL) {
+        memcpy(b->png, body, len);
+        b->png_len = len;
     } else {
-        rt_logf("ra: badge %u not loaded (http %d)\n", b->id, r->http_status_code);
+        rt_logf("ra: badge %u not loaded (http %d)\n", b->id, status);
     }
 }
 
 /* fetch one badge picture (id 0 = the game's icon) */
 static void badge_fetch(uint32_t id, const char *url) {
     if (!url || strncmp(url, "http", 4) || badge_of(id) || n_badges >= BADGES) return;
-    Req *r = calloc(1, sizeof *r);
+    Req *r = req_new(url, NULL, NULL, rl_ra_user_agent(), badge_done, (void *)(uintptr_t)id);
     if (!r) return;
     Badge *b = &badges[n_badges++];
     memset(b, 0, sizeof *b);
     b->id = id; b->state = 1;
-    r->url = dup_s(url);
-    r->cb = badge_done;
-    r->cb_data = (void *)(uintptr_t)id;
     enqueue(r);
 }
 
-/* after the game loads: the badges of the achievements still to earn, and the game's icon (set complete) */
-static void badges_prefetch(void) {
-    char url[512];
-    rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_PROMOTED,
-                                                                        RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
-    int n = 0;
-    if (l) {
-        for (uint32_t i = 0; i < l->num_buckets; i++)
-            for (uint32_t k = 0; k < l->buckets[i].num_achievements; k++) {
-                const rc_client_achievement_t *a = l->buckets[i].achievements[k];
-                if (a->unlocked) continue;
-                if (rc_client_achievement_get_image_url(a, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof url) == RC_OK) {
-                    badge_fetch(a->id * 2, url);
-                    n++;
-                }
-            }
-        rc_client_destroy_achievement_list(l);
-    }
-    const rc_client_game_t *g = rc_client_get_game_info(client);
-    if (g && rc_client_game_get_image_url(g, url, sizeof url) == RC_OK) badge_fetch(0, url);
-    rt_logf("ra: fetching %d badges\n", n);
+/* where things stand, for the F1 row and the list: the library's rl_ra_status, plus what only the notices tell */
+enum { ST_NONE, ST_NOLOGIN, ST_LOGIN_FAILED, ST_LOAD_FAILED, ST_NO_NET };
+static int ra_st;
+static int ra_on;   /* rl_ra_enable ran (opt.ra on); off = rl_ra_shutdown */
+static int ra_held = -1;   /* what rl_ra_hold was told (-1: not yet; the library forgets it when it stops) */
+
+/* "12/30" -> 40 */
+static float progress_pct(const char *p) {
+    unsigned a = 0, b = 0;
+    if (!p || sscanf(p, "%u/%u", &a, &b) != 2 || !b) return 0;
+    return a >= b ? 100.0f : 100.0f * (float)a / (float)b;
+}
+
+/* the colour picture of a locked achievement: RetroAchievements' badge address without "_lock" */
+static int unlocked_url(const char *url, char *out, size_t n) {
+    const char *p = url ? strstr(url, "_lock.png") : NULL;
+    if (!p || (size_t)(p - url) + 5 >= n) return 0;
+    snprintf(out, n, "%.*s.png", (int)(p - url), url);
+    return 1;
 }
 
 /* ---- achievement list ----
-   A snapshot of rcheevos' list for the menus, rebuilt at most twice a second while a menu asks for it. The first
-   call also fetches the badges the toasts do not need: the colour picture of each earned achievement and the grey
-   one of each still locked (memory only, like the toast badges). */
-static rc_client_achievement_list_t *al;
+   A copy of the library's list for the menus, rebuilt at most twice a second while a menu asks for it (its strings
+   only live during the call). Each badge is fetched the first time the list shows it: the colour picture of each
+   earned achievement and the grey one of each still locked (memory only, like the toast badges). The unlock date is
+   not part of the library's list, so it stays empty. */
+typedef struct { RaAch a; char *title, *desc; uint32_t id; char url[300]; } AchCopy;
+static AchCopy *ac;
 static RaAch *al_items;
-static int al_n;
+static int al_n, al_cap, al_build;
+static unsigned sum_un, sum_all, sum_pts_un, sum_pts;
 static uint32_t al_time;
-static int ra_st_get(void);
+
+static void list_add(const rl_ra_achievement_t *x, void *ud) {
+    (void)ud;
+    if (al_build == al_cap) {
+        int nc = al_cap ? al_cap * 2 : 64;
+        AchCopy *n = realloc(ac, sizeof *ac * nc);
+        if (!n) return;
+        ac = n; al_cap = nc;
+    }
+    AchCopy *c = &ac[al_build++];
+    memset(c, 0, sizeof *c);
+    c->title = dup_s(x->title);
+    c->desc = dup_s(x->description);
+    c->id = x->id;
+    snprintf(c->url, sizeof c->url, "%s", x->image_url);
+    c->a.points = x->points;
+    c->a.unlocked = x->unlocked != 0;
+    if (!c->a.unlocked && x->progress[0]) {
+        snprintf(c->a.progress, sizeof c->a.progress, "%s", x->progress);
+        c->a.pct = progress_pct(x->progress);
+    }
+    c->a.key = x->id * 2 + (c->a.unlocked ? 0 : 1);
+}
+
+static void list_free(void) {
+    for (int i = 0; i < al_build; i++) { free(ac[i].title); free(ac[i].desc); }
+    al_build = 0;
+}
+
+/* rebuild the copy (at most every 500 ms); 0 = no set running */
+static int list_refresh(int force) {
+    uint32_t now = plat_ms();
+    if (rl_ra_status() != RL_RA_ACTIVE) return 0;
+    if (!force && al_items && now - al_time <= 500) return 1;
+    al_time = now;
+    list_free();
+    rl_ra_list(list_add, NULL);
+    RaAch *it = realloc(al_items, sizeof *it * (al_build ? al_build : 1));
+    if (!it) return al_items != NULL;
+    al_items = it;
+    int k = 0;
+    sum_un = sum_all = sum_pts_un = sum_pts = 0;
+    for (int pass = 0; pass < 2; pass++)   /* earned first */
+        for (int i = 0; i < al_build; i++) {
+            AchCopy *c = &ac[i];
+            if (c->a.unlocked != (pass == 0)) continue;
+            c->a.title = c->title ? c->title : "";
+            c->a.desc = c->desc ? c->desc : "";
+            al_items[k++] = c->a;
+            sum_all++; sum_pts += c->a.points;
+            if (c->a.unlocked) { sum_un++; sum_pts_un += c->a.points; }
+        }
+    al_n = k;
+    return 1;
+}
 
 int ra_list(const RaAch **items, char *head, int n) {
     *items = NULL;
     if (!opt.ra) { snprintf(head, n, "RetroAchievements is off. Turn it on in Settings > Game/Input > RetroAchievements."); return -1; }
-    if (!client || !rc_client_is_game_loaded(client)) {
-        const rc_client_user_t *u = client ? rc_client_get_user_info(client) : NULL;
-        if (!u) snprintf(head, n, "Not logged in to RetroAchievements.");
+    int st = ra_on ? rl_ra_status() : RL_RA_OFF;
+    if (st != RL_RA_ACTIVE) {
+        if (ra_st == ST_NO_NET) snprintf(head, n, "RetroAchievements needs a network connection (%s).",
+#if !defined(_WIN32) && !defined(__ANDROID__)
+                                         "install your system's curl package"
+#else
+                                         "no network"
+#endif
+                                         );
+        else if (st == RL_RA_SIGNED_OUT || st == RL_RA_OFF) snprintf(head, n, "Not logged in to RetroAchievements.");
         else snprintf(head, n, "Achievements are not loaded (%s).",
-                      ra_st_get() == 5 ? "disc not known" : ra_st_get() == 6 ? "offline" : "loading...");   /* ST_UNKNOWN_GAME, ST_LOAD_FAILED */
+                      st == RL_RA_NO_GAME ? "disc not known" : ra_st == ST_LOAD_FAILED ? "offline" : "loading...");
         return -1;
     }
-    uint32_t now = plat_ms();
-    if (!al || now - al_time > 500) {
-        al_time = now;
-        rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_PROMOTED,
-                                                                            RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
-        if (l) {
-            int cnt = 0;
-            for (uint32_t i = 0; i < l->num_buckets; i++) cnt += (int)l->buckets[i].num_achievements;
-            RaAch *it = calloc(cnt ? cnt : 1, sizeof *it);
-            if (it) {
-                int k = 0;
-                for (int pass = 0; pass < 2; pass++)   /* earned first */
-                    for (uint32_t i = 0; i < l->num_buckets; i++)
-                        for (uint32_t j = 0; j < l->buckets[i].num_achievements; j++) {
-                            const rc_client_achievement_t *a = l->buckets[i].achievements[j];
-                            int un = a->unlocked != 0;
-                            if (un != (pass == 0)) continue;
-                            RaAch *x = &it[k++];
-                            x->title = a->title ? a->title : "";
-                            x->desc = a->description ? a->description : "";
-                            x->points = a->points;
-                            x->unlocked = un;
-                            x->key = a->id * 2 + (un ? 0 : 1);
-                            if (un && a->unlock_time) {
-                                time_t t = a->unlock_time;
-                                struct tm *tm = localtime(&t);
-                                if (tm) strftime(x->when, sizeof x->when, "%Y-%m-%d", tm);
-                            }
-                            if (!un && a->measured_progress[0]) {
-                                snprintf(x->progress, sizeof x->progress, "%s", a->measured_progress);
-                                x->pct = a->measured_percent;
-                            }
-                            if (!badge_of(x->key)) {
-                                char url[512];
-                                if (rc_client_achievement_get_image_url(a, un ? RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED :
-                                                                        RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE, url, sizeof url) == RC_OK)
-                                    badge_fetch(x->key, url);
-                            }
-                        }
-                if (al) rc_client_destroy_achievement_list(al);
-                free(al_items);
-                al = l; al_items = it; al_n = k;
-            } else {
-                rc_client_destroy_achievement_list(l);
-            }
-        }
-    }
-    for (int i = 0; i < al_n; i++) {   /* badges arrive while the menu is open */
+    list_refresh(0);
+    for (int i = 0; i < al_n; i++) {   /* badges: fetched the first time they show, arrive while the menu is open */
+        const AchCopy *c = NULL;
+        for (int j = 0; j < al_build; j++) if (ac[j].a.key == al_items[i].key) { c = &ac[j]; break; }
+        if (c && !badge_of(c->a.key)) badge_fetch(c->a.key, c->url);
         const Badge *b = badge_of(al_items[i].key);
         al_items[i].png = b && b->png ? b->png : NULL;
         al_items[i].png_len = b && b->png ? b->png_len : 0;
     }
-    rc_client_user_game_summary_t s;
-    rc_client_get_user_game_summary(client, &s);
-    snprintf(head, n, "%u of %u unlocked, %u of %u points (casual)", s.num_unlocked_achievements, s.num_promoted_achievements,
-             s.points_unlocked, s.points_available);
+    snprintf(head, n, "%u of %u unlocked, %u of %u points (casual). " RL_RA_CREDIT, sum_un, sum_all, sum_pts_un, sum_pts);
     *items = al_items;
     return al_n;
 }
@@ -840,140 +850,139 @@ void ra_toast_update(int cw, int ch, int paused) {
 }
 #endif
 
-/* ---- events ---- */
-static void RC_CCONV on_event(const rc_client_event_t *e, rc_client_t *c) {
-    (void)c;
-    switch (e->type) {
-    case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED: {
-        char head[96];
-        snprintf(head, sizeof head, "Achievement unlocked - %u point%s", e->achievement->points, e->achievement->points == 1 ? "" : "s");
-        toast_push(e->achievement->id * 2, head, e->achievement->title, e->achievement->description);
-        break;
-    }
-    case RC_CLIENT_EVENT_GAME_COMPLETED: {
-        const rc_client_game_t *g = rc_client_get_game_info(client);
-        rc_client_user_game_summary_t s;
-        rc_client_get_user_game_summary(client, &s);
-        char desc[96];
-        snprintf(desc, sizeof desc, "All %u achievements earned (casual)", s.num_promoted_achievements);
-        toast_push(0, "Set complete", g && g->title ? g->title : "Rugrats: Search for Reptar", desc);
-        break;
-    }
-    case RC_CLIENT_EVENT_SERVER_ERROR:
-        say("RetroAchievements: %s", e->server_error && e->server_error->error_message ? e->server_error->error_message : "server error");
-        break;
-    case RC_CLIENT_EVENT_DISCONNECTED:
-        say("RetroAchievements: offline, unlocks will be sent later");
-        break;
-    case RC_CLIENT_EVENT_RECONNECTED:
-        say("RetroAchievements: back online");
-        break;
-    case RC_CLIENT_EVENT_LEADERBOARD_STARTED:
-    case RC_CLIENT_EVENT_LEADERBOARD_FAILED:
-    case RC_CLIENT_EVENT_LEADERBOARD_SUBMITTED:
-        if (e->leaderboard) rt_logf("ra: leaderboard event %u: %s\n", e->type, e->leaderboard->title);
-        break;
-    default:
-        break;
-    }
+/* ---- the library's notices (game thread, from rl_ach_frame / rl_ra_idle) ---- */
+#ifdef RA_SDL_HOST
+#define LOGIN_HINT "log in from the menu (Settings > Game/Input > RetroAchievements login)"
+#else
+#define LOGIN_HINT "log in with the launcher (Settings > Game/Input)"
+#endif
+
+/* after the set loads: the colour badges of the achievements still to earn (the toasts need them), and the game's
+   icon (set complete) */
+static void prefetch_one(const rl_ra_achievement_t *x, void *ud) {
+    char url[300];
+    if (!x->unlocked && unlocked_url(x->image_url, url, sizeof url)) { badge_fetch(x->id * 2, url); (*(int *)ud)++; }
 }
 
-static void RC_CCONV on_log(const char *m, const rc_client_t *c) {
-    (void)c;
-    rt_logf("rcheevos: %s\n", m);
-}
-
-/* where the connection stands, for the F1 row (ra_status) */
-enum { ST_NONE, ST_NOLOGIN, ST_LOGGING_IN, ST_LOGIN_FAILED, ST_LOADING, ST_UNKNOWN_GAME, ST_LOAD_FAILED, ST_READY, ST_NO_NET };
-static int ra_st;
-static int ra_st_get(void) { return ra_st; }
-
-static void RC_CCONV on_load(int result, const char *err, rc_client_t *c, void *ud) {
+static void on_notice(const rl_ra_notice_t *e, void *ud) {
     (void)ud;
-    if (result != RC_OK) {
-        ra_st = result == RC_NO_GAME_LOADED ? ST_UNKNOWN_GAME : ST_LOAD_FAILED;
-        if (result == RC_NO_GAME_LOADED) say("RetroAchievements: this disc is not known to RetroAchievements");
-        else say("RetroAchievements: game load failed: %s", err ? err : rc_error_str(result));
-        return;
-    }
-    ra_st = ST_READY;
-    rc_client_user_game_summary_t s;
-    rc_client_get_user_game_summary(c, &s);
-    const rc_client_game_t *g = rc_client_get_game_info(c);
-    rt_logf("ra: game %u \"%s\" hash %s\n", g ? g->id : 0, g && g->title ? g->title : "?", g && g->hash ? g->hash : "?");
-    say("RetroAchievements (casual): %u of %u unlocked", s.num_unlocked_achievements, s.num_promoted_achievements);
-    badges_prefetch();
-    if (toast_sound) spu_chime_load();
-}
-
-static void RC_CCONV on_login(int result, const char *err, rc_client_t *c, void *ud) {
-    (void)ud;
-    if (result != RC_OK) {
+    switch (e->kind) {
+    case RL_RA_NOTICE_SIGNED_IN:
+        ra_st = ST_NONE;
+        rt_logf("ra: logged in as %s\n", rl_ra_user());
+        if (rl_ra_user()[0]) ini_set(ini_file, SEC, "user", rl_ra_user());
+        if (used_password) {   /* the token is in retroachievements.json now; forget the password */
+            ini_set(ini_file, SEC, "password", "");
+            ini_set(ini_file, SEC, "enabled", "1");
+        }
+        used_password = 0;
+        break;
+    case RL_RA_NOTICE_SIGN_IN_FAILED:
         ra_st = ST_LOGIN_FAILED;
         used_password = 0;
-#ifdef RA_SDL_HOST
-        say("RetroAchievements: login failed (%s)", err ? err : rc_error_str(result));
-#else
-        say("RetroAchievements: login failed (%s). Log in again with the launcher", err ? err : rc_error_str(result));
-#endif
-        return;
+        say("RetroAchievements: login failed (%s)", e->text);
+        break;
+    case RL_RA_NOTICE_SIGN_IN_AGAIN:
+        ra_st = ST_LOGIN_FAILED;
+        say("RetroAchievements: the saved login stopped working, " LOGIN_HINT);
+        break;
+    case RL_RA_NOTICE_GAME_READY: {
+        ra_st = ST_NONE;
+        rt_logf("ra: game %u \"%s\"\n", (unsigned)e->id, e->title);
+        say("RetroAchievements: %s", e->text);
+        badge_fetch(0, e->image_url);
+        int n = 0;
+        rl_ra_list(prefetch_one, &n);
+        rt_logf("ra: fetching %d badges\n", n);
+        if (toast_sound) spu_chime_load();
+        list_refresh(1);
+        break;
     }
-    const rc_client_user_t *u = rc_client_get_user_info(c);
-    if (used_password && u && u->token) {   /* keep the token, forget the password */
-        if (u->username) ini_set(ini_file, SEC, "user", u->username);
-        ini_set(ini_file, SEC, "token", u->token);
-        ini_set(ini_file, SEC, "password", "");
-        ini_set(ini_file, SEC, "enabled", "1");
+    case RL_RA_NOTICE_GAME_NOT_FOUND:
+        say("RetroAchievements: this disc is not known to RetroAchievements");
+        break;
+    case RL_RA_NOTICE_UNLOCK: {
+        char head[96];
+        badge_fetch(e->id * 2, e->image_url);
+        snprintf(head, sizeof head, "Achievement unlocked - %u point%s", (unsigned)e->points, e->points == 1 ? "" : "s");
+        toast_push(e->id * 2, head, e->title, e->text);
+        al_time = 0;   /* the list and the F1 row count it */
+        break;
     }
-    used_password = 0;
-    rt_logf("ra: logged in as %s\n", u && u->display_name ? u->display_name : "?");
-    ra_st = ST_LOADING;
-    rc_client_begin_identify_and_load_game(c, RC_CONSOLE_PLAYSTATION, opt.disc, NULL, 0, on_load, NULL);
+    case RL_RA_NOTICE_COMPLETED: {
+        char desc[96];
+        list_refresh(1);
+        snprintf(desc, sizeof desc, "All %u achievements earned (casual)", sum_all);
+        toast_push(0, "Set complete", rl_ra_game_title()[0] ? rl_ra_game_title() : "Rugrats: Search for Reptar", desc);
+        break;
+    }
+    case RL_RA_NOTICE_SERVER_ERROR:
+        if (rl_ra_status() == RL_RA_SIGNED_IN) ra_st = ST_LOAD_FAILED;   /* the game lookup failed: tried again later */
+        say("RetroAchievements: %s", e->text);
+        break;
+    case RL_RA_NOTICE_DISCONNECTED:
+        say("RetroAchievements: offline, unlocks will be sent later");
+        break;
+    case RL_RA_NOTICE_RECONNECTED:
+        say("RetroAchievements: back online");
+        break;
+    default:   /* progress and challenge indicators: not shown (as before) */
+        break;
+    }
 }
 
-/* User-Agent: "RugratsRecomp/1.0 (<system> <version>) rcheevos/12.5" */
-static void make_agent(void) {
-    char clause[64] = "", os[128] = "?";
-    rc_client_get_user_agent_clause(client, clause, sizeof clause);
-#if defined(_WIN32)
-    OSVERSIONINFOW v = { sizeof v };
-    typedef LONG (WINAPI *RtlGetVersionFn)(OSVERSIONINFOW *);
-    RtlGetVersionFn rgv = (RtlGetVersionFn)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
-    if (!rgv || rgv(&v) != 0) { v.dwMajorVersion = 10; v.dwMinorVersion = 0; v.dwBuildNumber = 0; }
-    snprintf(os, sizeof os, "Windows NT %lu.%lu.%lu", (unsigned long)v.dwMajorVersion, (unsigned long)v.dwMinorVersion,
-             (unsigned long)v.dwBuildNumber);
-#elif defined(__ANDROID__)
-    char rel[PROP_VALUE_MAX] = "";
-    __system_property_get("ro.build.version.release", rel);
-    snprintf(os, sizeof os, "Android %s", rel[0] ? rel : "?");
-#else
-    struct utsname u;
-    if (uname(&u) == 0) snprintf(os, sizeof os, "%s %s %s", u.sysname, u.release, u.machine);
-    else snprintf(os, sizeof os, "Linux");
+static void on_log(const char *m, void *ud) { (void)ud; rt_logf("rcheevos: %s\n", m); }
+
+/* ---- the sign-in file ----
+   The library keeps the sign-in in <game folder>/retroachievements.json ({"user", "token"}). Its folder as UTF-8: the
+   Windows host has an ANSI path, the SDL hosts a UTF-8 one. */
+static void data_dir(char *out, size_t n) {
+    snprintf(out, n, "%s", ini_file);
+    char *s = strrchr(out, '/'), *b = strrchr(out, '\\');
+    if (b > s) s = b;
+    if (s) *s = 0; else snprintf(out, n, ".");
+#if defined(_WIN32) && !defined(RA_SDL_HOST)
+    wchar_t w[1100];
+    char u[1600];
+    if (MultiByteToWideChar(CP_ACP, 0, out, -1, w, 1100) && WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, NULL, NULL))
+        snprintf(out, n, "%s", u);
 #endif
-    snprintf(agent, sizeof agent, RA_AGENT " (%s) %s", os, clause);
-    rt_logf("ra: user agent %s\n", agent);
 }
 
-/* the client, the HTTP backend and its thread, once */
-static int ra_init(void) {
-    static int failed;
-    if (client) return 1;
-    if (failed) return 0;
-    rc_client_t *c = rc_client_create(ra_read, server_call);
-    if (!c) return 0;
-    client = c;
-    rc_client_set_hardcore_enabled(client, 0);
-    rc_client_set_unpromoted_enabled(client, 0);
-    rc_client_enable_logging(client, RC_CLIENT_LOG_LEVEL_INFO, on_log);
-    rc_client_set_event_handler(client, on_event);
-    const char *e = getenv("RUGRATS_RA_HOST");   /* tests: a local mock server */
-    if (e) rc_client_set_host(client, e);
-    make_agent();
-    if (!http_init() || !thread_start()) {
-        rc_client_destroy(client);
-        client = NULL;
-        failed = 1;
+static void json_str(FILE *f, const char *s) {
+    fputc('"', f);
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\') fputc('\\', f);
+        if ((unsigned char)*s >= 0x20) fputc(*s, f);
+    }
+    fputc('"', f);
+}
+
+/* rugrats.ini of an older build (or the launcher) has [retroachievements] token=: move it to the library's file */
+static void move_ini_token(void) {
+    char user[128], token[128], path[1200];
+    ini_open(ini_file);
+    ini_str(SEC, "user", "", user, sizeof user);
+    ini_str(SEC, "token", "", token, sizeof token);
+    if (!user[0] || !token[0]) return;
+    snprintf(path, sizeof path, "%s", ini_file);
+    char *s = strrchr(path, '/'), *b = strrchr(path, '\\');
+    if (b > s) s = b;
+    snprintf(s ? s + 1 : path, sizeof path - (size_t)(s ? s + 1 - path : 0), "retroachievements.json");
+    FILE *f = fopen(path, "wb");   /* the ANSI path, as the ini's */
+    if (!f) { rt_logf("ra: could not write %s\n", path); return; }
+    fputs("{\n\t\"user\":\t", f); json_str(f, user); fputs(",\n\t\"token\":\t", f); json_str(f, token); fputs("\n}\n", f);
+    fclose(f);
+    ini_set(ini_file, SEC, "token", "");
+    rt_logf("ra: login moved from rugrats.ini to retroachievements.json\n");
+}
+
+/* turn the library's RetroAchievements on: sign in with the saved token, then find the game by the disc */
+static int ra_turn_on(void) {
+    static int net_tried, net_ok;
+    if (ra_on) return 1;
+    if (!net_tried) { net_tried = 1; net_ok = http_init() && thread_start(); }
+    if (!net_ok) {
         ra_st = ST_NO_NET;
 #if !defined(_WIN32) && !defined(__ANDROID__)
         say("RetroAchievements: needs libcurl (install your system's curl package)");
@@ -982,60 +991,72 @@ static int ra_init(void) {
 #endif
         return 0;
     }
+    if (!rl_ra_enable(RA_NAME, RA_VERSION)) { say("RetroAchievements: could not start"); return 0; }
+    ra_on = 1;
+    ra_held = -1;
+    ra_st = ST_NONE;
+    rt_logf("ra: user agent %s\n", rl_ra_user_agent());
+    rl_ra_load_game_file(opt.disc);
     return 1;
 }
 
-/* log in with what the ini holds (user + token; a hand-written password works once) */
-static void ra_login(void) {
-    char user[128], token[128], pass[256];
+static void ra_turn_off(void) {
+    if (!ra_on) return;
+    rl_ra_shutdown();   /* the sign-in file stays */
+    ra_on = 0;
+    al_n = 0; al_time = 0; list_free();
+}
+
+void ra_start(const char *ini_path) {
+    void rla_start(void);
+    char dir[1200], user[128], pass[256];
+    snprintf(ini_file, sizeof ini_file, "%s", ini_path);
+    rla_start();   /* rl_ach_init: the console and the memory reader, shared with Recomp Achievements */
+    const char *e = getenv("RUGRATS_RA");   /* tests: 0 = off, 1 = on */
+    if (e) opt.ra = atoi(e) != 0;
+    e = getenv("RUGRATS_RA_HOST");          /* tests: a local mock server */
+    if (e) { rt_logf("ra: test host %s\n", e); rl_ra_set_host(e); }
+    ini_open(ini_file);
+    toast_sound = ini_int(SEC, "sound", 1) != 0;
+    rl_ra_on_notice(on_notice, NULL);
+    rl_ra_on_log(on_log, NULL);
+    rl_ra_set_http(ra_http, NULL);
+    move_ini_token();
+    data_dir(dir, sizeof dir);
+    rl_ra_set_data_dir(dir);
+    if (!opt.ra || !ra_turn_on()) return;
     ini_open(ini_file);
     ini_str(SEC, "user", "", user, sizeof user);
-    ini_str(SEC, "token", "", token, sizeof token);
     ini_str(SEC, "password", "", pass, sizeof pass);
-    if (!user[0] || (!token[0] && !pass[0])) {
-        ra_st = ST_NOLOGIN;
-#ifdef RA_SDL_HOST
-        say("RetroAchievements: log in from the menu (Settings > Game/Input > RetroAchievements login)");
-#else
-        say("RetroAchievements: log in with the launcher (Settings > Game/Input)");
-#endif
-        return;
-    }
-    if (!ra_init()) return;
-    ra_st = ST_LOGGING_IN;
-    if (token[0]) {
-        rc_client_begin_login_with_token(client, user, token, on_login, NULL);
-    } else {
-        used_password = 1;
-        rc_client_begin_login_with_password(client, user, pass, on_login, NULL);
+    if (rl_ra_status() == RL_RA_SIGNED_OUT) {
+        if (user[0] && pass[0]) { used_password = 1; rl_ra_login(user, pass); }
+        else { ra_st = ST_NOLOGIN; say("RetroAchievements: " LOGIN_HINT); }
     }
     memset(pass, 0, sizeof pass);
 }
 
-void ra_start(const char *ini_path) {
-    snprintf(ini_file, sizeof ini_file, "%s", ini_path);
-    const char *e = getenv("RUGRATS_RA");   /* tests: 0 = off, 1 = on */
-    if (e) opt.ra = atoi(e) != 0;
-    if (getenv("RUGRATS_RA_HOST")) rt_logf("ra: test host %s\n", getenv("RUGRATS_RA_HOST"));
-    ini_open(ini_file);
-    toast_sound = ini_int(SEC, "sound", 1) != 0;
-    if (opt.ra) ra_login();
-}
-
-/* in-game login (SDL host's menu page): a fresh password login; the token is written when it succeeds */
+/* in-game login (SDL host's menu page): a fresh password login; the library keeps the token when it succeeds */
 void ra_login_password(const char *user, const char *pass) {
     if (!user[0] || !pass[0]) { say("RetroAchievements: enter your user name and password"); return; }
-    if (!ra_init()) return;
-    if (rc_client_get_user_info(client)) rc_client_logout(client);
     opt.ra = 1;
-    ra_st = ST_LOGGING_IN;
+    if (!ra_turn_on()) return;
     used_password = 1;
+    ra_st = ST_NONE;
     rt_logf("ra: logging in as %s\n", user);
-    rc_client_begin_login_with_password(client, user, pass, on_login, NULL);
+    rl_ra_login(user, pass);
 }
 
 void ra_logout(void) {
-    if (client) rc_client_logout(client);
+    if (ra_on) rl_ra_logout();   /* forgets retroachievements.json */
+    else {
+        char path[1200];
+        snprintf(path, sizeof path, "%s", ini_file);
+        char *s = strrchr(path, '/'), *b = strrchr(path, '\\');
+        if (b > s) s = b;
+        snprintf(s ? s + 1 : path, sizeof path - (size_t)(s ? s + 1 - path : 0), "retroachievements.json");
+        remove(path);
+    }
+    ra_turn_off();
     ini_set(ini_file, SEC, "token", "");
     ini_set(ini_file, SEC, "password", "");
     ini_set(ini_file, SEC, "enabled", "0");
@@ -1045,62 +1066,69 @@ void ra_logout(void) {
 }
 
 int ra_user(char *out, int n) {
-    const rc_client_user_t *u = client ? rc_client_get_user_info(client) : NULL;
-    if (u && u->display_name) { snprintf(out, n, "%s", u->display_name); return 1; }
+    const char *u = ra_on ? rl_ra_user() : "";
+    if (u[0]) { snprintf(out, n, "%s", u); return 1; }
     ini_open(ini_file);
     ini_str(SEC, "user", "", out, (size_t)n);
     return 0;
 }
 
-/* F1 row changed opt.ra. Off: achievements are not checked (the login stays). On: log in if not done yet. */
+/* F1 row changed opt.ra. Off: RetroAchievements stops (the login stays). On: it starts again and logs in. */
 void ra_apply(void) {
-    if (!opt.ra) { say("RetroAchievements off"); return; }
-    if (!client || ra_st == ST_NONE || ra_st == ST_NOLOGIN || ra_st == ST_LOGIN_FAILED) ra_login();
-    else say("RetroAchievements on");
+    if (!opt.ra) { ra_turn_off(); say("RetroAchievements off"); return; }
+    if (ra_turn_on()) {
+        if (rl_ra_status() == RL_RA_SIGNED_OUT) { ra_st = ST_NOLOGIN; say("RetroAchievements: " LOGIN_HINT); }
+        else say("RetroAchievements on");
+    }
 }
 
 /* F1 row text */
 void ra_status(char *out, int n) {
     if (!opt.ra) { snprintf(out, n, "Off"); return; }
-    switch (ra_st) {
-    case ST_LOGGING_IN: snprintf(out, n, "On - logging in..."); return;
-    case ST_LOGIN_FAILED: snprintf(out, n, "On - login failed"); return;
-    case ST_LOADING: snprintf(out, n, "On - loading..."); return;
-    case ST_UNKNOWN_GAME: snprintf(out, n, "On - disc not known"); return;
-    case ST_LOAD_FAILED: snprintf(out, n, "On - offline"); return;
+    if (ra_st == ST_NO_NET) {
 #if !defined(_WIN32) && !defined(__ANDROID__)
-    case ST_NO_NET: snprintf(out, n, "On - needs libcurl"); return;
+        snprintf(out, n, "On - needs libcurl");
 #else
-    case ST_NO_NET: snprintf(out, n, "On - no network"); return;
+        snprintf(out, n, "On - no network");
 #endif
-    case ST_READY: {
-        rc_client_user_game_summary_t s;
-        rc_client_get_user_game_summary(client, &s);
-        const rc_client_user_t *u = rc_client_get_user_info(client);
-        snprintf(out, n, "On - %s, %u/%u", u && u->display_name ? u->display_name : "?", s.num_unlocked_achievements,
-                 s.num_promoted_achievements);
         return;
     }
-    default: snprintf(out, n, "On - not logged in"); return;
+    switch (ra_on ? rl_ra_status() : RL_RA_OFF) {
+    case RL_RA_SIGNING_IN: snprintf(out, n, "On - logging in..."); return;
+    case RL_RA_SIGNED_IN: snprintf(out, n, ra_st == ST_LOAD_FAILED ? "On - offline" : "On - loading..."); return;
+    case RL_RA_LOADING: snprintf(out, n, "On - loading..."); return;
+    case RL_RA_NO_GAME: snprintf(out, n, "On - disc not known"); return;
+    case RL_RA_ACTIVE:
+        list_refresh(0);
+        snprintf(out, n, "On - %s, %u/%u", rl_ra_user()[0] ? rl_ra_user() : "?", sum_un, sum_all);
+        return;
+    default: snprintf(out, n, ra_st == ST_LOGIN_FAILED ? "On - login failed" : "On - not logged in"); return;
     }
 }
 
+/* each 60 Hz vblank, before rla_vblank's rl_ach_frame (which checks the rules): hand over finished requests */
 void ra_vblank(void) {
-    if (!client) return;
+    int mods_ram_live(void);
+    if (!ra_on) return;
     last_vblank_ms = plat_ms();
     pump();
-    if (opt.ra) rc_client_do_frame(client);
+    int hold = mods_ram_live();   /* the rules expect the original game */
+    if (hold != ra_held) {
+        rl_ra_hold(hold);
+        if (ra_held >= 0 || hold) rt_logf("ra: %s\n", hold ? "held (a mod with RAM codes is on)" : "checking again");
+        ra_held = hold;
+    }
 }
 
 /* each presented frame: replies still arrive while the game is paused (F1 menu, loading) */
 void ra_idle(void) {
-    if (!client) return;
+    if (!ra_on) return;
     pump();
     static uint32_t last_idle;
     uint32_t now = plat_ms();
-    if (opt.ra && now - last_vblank_ms > 250 && now - last_idle > 250) {
+    if (now - last_vblank_ms > 250 && now - last_idle > 250) {
         last_idle = now;
-        rc_client_idle(client);
+        rl_ra_idle();
     }
 }
 
@@ -1108,15 +1136,16 @@ void ra_state(StateIO *s) {
     st_prefix(s, "ra");
     uint32_t len = 0;
     uint8_t *buf = NULL;
+    int active = ra_on && rl_ra_status() == RL_RA_ACTIVE;
     if (!st_loading(s)) {
-        if (client && rc_client_is_game_loaded(client)) {
-            len = (uint32_t)rc_client_progress_size(client);
+        if (active) {
+            len = (uint32_t)rl_ra_state_size();
             buf = len ? malloc(len) : NULL;
-            if (!buf || rc_client_serialize_progress_sized(client, buf, len) != RC_OK) len = 0;
+            if (!buf || !rl_ra_state_save(buf, len)) len = 0;
         }
         ST(s, len);
         if (len) ST_N(s, "progress", buf, len);
-        if (client) rt_logf("ra: progress saved (%u bytes)\n", (unsigned)len);
+        if (ra_on) rt_logf("ra: progress saved (%u bytes)\n", (unsigned)len);
         free(buf);
         return;
     }
@@ -1125,15 +1154,15 @@ void ra_state(StateIO *s) {
         buf = malloc(len);
         if (buf) ST_N(s, "progress", buf, len);
     }
-    if (client && rc_client_is_game_loaded(client)) {
-        int ok = buf && rc_client_deserialize_progress_sized(client, buf, len) == RC_OK;
-        if (!ok) rc_client_reset(client);
+    if (active) {
+        int ok = buf && rl_ra_state_load(buf, len);
+        if (!ok) rl_ra_reset();
         rt_logf("ra: progress %s\n", ok ? "restored" : "reset (state has none)");
     }
     free(buf);
 }
 
-#else   /* built without rcheevos */
+#else   /* built without rcheevos or the Recomp Achievements library */
 void ra_start(const char *ini_path) { (void)ini_path; }
 void ra_apply(void) {}
 void ra_status(char *out, int n) { snprintf(out, n, "Not in this build"); }

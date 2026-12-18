@@ -1,4 +1,5 @@
-/* RetroAchievements (ra.c): what the hosts call. Without RA_ENABLED every function is an empty stub. */
+/* RetroAchievements (ra.c, through the Recomp Achievements library's RetroAchievements part): what the hosts call.
+   Without RA_ENABLED + RLA_ENABLED every function is an empty stub. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -8,8 +9,9 @@ void ra_apply(void);                   /* the F1 row changed opt.ra */
 void ra_status(char *out, int n);      /* F1 row text: "Off", "On - name, 3/24", ... */
 void ra_idle(void);                    /* every presented frame: network replies while paused */
 
-/* in-game login (SDL host; the Windows launcher does it there): the password goes to RetroAchievements only and is
-   never written anywhere; a good login writes [retroachievements] user + token + enabled=1 */
+/* in-game login (SDL: the login page, Windows: the login window; the launcher can do it too): the password goes to
+   RetroAchievements only and is never written anywhere; a good login keeps the token in retroachievements.json and
+   writes [retroachievements] user + enabled=1 */
 void ra_login_password(const char *user, const char *pass);
 void ra_logout(void);
 int ra_user(char *out, int n);         /* 1 = logged in (out = the name), else 0 (out = the ini's user name, if any) */
@@ -31,7 +33,7 @@ typedef struct {
     const char *title, *desc;
     unsigned points;
     int unlocked;
-    char when[16];          /* earned: "2026-12-18" */
+    char when[16];          /* earned: "2026-12-18" (empty: the library's list has no dates) */
     char progress[24];      /* counting ones: "3/10" (else "") */
     float pct;              /* 0..100 for progress */
     const void *png;        /* badge: in colour when earned, grey when not; NULL while it loads or failed */

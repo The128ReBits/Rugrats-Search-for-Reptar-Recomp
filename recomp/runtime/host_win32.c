@@ -1227,6 +1227,10 @@ static void ac_levels(void);
 static void ac_mods(void);
 static void ac_ach(void);
 #include "ra.h"
+#ifdef RA_ENABLED
+#define RA_LOGIN_PAGE   /* "RetroAchievements login..." opens the login window (ac_ra) */
+static void ac_ra(void);
+#endif
 static void ac_binds(void);
 static void ac_qsave(void) { state_request(1, state_slot); menu_open = 0; pad_block = 1; }
 static void ac_qload(void) { state_request(0, state_slot); menu_open = 0; pad_block = 1; }
@@ -1573,6 +1577,179 @@ static void mod_draw(HDC dc, int cw, int ch) {
 static int ach_open, ach_sel, ach_top;
 static int av_x0, av_x1, av_y0, av_rowh;
 static void ac_ach(void) { ach_open = 1; ach_sel = 0; ach_top = 0; }
+#ifdef RA_ENABLED
+static void write_bmp(const char *name, const uint32_t *px, int w, int h);
+/* RetroAchievements login (F1 > Game/Input > RetroAchievements login...): a small window over the game in the menu's
+   colours, so the game signs in by itself however it was started (RecompLauncher too, where our launcher is not used).
+   User name + password; the password goes to RetroAchievements only (ra_login_password) and is never written: the
+   library keeps a login token in retroachievements.json. Log out forgets it. The game waits while it is open (the F1
+   menu has paused it already); the reply shows on the RetroAchievements row and as a message.
+   Test mode: RUGRATS_RA_DLGTEST=<user>:<password> fills it in, writes shots/radlg.bmp and presses Log in. */
+enum { RD_USER = 101, RD_PASS, RD_LOGIN, RD_LOGOUT, RD_CANCEL };
+static HWND rd_wnd, rd_user, rd_pass;
+static HFONT rd_font, rd_bold;
+static HBRUSH rd_bg, rd_field;
+static int rd_done;
+
+static void rd_close(void) { rd_done = 1; }
+
+static void rd_login(void) {
+    char u[128], p[256];
+    GetWindowTextA(rd_user, u, sizeof u);
+    GetWindowTextA(rd_pass, p, sizeof p);
+    if (!u[0] || !p[0]) { SetFocus(u[0] ? rd_pass : rd_user); MessageBeep(MB_ICONWARNING); return; }
+    ra_login_password(u, p);
+    SecureZeroMemory(p, sizeof p);
+    SetWindowTextA(rd_pass, "");
+    rd_close();
+}
+
+static void rd_button(const DRAWITEMSTRUCT *d) {
+    int primary = d->CtlID == RD_LOGIN, down = (d->itemState & ODS_SELECTED) != 0, focus = (d->itemState & ODS_FOCUS) != 0;
+    HBRUSH b = CreateSolidBrush(primary ? (down ? UI_ACCENT_LO : UI_ACCENT) : (down ? UI_BORDER : UI_FIELD));
+    FillRect(d->hDC, &d->rcItem, b);
+    DeleteObject(b);
+    HBRUSH fr = CreateSolidBrush(focus ? UI_SOFT : primary ? UI_ACCENT : UI_BORDER);
+    FrameRect(d->hDC, &d->rcItem, fr);
+    DeleteObject(fr);
+    char t[32];
+    GetWindowTextA(d->hwndItem, t, sizeof t);
+    SetBkMode(d->hDC, TRANSPARENT);
+    SetTextColor(d->hDC, primary ? UI_WHITE : UI_TEXT);
+    SelectObject(d->hDC, primary ? rd_bold : rd_font);
+    RECT r = d->rcItem;
+    DrawTextA(d->hDC, t, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+}
+
+static LRESULT CALLBACK rd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_CTLCOLORSTATIC:
+        SetTextColor((HDC)wp, GetDlgCtrlID((HWND)lp) == 1 ? UI_SOFT : UI_MUTED);
+        SetBkColor((HDC)wp, UI_BG);
+        return (LRESULT)rd_bg;
+    case WM_CTLCOLOREDIT:
+        SetTextColor((HDC)wp, UI_TEXT);
+        SetBkColor((HDC)wp, UI_FIELD);
+        return (LRESULT)rd_field;
+    case WM_DRAWITEM: rd_button((const DRAWITEMSTRUCT *)lp); return TRUE;
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case RD_LOGIN: case IDOK: rd_login(); return 0;
+        case RD_LOGOUT: ra_logout(); rd_close(); return 0;
+        case RD_CANCEL: case IDCANCEL: rd_close(); return 0;
+        }
+        break;
+    case WM_CLOSE: rd_close(); return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static HWND rd_ctl(const char *cls, const char *text, DWORD style, int id, int x, int y, int w, int hh, HFONT f) {
+    HWND c = CreateWindowExA(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, hh, rd_wnd, (HMENU)(INT_PTR)id,
+                             GetModuleHandle(NULL), NULL);
+    SendMessageA(c, WM_SETFONT, (WPARAM)f, TRUE);
+    return c;
+}
+
+static void ac_ra(void) {
+    static int reg;
+    HINSTANCE inst = GetModuleHandle(NULL);
+    if (!reg) {
+        WNDCLASSA wc = { 0 };
+        wc.lpfnWndProc = rd_proc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hbrBackground = rd_bg = CreateSolidBrush(UI_BG);
+        wc.lpszClassName = "RugratsRaLogin";
+        RegisterClassA(&wc);
+        rd_field = CreateSolidBrush(UI_FIELD);
+        rd_font = CreateFontA(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                              CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        rd_bold = CreateFontA(-15, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                              CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        reg = 1;
+    }
+    /* client 440 x 320, centred on the game window */
+    RECT wr = { 0, 0, 440, 320 }, gr;
+    DWORD st = WS_POPUP | WS_CAPTION | WS_SYSMENU, ex = WS_EX_DLGMODALFRAME | WS_EX_TOPMOST;
+    AdjustWindowRectEx(&wr, st, FALSE, ex);
+    GetWindowRect(wnd, &gr);
+    int w = wr.right - wr.left, h = wr.bottom - wr.top;
+    rd_wnd = CreateWindowExA(ex, "RugratsRaLogin", "RetroAchievements", st, (gr.left + gr.right - w) / 2,
+                             (gr.top + gr.bottom - h) / 2, w, h, wnd, NULL, inst, NULL);
+    if (!rd_wnd) return;
+    char who[128] = "";
+    int logged = ra_user(who, sizeof who);
+    char head[200];
+    snprintf(head, sizeof head, logged ? "Logged in as %s." : "Not logged in.", who);
+    rd_ctl("STATIC", head, SS_LEFT, 1, 20, 16, 400, 20, rd_bold);
+    rd_ctl("STATIC", "Earn the RetroAchievements set while you play (casual mode only). Your password goes to "
+                     "RetroAchievements only and is never saved: the game keeps a login token.",
+           SS_LEFT, 2, 20, 42, 400, 64, rd_font);
+    rd_ctl("STATIC", "User name", SS_LEFT, 3, 20, 120, 110, 20, rd_font);
+    rd_user = rd_ctl("EDIT", who, WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER, RD_USER, 140, 116, 280, 26, rd_font);
+    rd_ctl("STATIC", "Password", SS_LEFT, 4, 20, 158, 110, 20, rd_font);
+    rd_pass = rd_ctl("EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD | WS_BORDER, RD_PASS, 140, 154, 280, 26, rd_font);
+    SendMessageA(rd_user, EM_LIMITTEXT, 120, 0);
+    SendMessageA(rd_pass, EM_LIMITTEXT, 250, 0);
+    rd_ctl("BUTTON", "Log in", WS_TABSTOP | BS_OWNERDRAW, RD_LOGIN, 140, 200, 100, 32, rd_bold);
+    rd_ctl("BUTTON", "Log out", WS_TABSTOP | BS_OWNERDRAW, RD_LOGOUT, 250, 200, 80, 32, rd_font);
+    rd_ctl("BUTTON", "Cancel", WS_TABSTOP | BS_OWNERDRAW, RD_CANCEL, 340, 200, 80, 32, rd_font);
+    rd_ctl("STATIC", "Powered by RetroAchievements (retroachievements.org)", SS_LEFT, 5, 20, 254, 400, 20, rd_font);
+    rd_ctl("STATIC", "Tab moves between fields, Enter logs in, Esc closes.", SS_LEFT, 6, 20, 282, 400, 20, rd_font);
+    ShowWindow(rd_wnd, SW_SHOW);
+    SetFocus(who[0] ? rd_pass : rd_user);
+    EnableWindow(wnd, FALSE);
+    memset(keys, 0, sizeof keys);
+    rd_done = 0;
+    const char *t = test_frames ? getenv("RUGRATS_RA_DLGTEST") : NULL;   /* user:password */
+    if (t && strchr(t, ':')) {
+        char u[128];
+        snprintf(u, sizeof u, "%.*s", (int)(strchr(t, ':') - t), t);
+        SetWindowTextA(rd_user, u);
+        SetWindowTextA(rd_pass, strchr(t, ':') + 1);
+        UpdateWindow(rd_wnd);
+        RECT cr;
+        GetClientRect(rd_wnd, &cr);
+        HDC wdc = GetDC(rd_wnd), mdc = CreateCompatibleDC(wdc);
+        BITMAPINFO bi = { 0 };
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = cr.right; bi.bmiHeader.biHeight = -cr.bottom;
+        bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+        uint32_t *px = NULL;
+        HBITMAP bm = CreateDIBSection(wdc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+        if (bm && px) {
+            SelectObject(mdc, bm);
+            PrintWindow(rd_wnd, mdc, PW_CLIENTONLY);
+            GdiFlush();
+            write_bmp("radlg", px, cr.right, cr.bottom);
+        }
+        if (bm) DeleteObject(bm);
+        DeleteDC(mdc);
+        ReleaseDC(rd_wnd, wdc);
+        rt_logf("ra login window: test login\n");
+        rd_login();
+    }
+    MSG msg = { 0 };
+    while (!rd_done && GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && (msg.hwnd == rd_user || msg.hwnd == rd_pass)) {
+            rd_login();
+            continue;
+        }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { rd_close(); continue; }
+        if (IsDialogMessageA(rd_wnd, &msg)) continue;
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+    EnableWindow(wnd, TRUE);
+    DestroyWindow(rd_wnd);
+    rd_wnd = NULL;
+    SetForegroundWindow(wnd);
+    SetFocus(wnd);
+    memset(keys, 0, sizeof keys);
+    if (msg.message == WM_QUIT && !rd_done) PostQuitMessage((int)msg.wParam);
+}
+
+#endif
 static int ach_count(void) { const RaAch *a; char h[8]; int n = ra_list(&a, h, sizeof h); return n > 0 ? n : 0; }
 static void ach_clamp(void) {
     int n = ach_count();
@@ -2288,7 +2465,7 @@ static void menu_test_step(int step) {
         if (step > 4) menu_open = 0;
         return;
     }
-    /* RUGRATS_MENU_KEYS=<keys>: one key per step, U D L R = arrows, 0 = shot (menuN), then close; with
+    /* RUGRATS_MENU_KEYS=<keys>: one key per step, U D L R = arrows, E = Enter, 0 = shot (menuN), then close; with
        RUGRATS_MENU_TAB=<page> that page is shown first (e.g. TAB=5 KEYS=0RR0D0LL0 for the Debug page) */
     const char *mk = getenv("RUGRATS_MENU_KEYS");
     if (mk) {
@@ -2300,7 +2477,7 @@ static void menu_test_step(int step) {
             char n[32]; snprintf(n, sizeof n, "menu%d", shot++);
             if (back_px) write_bmp(n, back_px, back_w, back_h);
             rt_logf("menu test: %s tab %d row %d\n", n, menu_tab, menu_sel);
-        } else menu_key(c == 'U' ? VK_UP : c == 'D' ? VK_DOWN : c == 'L' ? VK_LEFT : VK_RIGHT);
+        } else menu_key(c == 'U' ? VK_UP : c == 'D' ? VK_DOWN : c == 'L' ? VK_LEFT : c == 'E' ? VK_RETURN : VK_RIGHT);
         return;
     }
     /* RUGRATS_MENU_ESC=1: the quit prompt instead (No shot, Yes shot, then =1 cancels with Esc, =2 quits) */

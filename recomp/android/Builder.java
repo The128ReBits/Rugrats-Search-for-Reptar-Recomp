@@ -759,11 +759,12 @@ public class Builder extends Activity {
             for (String n : cl)
                 if (n.endsWith(".c")) js.add(new String[] { "-O2", "rcheevos/" + d + "/" + n });
         }
-        /* Recomp Achievements (RecompLauncher; runtime/rla.c): its library + cJSON, on top of rcheevos, as build.py */
+        /* the Recomp Achievements library + cJSON, on top of rcheevos, as build.py: runtime/rla.c (RecompLauncher's
+           achievements) and runtime/ra.c (RetroAchievements through its RetroAchievements part) */
         final boolean rla = ra && new File(src, "rl_achievements/include/rl_achievements.h").isFile()
             && new File(src, "cjson/cJSON.c").isFile();
         if (rla) for (String n : new String[] { "rl_achievements/src/rl_achievements.c", "rl_achievements/src/rl_ra.c",
-                                                "cjson/cJSON.c" })
+                                                "rl_achievements/src/rl_ra_http.c", "cjson/cJSON.c" })
             js.add(new String[] { "-O2", n });
         show(2, "Building the game", BUILDING, BTN_NONE, 0, "0 / " + js.size(), false);
         final File obj = new File(getCacheDir(), "obj");
@@ -789,7 +790,7 @@ public class Builder extends Activity {
                     "-DPLAT_SDLGPU"));
                 if (ra) cmd.addAll(Arrays.asList("-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-DRC_HASH_NO_ENCRYPTED",
                     "-DRC_HASH_NO_ZIP", "-DRA_SDL_HOST", "-I", src + "/rcheevos/include"));
-                if (rla) cmd.addAll(Arrays.asList("-DRLA_ENABLED", "-I", src + "/rl_achievements/include",
+                if (rla) cmd.addAll(Arrays.asList("-DRLA_ENABLED", "-DRL_ACH_WITH_RA", "-I", src + "/rl_achievements/include",
                     "-I", src + "/cjson"));
                 cmd.addAll(Arrays.asList("-c", f.toString(), "-o", o.toString()));
                 try {
