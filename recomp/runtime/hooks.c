@@ -1090,6 +1090,7 @@ void hooks_level_request(int db) {
     level_want = db;
     level_exit_at = hooks_frame() + 1;
     rt_logf("level: level select asks for db %d (now db %d)\n", db, hooks_level);
+    { void rla_casual(const char *); rla_casual("debug"); }   /* rla.c: Recomp Achievements, not Ranked */
 }
 /* ---- Be Bad (db 19), the cut level (2026-11-24, user) -----------------------------------------------------------
    Its data is on the disc in DATA/DB19 but every db 19 slot in the file table (0x800B2C40, id*8: {LBA, size}) is zero,
@@ -7384,10 +7385,12 @@ void hooks_dbg_set_pieces(int want) {
     mem_w16(PG_EARNED, (uint16_t)((mem_r16(PG_EARNED) & 0xf000u) | e));
     mem_w16(PG_PLACED, (uint16_t)((mem_r16(PG_PLACED) & 0xf000u) | p));
     rt_logf("debug: pieces %d (earned %03x placed %03x)\n", pg_pop(e), e, p);
+    { void rla_casual(const char *); rla_casual("debug"); }
 }
 static int pg_is_spare(int db) { return db == pg_spare[0] || db == pg_spare[1]; }
 void hooks_dbg_set_bars(int want) {
     if (want < 0) want = 0;
+    { void rla_casual(const char *); rla_casual("debug"); }
     int have = hooks_dbg_bars();
     /* fewer: take back spare-db bars (clear taken bits that are not spent), then spend real ones */
     for (int i = 0; i < 2 && have > want; i++) {

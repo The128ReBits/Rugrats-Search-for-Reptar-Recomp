@@ -160,7 +160,11 @@ static uint32_t mc_rw(uint32_t fd, uint32_t buf, uint32_t len, int wr) {
     return done;
 }
 
-static uint32_t mc_read(uint32_t fd, uint32_t buf, uint32_t len) { return mc_rw(fd, buf, len, 0); }
+static uint32_t mc_read(uint32_t fd, uint32_t buf, uint32_t len) {
+    void rla_save_loaded(void);   /* rla.c: Recomp Achievements, a save is being read */
+    rla_save_loaded();
+    return mc_rw(fd, buf, len, 0);
+}
 static uint32_t mc_write(uint32_t fd, uint32_t buf, uint32_t len) { return mc_rw(fd, buf, len, 1); }
 
 static uint32_t mc_lseek(uint32_t fd, uint32_t off, uint32_t whence) {

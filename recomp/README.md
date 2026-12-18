@@ -1733,7 +1733,8 @@ hardcore is switched off, and `runtime/ra.c` refuses to send any request that as
 entry, which RA ranks in hardcore only). Windows, Android and Linux; off unless you turn it on.
 
 Build: nothing to install. rcheevos (RetroAchievements' own C library, MIT licence) comes with this repo, unmodified,
-in `recomp/vendor/rcheevos` (version and update steps in `recomp/vendor/README.md`); `build.py` compiles it in (it
+in `recomp/vendor/rcheevos` (a pinned commit after v12.5.0, which the Recomp Achievements library needs; version and
+update steps in `recomp/vendor/README.md`); `build.py` compiles it in (it
 prints `retroachievements: rcheevos found`; the Android installer packs it too and compiles it on the phone). The
 network goes through what each system has: WinHTTP on Windows (the exe still needs only Windows' own DLLs), Java's
 HTTP client on Android (the app asks for the Internet permission), the system's libcurl on Linux, loaded only when
@@ -1797,6 +1798,35 @@ opens the dialog and logs in, `RUGRATS_RA_PASSWORD` answers `--ra-login`. Window
 `RUGRATS_MENU_ACH=1` opens the achievement list and saves two shots (`shots/menu0.bmp`, `menu1.bmp`). SDL builds in test mode:
 `RUGRATS_KEYIN=<frame>:k<key>;<frame>:t<text>;...` presses keys (SDL names: `F1`, `Down`, `Return`) and types text
 into the login page, like `RUGRATS_TOUCHIN` for fingers.
+
+## Recomp Achievements (RecompLauncher)
+
+[Recomp Achievements](https://recomplauncher.com/achievements) are RecompLauncher's own achievements, separate from
+RetroAchievements: their own list (made for RecompLauncher, not copied from RetroAchievements), their own account (the
+player's RecompLauncher one) and their own leaderboards. `runtime/rla.c` reports to them through the authors' library,
+included unmodified in `recomp/vendor/rl_achievements` (with cJSON in `recomp/vendor/cjson`; licences and versions in
+`recomp/vendor/README.md`). It is compiled in whenever rcheevos is, on every target (`build.py` prints
+`recomp achievements: library found`; the Android installer packs it and compiles it on the phone).
+
+It does nothing unless RecompLauncher started the game: the launcher passes `RL_SESSION` (the environment on Windows and
+Linux; on Android an extra of the intent, which the app's front activity hands on to the game). The library then
+connects to the launcher on the same machine (a named pipe on Windows, a local socket on Linux, a localhost port + key
+on Android), says which game this is (`rugrats-search-for-reptar-recomp`, version `1.0`), receives the list and checks
+its rules on PS1 memory once per vblank (`rl_ach_frame` next to `ra_vblank` in hw.c; same addresses as RetroAchievements:
+RAM at 0, scratchpad at 0x200000). The launcher shows the unlocks and keeps them; the game never talks to the internet for
+this. RetroAchievements (`ra.c`) is not involved and keeps working however the game is started; both can run at once.
+
+Ranked or Casual: the launcher ranks an unlock only when the session was fair, so the game tells it about a quick load
+(`save_state`), the Debug page (Level Select, Freecam, Puzzle pieces, Reptar bars: `debug`), mods with RAM writes or
+GameShark codes (`cheats`), and memory card reads (`save_loaded`, at most once a second). Settings that make the game
+easier belong in the list's `voids` (ini keys), not in code.
+
+The list does not exist yet: it is written on recomplauncher.com (List Builder, or the developer hub once the recomp is
+claimed) and checked by their team. Until then the launcher sends no list and nothing unlocks.
+
+Debug: `RL_ACH_TEST=<list.json>` (started without RecompLauncher) loads a list from a file and writes every unlock to
+the console and `rl_achievements_test.log`; `RL_ACH_TEST=1` logs the messages without a list. Log lines:
+`recomp achievements: connected to RecompLauncher`, `... casual from now on (<reason>)`.
 
 ## Mods
 

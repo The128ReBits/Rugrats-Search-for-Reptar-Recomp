@@ -752,14 +752,19 @@ public class Builder extends Activity {
         for (String n : rl) if (n.endsWith(".c")) js.add(new String[] { "-O2", "runtime/" + n });
         /* RetroAchievements: rcheevos (src.zip rcheevos/, MIT), as build.py compiles it */
         final boolean ra = new File(src, "rcheevos/include/rc_client.h").isFile();
-        if (ra) for (String d : new String[] { "src", "src/rapi", "src/rcheevos", "src/rhash" }) {
+        if (ra) for (String d : new String[] { "src/api", "src/client", "src/hash", "src/runtime", "src/util" }) {
             String[] cl = new File(src, "rcheevos/" + d).list();
             if (cl == null) continue;
             Arrays.sort(cl);
             for (String n : cl)
-                if (n.endsWith(".c") && !n.equals("rc_libretro.c") && !n.equals("rc_client_raintegration.c"))
-                    js.add(new String[] { "-O2", "rcheevos/" + d + "/" + n });
+                if (n.endsWith(".c")) js.add(new String[] { "-O2", "rcheevos/" + d + "/" + n });
         }
+        /* Recomp Achievements (RecompLauncher; runtime/rla.c): its library + cJSON, on top of rcheevos, as build.py */
+        final boolean rla = ra && new File(src, "rl_achievements/include/rl_achievements.h").isFile()
+            && new File(src, "cjson/cJSON.c").isFile();
+        if (rla) for (String n : new String[] { "rl_achievements/src/rl_achievements.c", "rl_achievements/src/rl_ra.c",
+                                                "cjson/cJSON.c" })
+            js.add(new String[] { "-O2", n });
         show(2, "Building the game", BUILDING, BTN_NONE, 0, "0 / " + js.size(), false);
         final File obj = new File(getCacheDir(), "obj");
         if (obj.isDirectory()) for (File f : obj.listFiles()) f.delete();
@@ -782,8 +787,10 @@ public class Builder extends Activity {
                     "-std=c11", "-I", src + "/runtime", "-I", src + "/gen", "-I", src + "/shaders", "-I", src + "/sdlinc",
                     "-w", "-fwrapv", "-fno-strict-aliasing", j[0], "-DPLAT_POSIX", "-pthread", "-DPLAT_NO_D3D11",
                     "-DPLAT_SDLGPU"));
-                if (ra) cmd.addAll(Arrays.asList("-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-DRA_SDL_HOST",
-                    "-I", src + "/rcheevos/include"));
+                if (ra) cmd.addAll(Arrays.asList("-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-DRC_HASH_NO_ENCRYPTED",
+                    "-DRC_HASH_NO_ZIP", "-DRA_SDL_HOST", "-I", src + "/rcheevos/include"));
+                if (rla) cmd.addAll(Arrays.asList("-DRLA_ENABLED", "-I", src + "/rl_achievements/include",
+                    "-I", src + "/cjson"));
                 cmd.addAll(Arrays.asList("-c", f.toString(), "-o", o.toString()));
                 try {
                     Object[] rr = Builder.this.run(cmd);

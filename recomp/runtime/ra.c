@@ -531,7 +531,7 @@ static void badge_fetch(uint32_t id, const char *url) {
 /* after the game loads: the badges of the achievements still to earn, and the game's icon (set complete) */
 static void badges_prefetch(void) {
     char url[512];
-    rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,
+    rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_PROMOTED,
                                                                         RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
     int n = 0;
     if (l) {
@@ -574,7 +574,7 @@ int ra_list(const RaAch **items, char *head, int n) {
     uint32_t now = plat_ms();
     if (!al || now - al_time > 500) {
         al_time = now;
-        rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,
+        rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_PROMOTED,
                                                                             RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
         if (l) {
             int cnt = 0;
@@ -625,8 +625,8 @@ int ra_list(const RaAch **items, char *head, int n) {
     }
     rc_client_user_game_summary_t s;
     rc_client_get_user_game_summary(client, &s);
-    snprintf(head, n, "%u of %u unlocked, %u of %u points (casual)", s.num_unlocked_achievements, s.num_core_achievements,
-             s.points_unlocked, s.points_core);
+    snprintf(head, n, "%u of %u unlocked, %u of %u points (casual)", s.num_unlocked_achievements, s.num_promoted_achievements,
+             s.points_unlocked, s.points_available);
     *items = al_items;
     return al_n;
 }
@@ -855,7 +855,7 @@ static void RC_CCONV on_event(const rc_client_event_t *e, rc_client_t *c) {
         rc_client_user_game_summary_t s;
         rc_client_get_user_game_summary(client, &s);
         char desc[96];
-        snprintf(desc, sizeof desc, "All %u achievements earned (casual)", s.num_core_achievements);
+        snprintf(desc, sizeof desc, "All %u achievements earned (casual)", s.num_promoted_achievements);
         toast_push(0, "Set complete", g && g->title ? g->title : "Rugrats: Search for Reptar", desc);
         break;
     }
@@ -901,7 +901,7 @@ static void RC_CCONV on_load(int result, const char *err, rc_client_t *c, void *
     rc_client_get_user_game_summary(c, &s);
     const rc_client_game_t *g = rc_client_get_game_info(c);
     rt_logf("ra: game %u \"%s\" hash %s\n", g ? g->id : 0, g && g->title ? g->title : "?", g && g->hash ? g->hash : "?");
-    say("RetroAchievements (casual): %u of %u unlocked", s.num_unlocked_achievements, s.num_core_achievements);
+    say("RetroAchievements (casual): %u of %u unlocked", s.num_unlocked_achievements, s.num_promoted_achievements);
     badges_prefetch();
     if (toast_sound) spu_chime_load();
 }
@@ -964,7 +964,7 @@ static int ra_init(void) {
     if (!c) return 0;
     client = c;
     rc_client_set_hardcore_enabled(client, 0);
-    rc_client_set_unofficial_enabled(client, 0);
+    rc_client_set_unpromoted_enabled(client, 0);
     rc_client_enable_logging(client, RC_CLIENT_LOG_LEVEL_INFO, on_log);
     rc_client_set_event_handler(client, on_event);
     const char *e = getenv("RUGRATS_RA_HOST");   /* tests: a local mock server */
@@ -1078,7 +1078,7 @@ void ra_status(char *out, int n) {
         rc_client_get_user_game_summary(client, &s);
         const rc_client_user_t *u = rc_client_get_user_info(client);
         snprintf(out, n, "On - %s, %u/%u", u && u->display_name ? u->display_name : "?", s.num_unlocked_achievements,
-                 s.num_core_achievements);
+                 s.num_promoted_achievements);
         return;
     }
     default: snprintf(out, n, "On - not logged in"); return;

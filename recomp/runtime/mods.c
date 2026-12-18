@@ -66,6 +66,11 @@ extern int hooks_level;
 
 int mods_count(void) { return n_mods; }
 int mods_active(void) { return n_active; }
+/* A mod with RAM writes or GameShark codes is running (rla.c: Recomp Achievements count as Casual). */
+int mods_ram_live(void) {
+    for (int i = 0; i < n_mods; i++) if (mods[i].live && (mods[i].n_ram || mods[i].n_gs)) return 1;
+    return 0;
+}
 const char *mods_dir(void) { return mod_dir; }
 const char *mods_name(int i) { return mods[i].name[0] ? mods[i].name : mods[i].id; }
 const char *mods_version(int i) { return mods[i].version; }

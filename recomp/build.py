@@ -364,14 +364,25 @@ def main():
     rcv = os.path.join(HERE, "vendor", "rcheevos")
     use_ra = os.path.isfile(os.path.join(rcv, "include", "rc_client.h"))
     if use_ra:
-        common += ["-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-I", os.path.join(rcv, "include")]
+        common += ["-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-DRC_HASH_NO_ENCRYPTED", "-DRC_HASH_NO_ZIP",   # disc hashing only
+                   "-I", os.path.join(rcv, "include")]
         if a.host == "sdl":
             common += ["-DRA_SDL_HOST"]   # ra.c: SDL threads, the toast drawn by host_sdl.c
-        for sub in ("src", os.path.join("src", "rapi"), os.path.join("src", "rcheevos"), os.path.join("src", "rhash")):
-            d = os.path.join(rcv, sub)
-            srcs += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".c")
-                     and f not in ("rc_libretro.c", "rc_client_raintegration.c")]
+        for sub in ("api", "client", "hash", "runtime", "util"):
+            d = os.path.join(rcv, "src", sub)
+            srcs += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".c")]
         print("retroachievements: rcheevos found, compiled in")
+        # Recomp Achievements (runtime/rla.c): RecompLauncher's own achievements, reported to the launcher over a local pipe;
+        # does nothing unless RecompLauncher started the game. Its library (vendor/rl_achievements, unmodified) checks
+        # its rules with the rcheevos above; its own RetroAchievements part stays out (rl_ra.c without RL_ACH_WITH_RA is
+        # empty stubs), since ra.c is ours. cJSON (vendor/cjson) reads the launcher's messages.
+        rlv = os.path.join(HERE, "vendor", "rl_achievements")
+        cjv = os.path.join(HERE, "vendor", "cjson")
+        if os.path.isfile(os.path.join(rlv, "include", "rl_achievements.h")) and os.path.isfile(os.path.join(cjv, "cJSON.c")):
+            common += ["-DRLA_ENABLED", "-I", os.path.join(rlv, "include"), "-I", cjv]
+            srcs += [os.path.join(rlv, "src", "rl_achievements.c"), os.path.join(rlv, "src", "rl_ra.c"),
+                     os.path.join(cjv, "cJSON.c")]
+            print("recomp achievements: library found, compiled in")
     sdl = ""
     if a.host == "sdl" and not linux:   # linux: SDL3 headers + library come from the sysroot
         sdl = os.path.abspath(a.sdl) if a.sdl else find_sdl()

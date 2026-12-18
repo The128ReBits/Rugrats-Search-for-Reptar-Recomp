@@ -400,6 +400,7 @@ void state_boot(void (*start)(void)) {
         load_buf = NULL;
         state_msg_time = plat_ms();
         host_state_done(1);
+        { void rla_casual(const char *); rla_casual("save_state"); }   /* rla.c: not Ranked after a quick load */
         state_export();
         { void gte_log_start(void); gte_log_start(); } /* debug: RUGRATS_GTELOG */
         rt_logf("state: %s, resuming at %08x (ra %08x sp %08x)\n", state_msg, RESUME_PC, cpu.r[31], cpu.r[29]);

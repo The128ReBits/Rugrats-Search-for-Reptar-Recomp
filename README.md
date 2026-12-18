@@ -84,6 +84,10 @@ there, and saves are backed up. Everything lives in the game's own folder (`reco
 Started from RecompLauncher's Big Picture (controller) mode, the game opens fullscreen; your Fullscreen setting is
 left as it is. If it can't find or open your disc, the launcher says so instead of reporting a crash.
 
+Started from RecompLauncher, the game also reports to [Recomp Achievements](https://recomplauncher.com/achievements),
+RecompLauncher's own achievements (separate from RetroAchievements, which keeps working however you start the game).
+Quick loads, the Debug page tools and mods with RAM codes make that session's unlocks count as Casual there.
+
 The game keeps the logs of its last three runs next to `Rugrats.exe`: `rugrats.log` (newest), `rugrats.1.log`,
 `rugrats.2.log`.
 
@@ -122,7 +126,10 @@ renderer, else the CPU one) and Vulkan on the Linux machine. Not tested on Linux
 The code and documentation in this repository are under the [MIT licence](LICENSE). That covers only our own work:
 the game itself (code, data, characters, trademarks) belongs to its owners and is not part of this project.
 Third-party code in `recomp/vendor/` keeps its own licence: [rcheevos](https://github.com/RetroAchievements/rcheevos)
-(MIT, Copyright (c) 2018 RetroAchievements.org, [licence](recomp/vendor/rcheevos/LICENSE.txt)).
+(MIT, Copyright (c) 2018 RetroAchievements.org, [licence](recomp/vendor/rcheevos/LICENSE.txt)),
+[Recomp Achievements](https://github.com/elripalda/RecompAchievements) (Recomp Achievements License 1.0, Copyright (c)
+2026 Ripalda, [licence](recomp/vendor/rl_achievements/LICENSE.txt)) and [cJSON](https://github.com/DaveGamble/cJSON)
+(MIT, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors, [licence](recomp/vendor/cjson/LICENSE.txt)).
 
 ## Credits
 
@@ -133,6 +140,8 @@ Third-party code in `recomp/vendor/` keeps its own licence: [rcheevos](https://g
 - flamespeedy: idea for the still ceiling fan in Let There Be Light.
 - [RetroAchievements](https://retroachievements.org/): achievement support uses their
   [rcheevos](https://github.com/RetroAchievements/rcheevos) library (MIT), included unmodified in `recomp/vendor/`.
+- [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (Ripalda): RecompLauncher's achievements use
+  their library, included unmodified in `recomp/vendor/`.
 
 ## Disclaimer
 

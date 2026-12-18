@@ -259,11 +259,14 @@ def main():
             for f in fs:
                 z.write(os.path.join(r, f), "sdlinc/" + os.path.relpath(os.path.join(r, f), inc).replace(os.sep, "/"))
         z.write(os.path.join(HERE, "tagsites.txt"), "tagsites.txt")
-        rcv = os.path.join(RECOMP, "vendor", "rcheevos")   # RetroAchievements (MIT): compiled on the phone too (Builder)
-        for r, _, fs in os.walk(rcv):
-            for f in fs:
-                if f.endswith((".c", ".h")) or f == "LICENSE.txt":
-                    z.write(os.path.join(r, f), "rcheevos/" + os.path.relpath(os.path.join(r, f), rcv).replace(os.sep, "/"))
+        # Third-party code compiled on the phone too (Builder): rcheevos (RetroAchievements, MIT), the Recomp Achievements
+        # library and cJSON (vendor/README.md)
+        for lib in ("rcheevos", "rl_achievements", "cjson"):
+            rcv = os.path.join(RECOMP, "vendor", lib)
+            for r, _, fs in os.walk(rcv):
+                for f in fs:
+                    if f.endswith((".c", ".h")) or f == "LICENSE.txt":
+                        z.write(os.path.join(r, f), lib + "/" + os.path.relpath(os.path.join(r, f), rcv).replace(os.sep, "/"))
         names = z.namelist()
     bad = [n for n in names if "/gen/" in n or n.startswith("gen/") or "recomp_exe" in n or n.endswith((".bin", ".exe", ".so"))]
     if bad:

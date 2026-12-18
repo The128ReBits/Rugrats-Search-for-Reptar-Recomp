@@ -36,11 +36,14 @@ copy of one, or a `.bps` patch (patches carry the changed game bytes; they belon
 
 **Third-party code: `recomp/vendor/<name>/` only**, and only when all of this holds: a permissive licence that allows
 redistribution in a public repo (MIT, BSD, zlib, ...; **never GPL/LGPL**, this repo is MIT); the files are copied
-**unmodified** from a tagged upstream release; its licence text is kept next to it (`LICENSE.txt`, verbatim, with the
+**unmodified** from upstream: a tagged release, or a pinned commit when another vendored library needs it (say why in
+`recomp/vendor/README.md`); its licence text is kept next to it (`LICENSE.txt`, verbatim, with the
 copyright line); it is listed in `recomp/vendor/README.md` (name, licence, copyright, upstream URL, tag, commit) and in
 the README "Licence" section and `LICENSE`'s exception sentence; only source we build is kept (`.c .h` + the licence).
-Now: `rcheevos` (MIT, Copyright (c) 2018 RetroAchievements.org). The release check knows its two expected exceptions
-by name (`rc_client.c` is 270 KB; `rhash/aes.c` holds the AES S-box tables); any other vendored file goes through the
+Now: `rcheevos` (MIT, Copyright (c) 2018 RetroAchievements.org; a pinned commit), `rl_achievements` (Recomp Achievements
+License 1.0, Copyright (c) 2026 Ripalda: free for any game and usable under an open-source game's own licence; it is not
+MIT and gives no permission for launchers or front-ends, so the RecompLauncher-facing code stays in the game, never in
+`launcher.py`), `cjson` (MIT, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors). Vendored files go through the
 same checks as ours.
 
 ## Safety nets (all three must stay in place)

@@ -2228,6 +2228,7 @@ int main(int argc, char **argv) {
     bios_init();
     { void discord_start(void); discord_start(); }   /* a stub off Windows */
     ra_start(ini_path);   /* ra.c: RetroAchievements (casual), off unless enabled */
+    { void rla_start(void); rla_start(); }   /* rla.c: Recomp Achievements, only under RecompLauncher */
     rt_boot();
     return 0;
 }

@@ -146,6 +146,7 @@ static void vblank(void) {
     bios_vblank();
     hooks_vblank();
     { void ra_vblank(void); ra_vblank(); }   /* ra.c: achievements, once per 60 Hz vblank */
+    { void rla_vblank(void); rla_vblank(); } /* rla.c: Recomp Achievements (RecompLauncher only) */
 }
 
 /* Presentation runs on its own clock (opt.fps per second) so the game can be shown faster than
