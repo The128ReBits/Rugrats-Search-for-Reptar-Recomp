@@ -6,6 +6,7 @@ Shortcut / Steam / uninstall:                 python -I recomp/launcher.py --sho
 Check the settings table against the game:    python -I recomp/launcher.py --check
 Mods:                                         --list-mods | --add-mod <zip|folder> [--replace] | --validate-mod <folder>
 RetroAchievements (casual):                   --ra-login <user> (asks for the password) | --ra-logout | --ra-status
+RecompLauncher setup step (no window):        --prepare [--game=<disc>] --dir=<folder>   (see recomplauncher.json)
 Double-click start:                           Launcher.bat in the repo root
 
 Install = check the SHA1 of YOUR disc image, build Rugrats.exe from it (recomp/build.py) and put it in the
@@ -420,9 +421,11 @@ def value_text(row, v):
 
 
 def check_table():
-    """Compare SETTINGS with the ini keys of menu_items[] in host_win32.c."""
-    src = open(os.path.join(HERE, "runtime", "host_win32.c"), encoding="utf-8").read()
-    body = src[src.index("static MenuItem menu_items[]"):src.index("#define MENU_N")]
+    """Compare SETTINGS with the ini keys of menu_items[] in runtime/menu_items.h (shared by every host)."""
+    src = open(os.path.join(HERE, "runtime", "menu_items.h"), encoding="utf-8").read()
+    start = src.index("static MenuItem menu_items[]")
+    body = src[start:src.index("\n};", start)]
+    body = re.sub(r"#ifdef __ANDROID__\n.*?#(else|endif)", "", body, flags=re.S)   # phone-only rows: not on the PC
     game = set(re.findall(r'"(video|audio|input|game|discord|textures)",\s*"(\w+)"', body))
     mine = {(r[2], r[3]) for r in SETTINGS}
     for s, k in sorted(game - mine):
@@ -534,7 +537,7 @@ def disc_for_ini(disc):
     return p
 
 
-def install(disc, dest, cc="", copy_disc=False, log=print, progress=None):
+def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, remember=True, on_line=None):
     """Verify the disc, build the game from it, put Rugrats.exe + rugrats.ini in dest. Returns the exe path."""
     disc = resolve_disc(disc)
     dest = os.path.abspath(dest)
@@ -561,6 +564,8 @@ def install(disc, dest, cc="", copy_disc=False, log=print, progress=None):
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                          creationflags=NO_WINDOW if os.name == "nt" else 0)
     for line in p.stdout:
+        if on_line:
+            on_line(line)
         if line.strip() and not line.startswith("> "):  # skip the echoed command lines (very long)
             log("  " + line.rstrip())
     if p.wait():
@@ -575,7 +580,8 @@ def install(disc, dest, cc="", copy_disc=False, log=print, progress=None):
         if os.path.normcase(target) != os.path.normcase(disc):
             log("Copying the disc image into the install folder...")
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copyfile(disc, target)
+            shutil.copyfile(disc, target + ".part")   # a copy cut short never looks like the disc
+            os.replace(target + ".part", target)
             disc = target
     ini = os.path.join(dest, "rugrats.ini")
     if not os.path.exists(ini):
@@ -584,6 +590,9 @@ def install(disc, dest, cc="", copy_disc=False, log=print, progress=None):
     ini_set(ini, "game", "disc", disc_for_ini(disc))
     copy_example_mods(dest, log)
     shutil.rmtree(tmp, ignore_errors=True)
+    if not remember:   # RecompLauncher keeps track of the game itself; nothing is written outside dest
+        log(f"Installed: {exe}")
+        return exe
     c = cfg_load()
     c["install_dir"] = dest
     if cc:
@@ -591,6 +600,89 @@ def install(disc, dest, cc="", copy_disc=False, log=print, progress=None):
     cfg_save(c)
     log(f"Installed: {exe}")
     return exe
+
+
+# ---- RecompLauncher setup step (recomplauncher.json "prepare"): no window, progress lines on stdout -----------------
+RL_MARK = ".recomplauncher-build"   # build key of the finished build; removed before a build, written after it
+
+
+def build_key():
+    """Changes whenever anything that goes into the build changes: every file of recomp/ (the recompiler, the
+    runtime, the example mods). The disc is fixed (one SHA1), so it needs no part in the key."""
+    h = hashlib.sha256()
+    for d, dirs, names in os.walk(HERE):
+        dirs[:] = sorted(x for x in dirs if x != "__pycache__")
+        for n in sorted(names):
+            p = os.path.join(d, n)
+            h.update(os.path.relpath(p, HERE).replace(os.sep, "/").encode() + b"\0")
+            with open(p, "rb") as f:
+                h.update(hashlib.sha256(f.read()).digest())
+    return h.hexdigest()
+
+
+def prepare(game, dest):
+    """Build the game into dest for RecompLauncher. game = the disc the player picked, or "" to rebuild from the
+    copy kept in dest/disc (keeps_copy). Returns the exit code."""
+    last = [-1.0, ""]
+
+    def say(frac, text):
+        if text == last[1] and frac - last[0] < 0.01 and frac < 1:
+            return
+        last[:] = [frac, text]
+        print(f"progress {frac:.2f} {text}", flush=True)
+
+    def wrong(reason, short=""):
+        print(reason, flush=True)
+        print("wrong-input game " + (short or " ".join(reason.split())), flush=True)
+        return 1
+
+    dest = os.path.abspath(dest)
+    mark = os.path.join(dest, RL_MARK)
+    kept = os.path.join(dest, "disc", "rugrats.bin")
+    shutil.rmtree(os.path.join(dest, "_build"), ignore_errors=True)   # left by a cancelled run
+    if os.path.exists(kept + ".part"):
+        os.remove(kept + ".part")
+    key = build_key()
+    try:
+        done = open(mark, encoding="ascii").read().strip() == key
+    except OSError:
+        done = False
+    if done and os.path.isfile(os.path.join(dest, "Rugrats.exe")) and os.path.isfile(kept):
+        say(1, "Already built")
+        return 0
+    disc = game or kept
+    if not os.path.isfile(disc):
+        return wrong("Your disc image is needed to build the game: pick your Rugrats: Search for Reptar (USA) .bin or .cue.")
+    say(0, "Checking your disc image")
+    lines = [0]
+
+    def on_line(line):
+        if line.startswith("cc "):
+            lines[0] += 1
+            say(0.2 + 0.7 * (1 - 0.95 ** lines[0]), "Compiling the game")
+
+    try:
+        disc = resolve_disc(disc)
+        verify_disc(disc, lambda f: say(0.15 * f, "Checking your disc image"))
+    except InstallError as e:
+        if not game:
+            print(e, flush=True)
+            return 1
+        return wrong(str(e), "This isn't the supported disc image: Rugrats: Search for Reptar (USA), SLUS-00650, "
+                             "as its single-track .bin (or the .cue beside it). Other versions, CHD, PBP and ISO don't work.")
+    if os.path.exists(mark):   # from here on a cut-short build must not look finished
+        os.remove(mark)
+    say(0.18, "Translating the game's code to C")
+    try:
+        install(disc, dest, copy_disc=True, remember=False, on_line=on_line,
+                log=lambda s: print(s, flush=True), progress=None)
+    except InstallError as e:
+        print(e, flush=True)
+        return 1
+    with open(mark, "w", encoding="ascii") as f:
+        f.write(key + "\n")
+    say(1, "Built")
+    return 0
 
 
 def installed_dir():
@@ -2164,7 +2256,13 @@ def main():
     ap.add_argument("--ra-login", metavar="USER", help="log in to RetroAchievements (asks for the password)")
     ap.add_argument("--ra-logout", action="store_true", help="remove the RetroAchievements login token")
     ap.add_argument("--ra-status", action="store_true", help="show the RetroAchievements login")
+    ap.add_argument("--prepare", action="store_true", help="RecompLauncher setup step: build into --dir, no window")
+    ap.add_argument("--game", default="", help="with --prepare: the disc image (left out: rebuild from the kept copy)")
     a = ap.parse_args()
+    if a.prepare:
+        if not a.dir:
+            sys.exit("--prepare needs --dir")
+        sys.exit(prepare(a.game, a.dir))
     if a.check:
         sys.exit(0 if check_table() else 1)
     if a.validate_mod:
