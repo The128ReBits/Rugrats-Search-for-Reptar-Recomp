@@ -105,6 +105,7 @@ static const Hook HOOKS[] = {
     { 0x80064a34u, "movement collision probe (obj, mode): player probe sees >= 10 ticks (PS1 look-ahead; high fps ledge hop loop)" },
     { 0x80087594u, "object mover wall test (obj, vel, newpos): 10-tick look-ahead below 10 ticks (thrown block through Cookie Race gates at high fps)" },
     { 0x80062cf4u, "ledge hop snap (obj): player hop start taken where the centre probe ray meets the face (high fps stair drift)" },
+    { 0x800780acu, "send damage (a0 obj, a1 other, a2 amount): no touch damage from the backyard tree in Let There Be Light (db 12)" },
     { 0x80077864u, "damage event (a0 = msg: +4 obj, +0x10 other obj, +0x14 amount -> obj+0x1a4): player hit cooldown" },
     { 0x8004e2acu, "spinning prop timer callback (yaw += obj+0x2c.. x vblanks): kitchen ceiling fan still in Let There Be Light (db 12)" },
     { 0x80056834u, "anim update (obj): marks timer-driven characters for in-between smoothing (Chuckie, RUGRATS_AISMOOTH)" },

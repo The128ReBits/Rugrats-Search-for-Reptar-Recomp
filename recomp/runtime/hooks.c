@@ -1637,6 +1637,24 @@ int rt_hook_80077864(void) {
     return 0;
 }
 
+/* ---- backyard tree touch damage in Let There Be Light (db 12) ----------------------------------------------
+   The big backyard tree is object type 565 (spawn record 129 in DB12LP, at 27530,-3373,42443; the same tree in
+   db 1, 13, 15, 18, 20, 21). Its entry in the object type table (*0x800C4300 + type * 56, byte +0x32 -> obj+0x6d)
+   gives it 20 touch damage. The player update 8005e1f4 sends obj+0x6d of the object it bumped (player+0xf4) through
+   800780ac(player, 0, amount) (ra 8005e624); 800780ac itself drops all damage in db 1, 11, 17 and 23..31, so the
+   tree only hurts in the other levels. In the dark backyard of Let There Be Light walking into it cost 20 health
+   per bump. Here that one send is dropped in db 12 when the bumped object is type 565 (obj+0x96).
+   Debug: RUGRATS_TREEDMG=1 keeps the original damage. */
+int rt_hook_800780ac(void) {
+    static int orig = -1;
+    if (orig < 0) { const char *e = getenv("RUGRATS_TREEDMG"); orig = e && atoi(e); }
+    if (orig || cpu.r[31] != 0x8005e624u || mem_r32(0x800C5678) != 12) return 0;
+    uint32_t o = mem_r32(cpu.r[4] + 0xf4);
+    if (!o || mem_r16(o + 0x96) != 565) return 0;
+    if (getenv("RUGRATS_DMGLOG")) rt_logf("dmg: vbl %u tree %08x touch damage %d dropped (db 12)\n", hooks_frame(), o, (int32_t)cpu.r[6]);
+    return 1;
+}
+
 /* ---- right-stick camera (ini [input] rstick_camera / rstick_invert, F1 rows) ------------------------------
    The gameplay camera update 8002953c(cam, player) moves the eye (cam+0x14/18/1c, int32 world units, y down)
    with its own follow logic, then calls 8001e838(cam, ...) (from 80029df0), which builds the target point and

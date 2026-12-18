@@ -1624,6 +1624,13 @@ the hurt reaction `8008c124`. The game has no invincibility time, so repeated co
 (`0x800E2B48`) that comes less than 0.4 s of game time after the last accepted one (no damage, no knockback);
 heals and other objects are untouched. Not saved in save states (a load clears the cooldown).
 
+Backyard tree in Let There Be Light (always on; `RUGRATS_TREEDMG=1` = original): the big backyard tree (object type
+565) has 20 touch damage in the game's object type table (`*0x800C4300 + type * 56`, byte +0x32 -> obj+0x6d). The
+player update `8005e1f4` sends the bumped object's (player+0xf4) obj+0x6d through `800780ac(player, 0, amount)`, which
+itself drops damage in db 1, 11, 17 and 23..31, so the same tree hurts in db 12, 13, 15, 18, 20 and 21 but not in
+the hub. Walking into it in the dark backyard of Let There Be Light cost 20 health per bump; the hook on `800780ac`
+drops that send (ra `8005e624`, bumped object obj+0x96 = 565) in db 12 only. The tree still blocks the way.
+
 Note Fade-out (Audio page, ini `[audio] note_fade`: 1 On = default, 0 Off = original; `RUGRATS_NOTEFADE`):
 the game's music engine releases notes with ADSR2 = 0000 (linear release rate 0 = -16384 per sample), so every note
 end drops from full level to 0 in 2 samples, a click (PCSX-Redux does the same, so it is in the game). On caps one
