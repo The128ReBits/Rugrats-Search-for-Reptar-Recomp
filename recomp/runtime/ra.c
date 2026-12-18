@@ -26,6 +26,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "hw.h"
 #include "savestate.h"
 #include "host_common.h"
@@ -477,9 +478,9 @@ static void pump(void) {
 void spu_chime(void);
 int spu_chime_load(void);
 
-enum { BADGES = 256, TOASTS = 8, T_IN = 250, T_HOLD = 4500, T_OUT = 250, T_WAIT = 1500 };
+enum { BADGES = 512, TOASTS = 8, T_IN = 250, T_HOLD = 4500, T_OUT = 250, T_WAIT = 1500 };
 typedef struct {
-    uint32_t id;
+    uint32_t id;        /* key: achievement id * 2 (+1 = the grey "locked" picture); 0 = the game's icon */
     int state;          /* 1 fetching, 2 done */
     char *png;          /* the PNG file (NULL: failed) */
     size_t png_len;
@@ -539,7 +540,7 @@ static void badges_prefetch(void) {
                 const rc_client_achievement_t *a = l->buckets[i].achievements[k];
                 if (a->unlocked) continue;
                 if (rc_client_achievement_get_image_url(a, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof url) == RC_OK) {
-                    badge_fetch(a->id, url);
+                    badge_fetch(a->id * 2, url);
                     n++;
                 }
             }
@@ -548,6 +549,86 @@ static void badges_prefetch(void) {
     const rc_client_game_t *g = rc_client_get_game_info(client);
     if (g && rc_client_game_get_image_url(g, url, sizeof url) == RC_OK) badge_fetch(0, url);
     rt_logf("ra: fetching %d badges\n", n);
+}
+
+/* ---- achievement list ----
+   A snapshot of rcheevos' list for the menus, rebuilt at most twice a second while a menu asks for it. The first
+   call also fetches the badges the toasts do not need: the colour picture of each earned achievement and the grey
+   one of each still locked (memory only, like the toast badges). */
+static rc_client_achievement_list_t *al;
+static RaAch *al_items;
+static int al_n;
+static uint32_t al_time;
+static int ra_st_get(void);
+
+int ra_list(const RaAch **items, char *head, int n) {
+    *items = NULL;
+    if (!opt.ra) { snprintf(head, n, "RetroAchievements is off. Turn it on in Settings > Game/Input > RetroAchievements."); return -1; }
+    if (!client || !rc_client_is_game_loaded(client)) {
+        const rc_client_user_t *u = client ? rc_client_get_user_info(client) : NULL;
+        if (!u) snprintf(head, n, "Not logged in to RetroAchievements.");
+        else snprintf(head, n, "Achievements are not loaded (%s).",
+                      ra_st_get() == 5 ? "disc not known" : ra_st_get() == 6 ? "offline" : "loading...");   /* ST_UNKNOWN_GAME, ST_LOAD_FAILED */
+        return -1;
+    }
+    uint32_t now = plat_ms();
+    if (!al || now - al_time > 500) {
+        al_time = now;
+        rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,
+                                                                            RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
+        if (l) {
+            int cnt = 0;
+            for (uint32_t i = 0; i < l->num_buckets; i++) cnt += (int)l->buckets[i].num_achievements;
+            RaAch *it = calloc(cnt ? cnt : 1, sizeof *it);
+            if (it) {
+                int k = 0;
+                for (int pass = 0; pass < 2; pass++)   /* earned first */
+                    for (uint32_t i = 0; i < l->num_buckets; i++)
+                        for (uint32_t j = 0; j < l->buckets[i].num_achievements; j++) {
+                            const rc_client_achievement_t *a = l->buckets[i].achievements[j];
+                            int un = a->unlocked != 0;
+                            if (un != (pass == 0)) continue;
+                            RaAch *x = &it[k++];
+                            x->title = a->title ? a->title : "";
+                            x->desc = a->description ? a->description : "";
+                            x->points = a->points;
+                            x->unlocked = un;
+                            x->key = a->id * 2 + (un ? 0 : 1);
+                            if (un && a->unlock_time) {
+                                time_t t = a->unlock_time;
+                                struct tm *tm = localtime(&t);
+                                if (tm) strftime(x->when, sizeof x->when, "%Y-%m-%d", tm);
+                            }
+                            if (!un && a->measured_progress[0]) {
+                                snprintf(x->progress, sizeof x->progress, "%s", a->measured_progress);
+                                x->pct = a->measured_percent;
+                            }
+                            if (!badge_of(x->key)) {
+                                char url[512];
+                                if (rc_client_achievement_get_image_url(a, un ? RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED :
+                                                                        RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE, url, sizeof url) == RC_OK)
+                                    badge_fetch(x->key, url);
+                            }
+                        }
+                if (al) rc_client_destroy_achievement_list(al);
+                free(al_items);
+                al = l; al_items = it; al_n = k;
+            } else {
+                rc_client_destroy_achievement_list(l);
+            }
+        }
+    }
+    for (int i = 0; i < al_n; i++) {   /* badges arrive while the menu is open */
+        const Badge *b = badge_of(al_items[i].key);
+        al_items[i].png = b && b->png ? b->png : NULL;
+        al_items[i].png_len = b && b->png ? b->png_len : 0;
+    }
+    rc_client_user_game_summary_t s;
+    rc_client_get_user_game_summary(client, &s);
+    snprintf(head, n, "%u of %u unlocked, %u of %u points (casual)", s.num_unlocked_achievements, s.num_core_achievements,
+             s.points_unlocked, s.points_core);
+    *items = al_items;
+    return al_n;
 }
 
 #ifndef RA_SDL_HOST
@@ -658,6 +739,14 @@ static int utf8_to_w(const char *s, wchar_t *w, int n) {
     return k - 1;
 }
 
+const uint32_t *ra_badge_bgra(unsigned key, int *w, int *h) {
+    Badge *b = badge_of(key);
+    if (b && b->png && !b->decoded) { b->decoded = 1; b->px = png_decode(b->png, b->png_len, &b->w, &b->h); }
+    if (!b || !b->px || b->w <= 0 || b->h <= 0) return NULL;
+    *w = b->w; *h = b->h;
+    return b->px;
+}
+
 /* draw toast t into a new image for a cw x ch window; returns its pixels (w x h, 0x00RRGGBB) */
 static uint32_t *toast_draw(const Toast *t, int cw, int ch, int *ow, int *oh) {
     static HDC dc;
@@ -758,7 +847,7 @@ static void RC_CCONV on_event(const rc_client_event_t *e, rc_client_t *c) {
     case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED: {
         char head[96];
         snprintf(head, sizeof head, "Achievement unlocked - %u point%s", e->achievement->points, e->achievement->points == 1 ? "" : "s");
-        toast_push(e->achievement->id, head, e->achievement->title, e->achievement->description);
+        toast_push(e->achievement->id * 2, head, e->achievement->title, e->achievement->description);
         break;
     }
     case RC_CLIENT_EVENT_GAME_COMPLETED: {
@@ -797,6 +886,7 @@ static void RC_CCONV on_log(const char *m, const rc_client_t *c) {
 /* where the connection stands, for the F1 row (ra_status) */
 enum { ST_NONE, ST_NOLOGIN, ST_LOGGING_IN, ST_LOGIN_FAILED, ST_LOADING, ST_UNKNOWN_GAME, ST_LOAD_FAILED, ST_READY, ST_NO_NET };
 static int ra_st;
+static int ra_st_get(void) { return ra_st; }
 
 static void RC_CCONV on_load(int result, const char *err, rc_client_t *c, void *ud) {
     (void)ud;
@@ -1053,6 +1143,8 @@ void ra_login_password(const char *user, const char *pass) { (void)user; (void)p
 void ra_logout(void) {}
 int ra_user(char *out, int n) { if (n > 0) out[0] = 0; return 0; }
 int ra_toast(RaToast *t, int paused) { (void)t; (void)paused; return 0; }
+int ra_list(const RaAch **items, char *head, int n) { *items = NULL; snprintf(head, n, "Not in this build."); return -1; }
+const uint32_t *ra_badge_bgra(unsigned key, int *w, int *h) { (void)key; (void)w; (void)h; return NULL; }
 void ra_toast_update(int cw, int ch, int paused) { (void)cw; (void)ch; (void)paused; }
 void ra_state(StateIO *s) { (void)s; }
 #endif

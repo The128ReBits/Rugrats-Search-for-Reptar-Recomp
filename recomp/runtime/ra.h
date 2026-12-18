@@ -24,3 +24,19 @@ typedef struct {
     float slide;                       /* 0 = in place, 1 = fully below the bottom edge */
 } RaToast;
 int ra_toast(RaToast *t, int paused);
+
+/* achievement list (F1 > Game/Input > Achievements...): earned first, then the rest. Pointers stay valid until the
+   next ra_list call. Returns the count, or -1 when there is no list (off, not logged in, loading: head says why). */
+typedef struct {
+    const char *title, *desc;
+    unsigned points;
+    int unlocked;
+    char when[16];          /* earned: "2026-12-18" */
+    char progress[24];      /* counting ones: "3/10" (else "") */
+    float pct;              /* 0..100 for progress */
+    const void *png;        /* badge: in colour when earned, grey when not; NULL while it loads or failed */
+    size_t png_len;
+    unsigned key;           /* badge identity (hosts cache their textures by it) */
+} RaAch;
+int ra_list(const RaAch **items, char *head, int n);
+const uint32_t *ra_badge_bgra(unsigned key, int *w, int *h);   /* Windows host: the badge decoded (0xAARRGGBB) */

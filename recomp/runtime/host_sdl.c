@@ -371,7 +371,7 @@ static int menu_open, menu_page, menu_tab, menu_sel = -1, menu_kb;   /* menu_kb:
 static uint64_t menu_opened;
 static float menu_scroll;
 static struct { int down, moved; float x0, y0, s0; } mtouch;
-enum { MP_MAIN, MP_TABS, MP_PAGE, MP_MODS, MP_BINDS, MP_LEVELS, MP_RA };
+enum { MP_MAIN, MP_TABS, MP_PAGE, MP_MODS, MP_BINDS, MP_LEVELS, MP_RA, MP_ACH };
 #ifdef __ANDROID__
 enum { MAIN_N = 5 };
 #else
@@ -409,6 +409,7 @@ static void ac_levels(void) { menu_go(MP_LEVELS); }
 static void ac_mods(void) { menu_go(MP_MODS); }
 static void ac_binds(void) { menu_go(MP_BINDS); }
 static void ac_ra(void) { menu_go(MP_RA); }
+static void ac_ach(void) { menu_go(MP_ACH); }
 static void ac_qsave(void) { state_request(1, state_slot); menu_set_open(0); }
 static void ac_qload(void) { state_request(0, state_slot); menu_set_open(0); }
 static void ac_quit(void) { quit = 1; }
@@ -512,6 +513,7 @@ static void bind_pad_got(int pb) {
 
 /* Level Select page (lvl_list in menu_items.h) */
 static const char *lvl_err;
+static void ascii_fold(char *o, size_t n, const char *s);
 
 /* RetroAchievements login page (MP_RA): user name and password typed with the system keyboard (SDL text input:
    Android's on-screen keyboard), Log in / Log out. The password lives here only until Log in (or leaving the
@@ -591,7 +593,7 @@ static void menu_back(void) {
         if (p == MP_TABS) menu_sel = 4;
         else if (p == MP_PAGE) menu_sel = 1 + tab;
         else for (int i = 0; i < page_n; i++)
-            if (menu_items[page_items[i]].apply == (p == MP_MODS ? ac_mods : p == MP_BINDS ? ac_binds : p == MP_RA ? ac_ra : ac_levels)) menu_sel = 1 + i;
+            if (menu_items[page_items[i]].apply == (p == MP_MODS ? ac_mods : p == MP_BINDS ? ac_binds : p == MP_RA ? ac_ra : p == MP_ACH ? ac_ach : ac_levels)) menu_sel = 1 + i;
     }
 }
 static int menu_rows(void) {
@@ -602,6 +604,7 @@ static int menu_rows(void) {
     case MP_MODS: return 1 + mods_count();
     case MP_BINDS: return 1 + BA_N + 1;
     case MP_RA: return 5;
+    case MP_ACH: { const RaAch *a; char h[8]; int k = ra_list(&a, h, sizeof h); return 1 + (k > 0 ? k : 0); }
     default: return 1 + LVL_N;
     }
 }
@@ -613,6 +616,16 @@ static const char *menu_title(void) {
     case MP_MODS: return "Mods";
     case MP_BINDS: return "Control Bindings";
     case MP_RA: return "RetroAchievements";
+    case MP_ACH: {
+        static char t[48];
+        const RaAch *a;
+        char h[8];
+        int k = ra_list(&a, h, sizeof h), u = 0;
+        for (int i = 0; i < k; i++) u += a[i].unlocked;
+        if (k > 0) snprintf(t, sizeof t, "Achievements %d/%d", u, k);
+        else snprintf(t, sizeof t, "Achievements");
+        return t;
+    }
     default: return "Level Select";
     }
 }
@@ -641,6 +654,22 @@ static const char *menu_hint(void) {
         if (bnd_wait == 1) return "Press a key... (Esc or a tap cancels)";
         if (bnd_wait == 2) return "Press a controller button... (Guide / L3 / R3 or a tap cancels)";
         return "Tap a key or controller cell, then press the new key or button. An action that had it gets the old one.";
+    case MP_ACH: {   /* the selected achievement's description, else the totals */
+        const RaAch *a;
+        char head[160];
+        int k = ra_list(&a, head, sizeof head);
+        if (k <= 0 || r < 1 || r > k) {
+            snprintf(b, sizeof b, "%s%s", head, k == 0 ? "   This set has no achievements." :
+                     k > 0 ? "   Tap an achievement (or select it) to read what it asks for." : "");
+            return b;
+        }
+        const RaAch *x = &a[r - 1];
+        char d[400];
+        ascii_fold(d, sizeof d, x->desc);
+        snprintf(b, sizeof b, "%s   %s%s", d, x->unlocked ? "Earned " : x->progress[0] ? "Progress " : "Not earned yet",
+                 x->unlocked ? x->when : x->progress);
+        return b;
+    }
     case MP_RA: {
         char st[96];
         ra_status(st, sizeof st);
@@ -778,6 +807,8 @@ static void menu_do(int r, int d, float x01) {
         if (r == 1 || r == 2) { if (ra_edit == r) ra_edit_stop(0); else { ra_edit_stop(0); ra_edit_start(r); } }
         else if (r == 3) ra_do_login();
         else if (r == 4) { ra_edit_stop(1); ra_logout(); }
+    } else if (menu_page == MP_ACH) {
+        /* nothing to do: the row's description shows in the hint */
     } else if (menu_page == MP_MODS) {
         if (mods_toggle(r - 1)) { mod_dirty = 1; update_title(); }
     } else if (menu_page == MP_BINDS) {
@@ -992,6 +1023,30 @@ static void text_c(SDL_Renderer *r, float x, float y, float s, int align, const 
 static void text(SDL_Renderer *r, float x, float y, float s, int align, const char *str, Uint8 a) {
     text_c(r, x, y, s, align, str, 255, 255, 255, a);
 }
+/* RetroAchievements text is UTF-8; the debug font has ASCII only: accents dropped (e acute -> e), dashes and quotes
+   made plain, anything else '?' */
+static void ascii_fold(char *o, size_t n, const char *s) {
+    static const char lat1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";   /* U+00C0..U+00FF */
+    size_t k = 0;
+    while (*s && k + 1 < n) {
+        unsigned char c = (unsigned char)*s;
+        uint32_t u;
+        int len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
+        if (len == 1) u = c;
+        else {
+            u = c & (0x3F >> (len - 1));
+            for (int i = 1; i < len; i++) {
+                if (((unsigned char)s[i] & 0xC0) != 0x80) { len = i; u = '?'; break; }
+                u = u << 6 | ((unsigned char)s[i] & 0x3F);
+            }
+        }
+        s += len;
+        char ch = u < 0x80 ? (char)u : u >= 0xC0 && u <= 0xFF ? lat1[u - 0xC0] : (u >= 0x2010 && u <= 0x2015) ? '-' :
+                  (u == 0x2018 || u == 0x2019) ? '\'' : (u == 0x201C || u == 0x201D) ? '"' : u == 0x2026 ? '.' : u == 0xA0 ? ' ' : '?';
+        o[k++] = ch;
+    }
+    o[k] = 0;
+}
 static void text_c(SDL_Renderer *r, float x, float y, float s, int align, const char *str, Uint8 cr, Uint8 cg, Uint8 cb, Uint8 a) {
     float w = 8.0f * s * (float)strlen(str);
     x -= align < 0 ? 0 : align == 0 ? w / 2 : w;
@@ -1032,6 +1087,8 @@ static void hint_draw(SDL_Renderer *r, const char *h, float x, float y, float s,
 
 static const char *toast_text(void);
 static uint64_t msg_said;   /* when say() last ran */
+static SDL_Texture *ach_badge(SDL_Renderer *r, const RaAch *x);
+static void fit_text(char *out, size_t n, const char *s, int chars);
 static void menu_draw(SDL_Renderer *r) {
     float px, py, pw, ph, rh, ly, lb;
     menu_geom(&px, &py, &pw, &ph, &rh, &ly, &lb);
@@ -1163,6 +1220,20 @@ static void menu_draw(SDL_Renderer *r) {
             }
             break;
         }
+        case MP_ACH: {
+            const RaAch *a;
+            char h[8];
+            int k = ra_list(&a, h, sizeof h);
+            if (i > k) { label = ""; break; }
+            const RaAch *x = &a[i - 1];
+            char t[90];
+            ascii_fold(t, sizeof t, x->title);
+            snprintf(lab, sizeof lab, "%s", t);
+            if (x->unlocked) snprintf(v, sizeof v, "%u pt%s", x->points, x->points == 1 ? "" : "s");   /* the date: in the hint (room for titles) */
+            else if (x->progress[0]) snprintf(v, sizeof v, "%s  %u pt%s", x->progress, x->points, x->points == 1 ? "" : "s");
+            else snprintf(v, sizeof v, "%u pt%s", x->points, x->points == 1 ? "" : "s");
+            break;
+        }
         default:
             label = lvl_list[i - 1].name;
             if (lvl_list[i - 1].db == hooks_level) snprintf(v, sizeof v, "current");
@@ -1177,6 +1248,31 @@ static void menu_draw(SDL_Renderer *r) {
         while (ls > 1 && ls > ts - 1 && 8 * ls * (float)strlen(label) > room) ls -= 1;   /* the label: one size down */
         while (b[0] && vs > 1 && 8 * ls * (float)strlen(label) + 8 * vs * (float)strlen(b) > pw - 3 * pad) vs -= 1;
         while (ls > 1 && 8 * ls * (float)strlen(label) + (b[0] ? 8 * vs * (float)strlen(b) + pad : 0) > pw - 2 * pad) ls -= 1;
+        int earned = 1;
+        if (menu_page == MP_ACH && i > 0) {   /* badge at the row's left; not earned: dimmer text */
+            const RaAch *a;
+            char h[8];
+            int k = ra_list(&a, h, sizeof h);
+            if (i <= k) {
+                earned = a[i - 1].unlocked;
+                float bs = rh * 0.78f;
+                SDL_FRect d = { px + pad, y - bs / 2, bs, bs };
+                SDL_Texture *t = ach_badge(r, &a[i - 1]);
+                if (t) SDL_RenderTexture(r, t, NULL, &d);
+                else {
+                    SDL_SetRenderDrawColor(r, earned ? 0x5B : 0x3A, earned ? 0x3A : 0x34, earned ? 0x9E : 0x4A, 255);
+                    SDL_RenderFillRect(r, &d);
+                }
+                /* one size for every row (ts, a step smaller on narrow screens); a long title gets "..." */
+                float as = ts, tx = px + pad + bs + pad * 0.6f, right = px + pw - pad;
+                while (as > 1 && 8 * as * (float)(strlen(b) + 12) > right - tx) as -= 1;
+                char tt[96];
+                fit_text(tt, sizeof tt, label, (int)((right - tx - 8 * as * (float)strlen(b) - pad) / (8 * as)));
+                text(r, tx, y, as, -1, tt, earned ? 255 : 150);
+                if (b[0]) text(r, right, y, as, 1, b, earned ? 210 : 140);
+                continue;
+            }
+        }
         text(r, px + pad, y, ls, -1, label, 255);
         if (b[0]) text(r, px + pw - pad, y, vs, 1, b, 210);
     }
@@ -1200,6 +1296,22 @@ static int win_w(void);
 static int win_h(void);
 
 /* everything drawn over the picture: the pause menu, else the touch pad + MENU button; messages and the fps */
+/* achievement list badges: textures made from the PNGs as they arrive, kept by badge key until the renderer goes */
+static SDL_Texture *ach_badge(SDL_Renderer *r, const RaAch *x) {
+    enum { N = 256 };
+    static unsigned keys[N];
+    static SDL_Texture *tex[N];
+    static int n;
+    for (int i = 0; i < n; i++) if (keys[i] == x->key) return tex[i];
+    if (!x->png || n >= N) return NULL;
+    SDL_IOStream *io = SDL_IOFromConstMem(x->png, x->png_len);
+    SDL_Surface *sf = io ? SDL_LoadPNG_IO(io, true) : NULL;
+    SDL_Texture *t = NULL;
+    if (sf) { t = SDL_CreateTextureFromSurface(r, sf); SDL_DestroySurface(sf); }
+    keys[n] = x->key; tex[n] = t; n++;   /* a failed one stays NULL: the plain tile */
+    return t;
+}
+
 /* RetroAchievements unlock toast (ra.c ra_toast: queue, timing, chime): a panel at the bottom centre of the safe
    area with the badge (PNG from RA, decoded with SDL_LoadPNG_IO: SDL 3.4; older SDL draws a purple tile), the
    points line, the title and the description in the debug font. Slides up / down; hidden while the menu is open. */
@@ -1227,10 +1339,12 @@ static void ra_toast_draw(SDL_Renderer *r) {
     float st = text_scale(H * 0.2f), ss = text_scale(H * 0.13f);
     float maxw = sw * 0.9f - B - 3 * pad;
     int ct = (int)(maxw / (8 * st)), cs = (int)(maxw / (8 * ss));
-    char head[128], title[160], desc[200];
+    char head[128], title[160], desc[200], f1[160], f2[200];
+    ascii_fold(f1, sizeof f1, v.title);
+    ascii_fold(f2, sizeof f2, v.desc);
     fit_text(head, sizeof head, v.head, cs);
-    fit_text(title, sizeof title, v.title, ct);
-    fit_text(desc, sizeof desc, v.desc, cs);
+    fit_text(title, sizeof title, f1, ct);
+    fit_text(desc, sizeof desc, f2, cs);
     float tw = 8 * st * (float)strlen(title), w2 = 8 * ss * (float)(strlen(head) > strlen(desc) ? strlen(head) : strlen(desc));
     if (w2 > tw) tw = w2;
     if (tw < H * 2) tw = H * 2;
@@ -1835,7 +1949,8 @@ static void touch_script(void) {   /* RUGRATS_TOUCHIN=<frame>:<x0>:<y0>:<x1>:<y1
                 SDL_zero(k);
                 k.key = SDL_GetKeyFromName(item + 1);
                 k.scancode = SDL_GetScancodeFromKey(k.key, NULL);
-                if (k.key != SDLK_UNKNOWN) on_key(&k); else rt_logf("keyin: unknown key %s\n", item + 1);
+                if (k.key != SDLK_UNKNOWN) { rt_logf("keyin: %s at frame %d\n", item + 1, frame_no); on_key(&k); }
+                else rt_logf("keyin: unknown key %s\n", item + 1);
             }
         }
     }

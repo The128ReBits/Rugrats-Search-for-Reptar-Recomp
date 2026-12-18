@@ -1776,12 +1776,18 @@ How it works:
 - Other messages (login, offline, errors) show at the top like quick-save messages; the log has `ra:` and
   `rcheevos:` lines.
 
+**F1 > Game/Input > Achievements...** lists the whole set: the ones you earned first (colour badge), then the rest
+(grey badge, dimmer), each with its points, and progress for the ones that count something (`3/10`). The selected
+one's description and the date you earned it show below. Badges for the list are downloaded the first time it opens
+and kept in memory only. On Android and Linux the menu font has no accents, so titles show them plain (`Deja vu`).
+
 Note: some enhancements change what the game does (Angelica in Egg Hunt, backyard friends, cut levels, mods with RAM
 codes). Achievements were made for the original game, so with those on some may unlock differently or not at all.
 
 Debug: `RUGRATS_RA=0/1` overrides `enabled`; `RUGRATS_RA_HOST=http://127.0.0.1:8765` sends every request (game and
 launcher) to a local test server instead of RetroAchievements; launcher tests: `RUGRATS_LAUNCHER_RA_TEST=<user>:<pw>`
-opens the dialog and logs in, `RUGRATS_RA_PASSWORD` answers `--ra-login`. SDL builds in test mode:
+opens the dialog and logs in, `RUGRATS_RA_PASSWORD` answers `--ra-login`. Windows test mode: `RUGRATS_MENU=<frame>`
+`RUGRATS_MENU_ACH=1` opens the achievement list and saves two shots (`shots/menu0.bmp`, `menu1.bmp`). SDL builds in test mode:
 `RUGRATS_KEYIN=<frame>:k<key>;<frame>:t<text>;...` presses keys (SDL names: `F1`, `Down`, `Return`) and types text
 into the login page, like `RUGRATS_TOUCHIN` for fingers.
 

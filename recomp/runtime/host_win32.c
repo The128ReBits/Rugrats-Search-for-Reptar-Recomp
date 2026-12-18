@@ -1225,6 +1225,8 @@ static void show_vsync(int v, char *out, int n) {
 static void ac_resume(void) { menu_open = 0; }
 static void ac_levels(void);
 static void ac_mods(void);
+static void ac_ach(void);
+#include "ra.h"
 static void ac_binds(void);
 static void ac_qsave(void) { state_request(1, state_slot); menu_open = 0; pad_block = 1; }
 static void ac_qload(void) { state_request(0, state_slot); menu_open = 0; pad_block = 1; }
@@ -1563,6 +1565,136 @@ static void mod_draw(HDC dc, int cw, int ch) {
          x0 + pw - pad, hy + rowh * 3 / 2, dim, DT_CENTER);
 }
 
+/* Achievements (Game/Input page row, RetroAchievements builds): ra.c's list, earned first. Each row: the badge
+   (colour when earned, grey when not), title, points and the date earned or the progress; the selected one's
+   description below. Read only. */
+#define ACH_VIS 7
+static int ach_open, ach_sel, ach_top;
+static int av_x0, av_x1, av_y0, av_rowh;
+static void ac_ach(void) { ach_open = 1; ach_sel = 0; ach_top = 0; }
+static int ach_count(void) { const RaAch *a; char h[8]; int n = ra_list(&a, h, sizeof h); return n > 0 ? n : 0; }
+static void ach_clamp(void) {
+    int n = ach_count();
+    if (ach_sel >= n) ach_sel = n - 1;
+    if (ach_sel < 0) ach_sel = 0;
+    if (ach_top > ach_sel) ach_top = ach_sel;
+    if (ach_top < ach_sel - ACH_VIS + 1) ach_top = ach_sel - ACH_VIS + 1;
+    if (ach_top < 0) ach_top = 0;
+}
+static void ach_key(int vk) {
+    int n = ach_count();
+    switch (vk) {
+    case VK_UP: if (n) ach_sel = (ach_sel - 1 + n) % n; break;
+    case VK_DOWN: if (n) ach_sel = (ach_sel + 1) % n; break;
+    case VK_PRIOR: case VK_LEFT: ach_sel -= ACH_VIS; break;
+    case VK_NEXT: case VK_RIGHT: ach_sel += ACH_VIS; break;
+    case VK_ESCAPE: case VK_BACK: case 'X': ach_open = 0; break;
+    }
+    ach_clamp();
+}
+static void ach_mouse(int x, int y, int button, int wheel) {
+    if (button == 2) { ach_open = 0; return; }
+    if (wheel) { ach_sel -= wheel; ach_clamp(); return; }
+    if (!av_rowh || x < av_x0 || x >= av_x1 || y < av_y0) return;
+    int row = (y - av_y0) / av_rowh;
+    if (row >= ACH_VIS || ach_top + row >= ach_count()) return;
+    ach_sel = ach_top + row;
+}
+static void text_u8(HDC dc, const char *s, int x0, int y0, int x1, int y1, COLORREF c, UINT align) {   /* RA text is UTF-8 */
+    wchar_t w[512];
+    if (!MultiByteToWideChar(CP_UTF8, 0, s, -1, w, 512)) w[0] = 0;
+    RECT r = { x0, y0, x1, y1 };
+    SetTextColor(dc, c);
+    DrawTextW(dc, w, -1, &r, align | DT_NOPREFIX);
+}
+/* the badge scaled (nearest: RA badges are 64 x 64) into size x size at x, y, its alpha over bg */
+static void ach_badge(HDC dc, unsigned key, int x, int y, int size, COLORREF bg, int earned) {
+    int w, h;
+    const uint32_t *px = ra_badge_bgra(key, &w, &h);
+    if (!px) { fill(dc, x, y, x + size, y + size, earned ? RGB(0x5B, 0x3A, 0x9E) : RGB(0x3A, 0x34, 0x4A)); return; }
+    static uint32_t *buf;
+    static int cap;
+    if (size * size > cap) { free(buf); cap = size * size; buf = malloc((size_t)cap * 4); if (!buf) { cap = 0; return; } }
+    uint32_t br = GetRValue(bg), bgc = GetGValue(bg), bb = GetBValue(bg);
+    for (int j = 0; j < size; j++)
+        for (int i = 0; i < size; i++) {
+            uint32_t c = px[(j * h / size) * w + i * w / size], a = c >> 24;
+            uint32_t r = (((c >> 16) & 255) * a + br * (255 - a)) / 255, g = (((c >> 8) & 255) * a + bgc * (255 - a)) / 255,
+                     b = ((c & 255) * a + bb * (255 - a)) / 255;
+            buf[j * size + i] = r << 16 | g << 8 | b;
+        }
+    BITMAPINFO bi = { 0 };
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = size; bi.bmiHeader.biHeight = -size; bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    SetDIBitsToDevice(dc, x, y, size, size, 0, 0, 0, size, buf, &bi, DIB_RGB_COLORS);
+}
+static void ach_draw(HDC dc, int cw, int ch) {
+    static HFONT f_big, f_row, f_small;
+    static int h_big, h_row, h_small;
+    const COLORREF accent = UI_ACCENT, fg = UI_TEXT, val = UI_SOFT, dim = UI_MUTED, dark = UI_WHITE;
+    ach_clamp();
+    const RaAch *a;
+    char head[200];
+    int n = ra_list(&a, head, sizeof head);
+    int rowh = ch / (ACH_VIS * 5 / 4 + 13);
+    if (rowh > cw / 22) rowh = cw / 22;
+    if (rowh < 14) rowh = 14;
+    int rh = rowh * 5 / 4, pw = rowh * 19, ph = rowh * 9 + rh * ACH_VIS;
+    if (pw > cw - 8) pw = cw - 8;
+    int x0 = (cw - pw) / 2, y0 = (ch - ph) / 2, pad = rowh / 2;
+    SelectObject(dc, font_get(&f_big, &h_big, rowh * 3 / 4, FW_BOLD));
+    ui_panel(dc, x0, y0, pw, ph, rowh, "Achievements");
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    int hy = y0 + rowh * 3 / 2 + rowh / 6;
+    text(dc, head, x0 + pad, hy, x0 + pw - pad, hy + rowh * 3 / 4, n > 0 ? val : fg, DT_CENTER);
+    int ry = hy + rowh;
+    av_x0 = x0; av_x1 = x0 + pw; av_y0 = ry; av_rowh = rh;
+    SelectObject(dc, font_get(&f_row, &h_row, rowh * 11 / 20, FW_SEMIBOLD));
+    for (int r = 0; r < ACH_VIS && n > 0 && ach_top + r < n; r++) {
+        int i = ach_top + r, y = ry + r * rh, sel = i == ach_sel;
+        const RaAch *x = &a[i];
+        COLORREF rowbg = sel ? accent : UI_BG;
+        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rh - 1, accent);
+        int bs = rh - rh / 5;
+        ach_badge(dc, x->key, x0 + pad, y + (rh - bs) / 2, bs, rowbg, x->unlocked);
+        char v[64];
+        if (x->unlocked) snprintf(v, sizeof v, "%u pt%s   %s", x->points, x->points == 1 ? "" : "s", x->when[0] ? x->when : "earned");
+        else if (x->progress[0]) snprintf(v, sizeof v, "%s   %u pt%s", x->progress, x->points, x->points == 1 ? "" : "s");
+        else snprintf(v, sizeof v, "%u pt%s", x->points, x->points == 1 ? "" : "s");
+        int vx = x0 + pw - pad - rowh * 6;
+        text_u8(dc, x->title, x0 + pad + bs + pad / 2, y, vx, y + rh, sel ? dark : x->unlocked ? fg : dim,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        text(dc, v, vx, y, x0 + pw - pad, y + rh, sel ? dark : x->unlocked ? val : dim, DT_RIGHT);
+    }
+    if (n > ACH_VIS) {
+        int sy0 = ry, sy1 = ry + ACH_VIS * rh;
+        int b0 = sy0 + (sy1 - sy0) * ach_top / n, b1 = sy0 + (sy1 - sy0) * (ach_top + ACH_VIS) / n;
+        fill(dc, x0 + pw - pad / 3 - 2, b0, x0 + pw - pad / 3, b1, dim);
+    }
+    int dy0 = ry + ACH_VIS * rh + rowh / 4, dy1 = dy0 + rowh * 3;
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    if (n > 0) {   /* the selected achievement: a card like the Mods page's */
+        const RaAch *x = &a[ach_sel];
+        char st[64];
+        fill(dc, x0 + pad / 2, dy0, x0 + pw - pad / 2, dy1, UI_FIELD);
+        fill(dc, x0 + pad / 2, dy0, x0 + pad / 2 + (rowh / 12 < 2 ? 2 : rowh / 12), dy1, accent);
+        if (x->unlocked) snprintf(st, sizeof st, "Earned%s%s", x->when[0] ? " " : "", x->when);
+        else if (x->progress[0]) snprintf(st, sizeof st, "Not earned yet - progress %s", x->progress);
+        else snprintf(st, sizeof st, "Not earned yet");
+        text(dc, st, x0 + pad, dy0, x0 + pw - pad, dy0 + rowh * 3 / 4, val, DT_LEFT);
+        text_u8(dc, x->desc, x0 + pad, dy0 + rowh * 3 / 4, x0 + pw - pad, dy1 - rowh / 8, fg,
+                DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+    } else if (n == 0) {
+        text(dc, "This set has no achievements.", x0 + pad, dy0, x0 + pw - pad, dy0 + rowh, fg, DT_CENTER);
+    }
+    int ky = dy1 + rowh / 6;
+    text(dc, "Up/Down select   Left/Right page   Esc / B / Circle back", x0 + pad, ky, x0 + pw - pad,
+         ky + rowh * 3 / 4, dim, DT_CENTER);
+    text(dc, "Casual mode. Mouse: click an achievement, wheel scrolls.", x0 + pad, ky + rowh * 3 / 4,
+         x0 + pw - pad, ky + rowh * 3 / 2, dim, DT_CENTER);
+}
+
 /* Control Bindings (Game/Input page row): one row per PS1 button with a Keyboard and a Controller cell, then
    "Reset to defaults". Enter / A / click on a cell waits for the new key or button; Esc (or L3 / R3 / PS) cancels.
    Written to the ini when the page closes. */
@@ -1710,6 +1842,7 @@ static void menu_key(int vk) {
     if (confirm_quit) { confirm_key(vk); return; }
     if (lvl_open) { lvl_key(vk); return; }
     if (mod_open) { mod_key(vk); return; }
+    if (ach_open) { ach_key(vk); return; }
     if (bnd_open) { bnd_key(vk); return; }
     switch (vk) {
     case VK_UP: menu_move(-1); break;
@@ -1736,6 +1869,7 @@ static void menu_mouse(int x, int y, int button, int wheel) {
     }
     if (lvl_open) { lvl_mouse(x, y, button, wheel); return; }
     if (mod_open) { mod_mouse(x, y, button, wheel); return; }
+    if (ach_open) { ach_mouse(x, y, button, wheel); return; }
     if (bnd_open) { bnd_mouse(x, y, button, wheel); return; }
     if (!lay_rowh || x < lay_x0 || x >= lay_x1) return;
     if (y >= lay_ty0 && y < lay_ty1) { /* tab bar: click a page, or the wheel flips pages */
@@ -1926,9 +2060,10 @@ static void confirm_draw(HDC dc, int cw, int ch) {
 }
 
 static void menu_draw(HDC dc, int cw, int ch) {
-    if ((!confirm_quit || confirm_from_menu) && !lvl_open && !mod_open && !bnd_open) menu_draw_panel(dc, cw, ch);
+    if ((!confirm_quit || confirm_from_menu) && !lvl_open && !mod_open && !bnd_open && !ach_open) menu_draw_panel(dc, cw, ch);
     if (lvl_open && !confirm_quit) lvl_draw(dc, cw, ch);
     if (mod_open && !confirm_quit) mod_draw(dc, cw, ch);
+    if (ach_open && !confirm_quit) ach_draw(dc, cw, ch);
     if (bnd_open && !confirm_quit) bnd_draw(dc, cw, ch);
     if (confirm_quit) confirm_draw(dc, cw, ch);
 }
@@ -1999,6 +2134,15 @@ static void menu_pad(void) {
         if (down & XINPUT_GAMEPAD_A) lvl_go();
         else if (down & XINPUT_GAMEPAD_B) lvl_open = 0;              /* back to the options */
         else if (down & (XINPUT_GAMEPAD_START | XIN_TOGGLE)) { lvl_open = 0; menu_open = 0; }
+        return;
+    }
+    if (ach_open) {
+        if (down & XINPUT_GAMEPAD_DPAD_UP) ach_key(VK_UP);
+        if (down & XINPUT_GAMEPAD_DPAD_DOWN) ach_key(VK_DOWN);
+        if (down & (XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_LEFT_SHOULDER)) ach_key(VK_PRIOR);
+        if (down & (XINPUT_GAMEPAD_DPAD_RIGHT | XINPUT_GAMEPAD_RIGHT_SHOULDER)) ach_key(VK_NEXT);
+        if (down & XINPUT_GAMEPAD_B) ach_open = 0;                    /* back to the options */
+        else if (down & (XINPUT_GAMEPAD_START | XIN_TOGGLE)) { ach_open = 0; menu_open = 0; }
         return;
     }
     if (mod_open) {
@@ -2116,6 +2260,19 @@ static void menu_test_step(int step) {
         if (k == -4) bnd_close();
         return;
     }
+    /* RUGRATS_MENU_ACH=1: open Achievements, shot after a second (badges), Down, shot, close */
+    if (getenv("RUGRATS_MENU_ACH")) {
+        if (step == 0) { menu_set_tab(T_GAME); ac_ach(); return; }
+        if (step == 80) ach_key(VK_DOWN);
+        if (step == 79 || step == 81) {
+            char n[32]; snprintf(n, sizeof n, "menu%d", shot++);
+            if (back_px) write_bmp(n, back_px, back_w, back_h);
+            rt_logf("menu test: %s achievements, %d rows, sel %d\n", n, ach_count(), ach_sel);
+            return;
+        }
+        if (step > 82) menu_open = 0;
+        return;
+    }
     /* RUGRATS_MENU_MODS=1: open Mods, shot, switch the first mod, shot, close */
     if (getenv("RUGRATS_MENU_MODS")) {
         if (step == 0) { menu_set_tab(T_GAME); ac_mods(); return; }
@@ -2175,6 +2332,7 @@ static void menu_run(void) {
     menu_sel = 0;
     lvl_open = 0;
     mod_open = 0;
+    ach_open = 0;
     bnd_open = 0;
     bnd_wait = 0;
     menu_build();

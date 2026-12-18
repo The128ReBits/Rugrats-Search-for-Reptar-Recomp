@@ -271,6 +271,9 @@ static MenuItem menu_items[] = {
       "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out with the "
       "launcher: Settings > Game/Input > RetroAchievements.", T_GAME },
 #endif
+    { "Achievements...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ach,
+      "The RetroAchievements set: what you earned (and when) and what is left, with progress where an achievement "
+      "counts something.", T_GAME },
 #endif
     { "Save slot", MI_CHOICE, &state_slot, v_slot, 4, NULL, NULL, show_slot, "game", "slot", NULL,
       "Slot for quick save / quick load. Keyboard: F6 next slot.", T_GAME },
