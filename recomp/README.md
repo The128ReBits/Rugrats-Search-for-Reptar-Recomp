@@ -1747,6 +1747,7 @@ enabled=1
 user=YourRAName
 token=...        ; written by the launcher
 ; password=...   ; also accepted once: the game logs in, writes token= and erases the password
+sound=1          ; 0 = unlock toasts without the chime
 ```
 
 How it works:
@@ -1757,8 +1758,13 @@ How it works:
 - Network calls run on a background thread; the game never waits on them. Offline unlocks are retried while the game
   runs (not after you quit).
 - Save states keep achievement progress; a state made without it resets the progress.
-- Messages ("Achievement unlocked: ...", login errors) show at the top like quick-save messages; the log has
-  `ra:` and `rcheevos:` lines.
+- An unlock shows a toast at the bottom centre: the achievement's badge, "Achievement unlocked - N points", its
+  title and description. It slides up, stays about 4.5 s and slides away (several queue up; hidden while F1 is
+  open), with the chime from the Reptar bar pickup (taken from your disc: the part "Chime only" keeps). Badges come
+  from RA's image server when the game loads and stay in memory only. Earning the whole set shows "Set complete".
+  With the GDI fallback (no Direct3D 11) the unlock is a plain message at the top instead.
+- Other messages (login, offline, errors) show at the top like quick-save messages; the log has `ra:` and
+  `rcheevos:` lines.
 
 Note: some enhancements change what the game does (Angelica in Egg Hunt, backyard friends, cut levels, mods with RAM
 codes). Achievements were made for the original game, so with those on some may unlock differently or not at all.

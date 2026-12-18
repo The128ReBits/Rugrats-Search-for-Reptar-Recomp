@@ -27,5 +27,8 @@ void d3d_present_view(void *view, int tw, int th, int sx, int sy, int w, int h, 
                       int sync, int tear);
 /* on-screen message: w x h 0x00RRGGBB image drawn at the top-left of every frame; px NULL = hide */
 void d3d_osd(const uint32_t *px, int w, int h);
-/* overlay slot 0 = top-left (messages), 1 = top-right (FPS counter); px NULL = hide */
+/* overlay slot 0 = top-left (messages), 1 = top-right (FPS counter), 2 = bottom-centre (achievement toast);
+   px NULL = hide */
 void d3d_overlay(int slot, const uint32_t *px, int w, int h);
+/* slot's vertical offset in pixels (slot 2: positive = lower, for sliding in) */
+void d3d_overlay_offset(int slot, int dy);

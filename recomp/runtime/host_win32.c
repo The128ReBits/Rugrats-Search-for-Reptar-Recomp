@@ -1176,6 +1176,7 @@ static void show(void) {
     if (d3d_ok()) {
         osd_update(ch);
         fps_update(ch);
+        { void ra_toast_update(int, int, int); ra_toast_update(cw, ch, menu_open); }   /* ra.c: unlock toasts */
         int sync = vsync_interval(), tear = !opt.vsync;
         if (menu_open) {
             compose_menu(cw, ch);

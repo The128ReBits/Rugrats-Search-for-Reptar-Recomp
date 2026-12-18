@@ -31,6 +31,7 @@ void spu_cut_next(int voice, int samples, int fade) {
     if (voice < 0 || voice > 23) return;
     cut_req_voice = voice; cut_req_samples = samples; cut_req_fade = fade > 0 ? fade : 1; cut_req_ttl = 22050;
 }
+
 static uint32_t xfer_addr;
 static uint32_t endx;
 static int16_t cd_ring[16384 * 2];
@@ -127,6 +128,79 @@ static int interp_linear = -1; /* RUGRATS_LINEAR=1: old linear interpolation (A/
 
 /* ---- ADPCM ---------------------------------------------------------- */
 static const int k0[5] = { 0, 60, 115, 98, 122 }, k1[5] = { 0, 0, -52, -55, -60 };
+
+/* RetroAchievements unlock chime (ra.c): the chime half of the Reptar bar sound (program 15 tone 0 of the level
+   effect banks; the same sample in every DBxxSFX bank but DB07's), read from the original disc (DB01SFX), decoded
+   once and played at its own rate (pitch 0x400 = 11025 Hz, 4 output samples each), cut at 0.42 s with a 10 ms fade
+   like Reptar Bar Sound "Chime only". Mixed after the main volume at the Sound Effects volume (x 0.8, about the
+   level the game plays it at); outside the emulated SPU and not saved in states. */
+int cd_disc_file(const char *path, uint32_t *lba, uint32_t *size);
+int cd_disc_read(uint32_t lba, uint8_t *out);
+enum { CHIME_RATE_X = 4, CHIME_AT = 18522, CHIME_FADE = 441 };   /* output samples: 0.42 s, 10 ms */
+static int16_t *chime;
+static int chime_n, chime_tried;
+static int32_t chime_pos = -1;
+static uint8_t *disc_file(const char *path, uint32_t *size) {
+    uint32_t lba;
+    if (!cd_disc_file(path, &lba, size) || *size > (1u << 20)) return NULL;
+    uint8_t *b = malloc(*size + 2048), sec[2352];
+    if (!b) return NULL;
+    for (uint32_t i = 0; i * 2048 < *size; i++) {
+        if (!cd_disc_read(lba + i, sec)) { free(b); return NULL; }
+        memcpy(b + i * 2048, sec + 24, 2048);
+    }
+    return b;
+}
+int spu_chime_load(void) {
+    if (chime || chime_tried) return chime != NULL;
+    chime_tried = 1;
+    uint32_t hs, bs;
+    uint8_t *vh = disc_file("DATA/SOUND/VAB/DB01SFX.VH", &hs), *vb = disc_file("DATA/SOUND/VAB/DB01SFX.VB", &bs);
+    if (vh && vb && hs >= 0x820 + 16 * 0x200 && !memcmp(vh, "pBAV", 4)) {
+        int ps = vh[0x12] | vh[0x13] << 8;
+        uint32_t tone = 0x820 + 15 * 0x200, tab = 0x820 + (uint32_t)ps * 0x200;
+        int vag = vh[tone + 0x16] | vh[tone + 0x17] << 8;
+        if (ps > 15 && vag > 0 && vag < 256 && tab + 512 <= hs) {
+            uint32_t off = 0;
+            for (int i = 1; i < vag; i++) off += (uint32_t)(vh[tab + 2 * i] | vh[tab + 2 * i + 1] << 8) * 8;
+            uint32_t len = (uint32_t)(vh[tab + 2 * vag] | vh[tab + 2 * vag + 1] << 8) * 8;
+            int want = (CHIME_AT + CHIME_FADE) / CHIME_RATE_X + 2;
+            if (off + len <= bs && (chime = malloc(sizeof(int16_t) * (size_t)want)) != NULL) {
+                int32_t p0 = 0, p1 = 0;
+                for (uint32_t b = 0; b + 16 <= len && chime_n < want; b += 16) {
+                    const uint8_t *blk = vb + off + b;
+                    int shift = blk[0] & 15, filt = (blk[0] >> 4) & 7;
+                    if (shift > 12) shift = 9;
+                    if (filt > 4) filt = 4;
+                    for (int i = 0; i < 28 && chime_n < want; i++) {
+                        int nib = (blk[2 + i / 2] >> ((i & 1) * 4)) & 15;
+                        int32_t v = (int16_t)(nib << 12) >> shift;
+                        v += (p0 * k0[filt] + p1 * k1[filt] + 32) >> 6;
+                        if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+                        p1 = p0; p0 = v;
+                        chime[chime_n++] = (int16_t)v;
+                    }
+                    if (blk[1] & 1) break;
+                }
+            }
+        }
+    }
+    free(vh); free(vb);
+    if (chime && chime_n < 2) { free(chime); chime = NULL; }
+    rt_logf("spu: achievement chime %s (%d samples)\n", chime ? "loaded" : "not found on the disc", chime_n);
+    return chime != NULL;
+}
+void spu_chime(void) { if (spu_chime_load()) chime_pos = 0; }
+static void chime_mix(int32_t *L, int32_t *R, int32_t g) {
+    if (chime_pos < 0) return;
+    int32_t p = chime_pos++;
+    int i = p / CHIME_RATE_X, fr = p % CHIME_RATE_X;
+    if (p >= CHIME_AT + CHIME_FADE || i + 1 >= chime_n) { chime_pos = -1; return; }
+    int32_t s = chime[i] + (chime[i + 1] - chime[i]) * fr / CHIME_RATE_X;
+    if (p > CHIME_AT) s = s * (CHIME_AT + CHIME_FADE - p) / CHIME_FADE;
+    s = (int32_t)((int64_t)s * g * 26214 >> 30);   /* g (1.0 = 32768) x 0.8 */
+    *L += s; *R += s;
+}
 
 static void decode_block(Voice *v, int n) {
     const uint8_t *b = sram + (v->addr & 0x7FFF0);
@@ -454,6 +528,7 @@ static void mix(int16_t *out, int frames) {
             spu_stat_cd_under++; /* CD stream ran dry while playing */
             spu_stat_cd_play = 0;
         }
+        chime_mix(&L, &Rr, g_sfx);
         if (L > 32767 || L < -32768 || Rr > 32767 || Rr < -32768) spu_stat_clip++;
         out[f * 2] = (int16_t)(L > 32767 ? 32767 : L < -32768 ? -32768 : L);
         out[f * 2 + 1] = (int16_t)(Rr > 32767 ? 32767 : Rr < -32768 ? -32768 : Rr);

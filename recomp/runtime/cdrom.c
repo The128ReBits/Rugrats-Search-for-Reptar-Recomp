@@ -1,5 +1,7 @@
 /* CD-ROM controller (register level) backed by the original MODE2/2352 .bin. XA-ADPCM decoding. */
 #include <stdlib.h>
+#include <ctype.h>
+#include <string.h>
 #include "hw.h"
 
 static FILE *disc;
@@ -34,6 +36,46 @@ int cd_disc_read(uint32_t lba, uint8_t *out) {
     return fread(out, 1, 2352, disc) == 2352;
 }
 uint32_t cd_disc_sectors(void) { return disc_sectors; }
+
+/* a file on the original disc by path ("DATA/SOUND/VAB/DB01SFX.VH", any case): its LBA and size; 1 = found */
+int cd_disc_file(const char *path, uint32_t *lba, uint32_t *size) {
+    uint8_t sec[2352];
+    if (!cd_disc_read(16, sec) || memcmp(sec + 25, "CD001", 5)) return 0;
+    uint32_t dl, ds;
+    memcpy(&dl, sec + 24 + 156 + 2, 4); memcpy(&ds, sec + 24 + 156 + 10, 4);
+    while (*path == '/') path++;
+    while (*path) {
+        const char *slash = strchr(path, '/');
+        size_t nl = slash ? (size_t)(slash - path) : strlen(path);
+        int found = 0;
+        for (uint32_t s = 0; s < (ds + 2047) / 2048 && !found; s++) {
+            if (!cd_disc_read(dl + s, sec)) return 0;
+            const uint8_t *d = sec + 24;
+            for (int i = 0; i < 2048;) {
+                int n = d[i];
+                if (!n || i + n > 2048) break;
+                const uint8_t *r = d + i;
+                i += n;
+                size_t rl = r[32];
+                const char *rn = (const char *)r + 33;
+                const char *semi = memchr(rn, ';', rl);
+                if (semi) rl = (size_t)(semi - rn);
+                if (rl != nl) continue;
+                size_t k = 0;
+                while (k < nl && toupper((unsigned char)rn[k]) == toupper((unsigned char)path[k])) k++;
+                if (k < nl) continue;
+                memcpy(&dl, r + 2, 4); memcpy(&ds, r + 10, 4);
+                found = 1;
+                break;
+            }
+        }
+        if (!found) return 0;
+        path += nl;
+        while (*path == '/') path++;
+    }
+    *lba = dl; *size = ds;
+    return 1;
+}
 
 /* Bathroom ceiling (2026-12-01, user): in every level set in the house, the bathroom (room 21) has two ceiling quads
    just inside the door that use the hall ceiling's texture entry (beige palette 0x771c / 0x771e) instead of the

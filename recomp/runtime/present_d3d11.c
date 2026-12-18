@@ -301,8 +301,9 @@ static int begin_frame(void) {
 
 /* overlays: small 32-bit images drawn over every presented frame while on.
    Slot 0 = message box (top-left), slot 1 = FPS counter (top-right). */
-#define OSD_SLOTS 2
-static struct { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; int w, h, on; } osd[OSD_SLOTS];
+#define OSD_SLOTS 3
+static struct { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; int w, h, on, dy; } osd[OSD_SLOTS];
+void d3d_overlay_offset(int slot, int dy) { if (slot >= 0 && slot < OSD_SLOTS) osd[slot].dy = dy; }
 void d3d_overlay(int slot, const uint32_t *px, int w, int h) {
     if (!ok || slot < 0 || slot >= OSD_SLOTS) return;
     if (!px || w <= 0 || h <= 0) { osd[slot].on = 0; return; }
@@ -345,8 +346,10 @@ static void draw_present(ID3D11VertexShader *vshader, ID3D11PixelShader *shader,
     for (int i = 0; i < OSD_SLOTS; i++) {
         if (!osd[i].on || !osd[i].srv) continue;
         int margin = sc_h / 60 > 16 ? sc_h / 60 : 16;
-        float x = i == 1 ? (float)(sc_w - osd[i].w - margin) : (float)margin; /* slot 1 top-right, others top-left */
-        D3D11_VIEWPORT ov = { x, (float)margin, (float)osd[i].w, (float)osd[i].h, 0, 1 };
+        /* slot 1 top-right, slot 2 bottom-centre (achievement toast; dy pushes it down), others top-left */
+        float x = i == 1 ? (float)(sc_w - osd[i].w - margin) : i == 2 ? (float)((sc_w - osd[i].w) / 2) : (float)margin;
+        float y = i == 2 ? (float)(sc_h - osd[i].h - margin * 2 + osd[i].dy) : (float)margin;
+        D3D11_VIEWPORT ov = { x, y, (float)osd[i].w, (float)osd[i].h, 0, 1 };
         ID3D11DeviceContext_RSSetViewports(ctx, 1, &ov);
         ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
         ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);

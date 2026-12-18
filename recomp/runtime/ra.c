@@ -27,6 +27,7 @@
 #include "host_common.h"
 
 #if defined(RA_ENABLED) && defined(_WIN32)
+#define COBJMACROS
 #include <windows.h>
 #include <winhttp.h>
 #include "cpu.h"
@@ -235,16 +236,275 @@ static void pump(void) {
     }
 }
 
+/* ---- unlock toast ----
+   An unlock (or the whole set done) shows a panel at the bottom centre of the window: the achievement's badge,
+   "Achievement unlocked - N points", its title and description. It slides up, stays 4.5 s, slides away; several in a
+   row queue up. The chime (spu_chime: the chime half of the Reptar bar pickup sound, from the user's disc) plays as
+   it appears. Badges are fetched from RA's image server when the game loads (only the ones still locked), kept in
+   memory, decoded with WIC; a toast whose badge has not arrived waits up to 1.5 s for it, then shows a points tile.
+   D3D11 presenter only (overlay slot 2); with GDI the plain top-left message is used. Paused while the F1 menu is
+   open. ini [retroachievements] sound=0 keeps the toast silent. */
+#include <wincodec.h>
+#include "present_d3d11.h"
+void spu_chime(void);
+int spu_chime_load(void);
+
+enum { BADGES = 256, TOASTS = 8, T_IN = 250, T_HOLD = 4500, T_OUT = 250, T_WAIT = 1500 };
+typedef struct { uint32_t id; int state; uint32_t *px; int w, h; } Badge;   /* state 0 none, 1 fetching, 2 done */
+static Badge badges[BADGES];
+static int n_badges;
+typedef struct { uint32_t badge; char head[96], title[160], desc[320]; uint32_t queued; } Toast;
+static Toast tq[TOASTS];
+static int tq_n;
+static int toast_sound = 1;
+
+static Badge *badge_of(uint32_t id) {
+    for (int i = 0; i < n_badges; i++) if (badges[i].id == id) return &badges[i];
+    return NULL;
+}
+
+static uint32_t *png_decode(const char *data, size_t len, int *w, int *h) {
+    static IWICImagingFactory *wic;
+    static int tried;
+    if (!wic && !tried) {
+        tried = 1;
+        CoInitializeEx(NULL, COINIT_MULTITHREADED);   /* S_FALSE / RPC_E_CHANGED_MODE: COM is already up, fine */
+        if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&wic)))
+            wic = NULL;
+    }
+    if (!wic || !data || len < 8 || len > (4u << 20)) return NULL;
+    IWICStream *st = NULL;
+    IWICBitmapDecoder *dec = NULL;
+    IWICBitmapFrameDecode *fr = NULL;
+    IWICBitmapSource *cv = NULL;
+    uint32_t *px = NULL;
+    UINT uw = 0, uh = 0;
+    if (SUCCEEDED(IWICImagingFactory_CreateStream(wic, &st)) &&
+        SUCCEEDED(IWICStream_InitializeFromMemory(st, (BYTE *)data, (DWORD)len)) &&
+        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(wic, (IStream *)st, NULL, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &fr)) &&
+        SUCCEEDED(WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, (IWICBitmapSource *)fr, &cv)) &&
+        SUCCEEDED(IWICBitmapSource_GetSize(cv, &uw, &uh)) && uw && uh && uw <= 512 && uh <= 512 &&
+        (px = malloc((size_t)uw * uh * 4)) != NULL) {
+        if (FAILED(IWICBitmapSource_CopyPixels(cv, NULL, uw * 4, uw * uh * 4, (BYTE *)px))) { free(px); px = NULL; }
+    }
+    if (cv) IWICBitmapSource_Release(cv);
+    if (fr) IWICBitmapFrameDecode_Release(fr);
+    if (dec) IWICBitmapDecoder_Release(dec);
+    if (st) IWICStream_Release(st);
+    *w = (int)uw; *h = (int)uh;
+    return px;
+}
+
+static void RC_CCONV badge_done(const rc_api_server_response_t *r, void *ud) {
+    Badge *b = badge_of((uint32_t)(uintptr_t)ud);
+    if (!b) return;
+    b->state = 2;
+    if (r->http_status_code == 200) b->px = png_decode(r->body, r->body_length, &b->w, &b->h);
+    if (!b->px) rt_logf("ra: badge %u not loaded (http %d)\n", b->id, r->http_status_code);
+}
+
+/* fetch one badge picture (id 0 = the game's icon) */
+static void badge_fetch(uint32_t id, const char *url) {
+    if (!url || strncmp(url, "http", 4) || badge_of(id) || n_badges >= BADGES) return;
+    Req *r = calloc(1, sizeof *r);
+    if (!r) return;
+    Badge *b = &badges[n_badges++];
+    memset(b, 0, sizeof *b);
+    b->id = id; b->state = 1;
+    r->url = dup_s(url);
+    r->cb = badge_done;
+    r->cb_data = (void *)(uintptr_t)id;
+    EnterCriticalSection(&q_lock);
+    push(&todo_head, &todo_tail, r);
+    LeaveCriticalSection(&q_lock);
+    WakeConditionVariable(&q_cv);
+}
+
+/* after the game loads: the badges of the achievements still to earn, and the game's icon (set complete) */
+static void badges_prefetch(void) {
+    char url[512];
+    rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,
+                                                                        RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
+    int n = 0;
+    if (l) {
+        for (uint32_t i = 0; i < l->num_buckets; i++)
+            for (uint32_t k = 0; k < l->buckets[i].num_achievements; k++) {
+                const rc_client_achievement_t *a = l->buckets[i].achievements[k];
+                if (a->unlocked) continue;
+                if (rc_client_achievement_get_image_url(a, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof url) == RC_OK) {
+                    badge_fetch(a->id, url);
+                    n++;
+                }
+            }
+        rc_client_destroy_achievement_list(l);
+    }
+    const rc_client_game_t *g = rc_client_get_game_info(client);
+    if (g && rc_client_game_get_image_url(g, url, sizeof url) == RC_OK) badge_fetch(0, url);
+    rt_logf("ra: fetching %d badges\n", n);
+}
+
+static void toast_push(uint32_t badge, const char *head, const char *title, const char *desc) {
+    if (!d3d_ok()) {   /* GDI: no overlay, the plain message */
+        say("%s: %s", head, title);
+        return;
+    }
+    rt_logf("ra: %s: %s - %s\n", head, title, desc);
+    if (tq_n == TOASTS) { memmove(tq, tq + 1, sizeof tq[0] * (TOASTS - 1)); tq_n--; }
+    Toast *t = &tq[tq_n++];
+    t->badge = badge;
+    snprintf(t->head, sizeof t->head, "%s", head);
+    snprintf(t->title, sizeof t->title, "%s", title ? title : "");
+    snprintf(t->desc, sizeof t->desc, "%s", desc ? desc : "");
+    t->queued = plat_ms();
+}
+
+static HFONT toast_font(HFONT *f, int *fh, int h, int weight) {
+    if (*f && *fh == h) return *f;
+    if (*f) DeleteObject(*f);
+    *fh = h;
+    *f = CreateFontA(-h, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                     CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    return *f;
+}
+
+static int utf8_to_w(const char *s, wchar_t *w, int n) {
+    int k = MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+    if (k <= 0) { w[0] = 0; return 0; }
+    return k - 1;
+}
+
+/* draw toast t into a new image for a window ch pixels tall; returns its pixels (w x h, 0x00RRGGBB) */
+static uint32_t *toast_draw(const Toast *t, int cw, int ch, int *ow, int *oh) {
+    static HDC dc;
+    static HBITMAP bmp;
+    static HFONT f_head, f_title, f_desc;
+    static int h_head, h_title, h_desc;
+    uint32_t *px = NULL;
+    int H = ch / 8 < 64 ? 64 : ch / 8, pad = H / 8, B = H - 2 * pad;
+    if (!dc) dc = CreateCompatibleDC(NULL);
+    wchar_t head[96], title[160], desc[320];
+    int nh = utf8_to_w(t->head, head, 96), nt = utf8_to_w(t->title, title, 160), nd = utf8_to_w(t->desc, desc, 320);
+    SIZE sh = { 0 }, st = { 0 }, sd = { 0 };
+    SelectObject(dc, toast_font(&f_head, &h_head, H * 17 / 100, FW_SEMIBOLD));
+    GetTextExtentPoint32W(dc, head, nh, &sh);
+    SelectObject(dc, toast_font(&f_title, &h_title, H * 26 / 100, FW_BOLD));
+    GetTextExtentPoint32W(dc, title, nt, &st);
+    SelectObject(dc, toast_font(&f_desc, &h_desc, H * 18 / 100, FW_NORMAL));
+    GetTextExtentPoint32W(dc, desc, nd, &sd);
+    int tw = sh.cx > st.cx ? sh.cx : st.cx;
+    if (sd.cx > tw) tw = sd.cx;
+    int maxw = cw * 3 / 4 - B - 3 * pad;
+    if (tw > maxw) tw = maxw;
+    if (tw < H * 2) tw = H * 2;
+    int w = pad + B + pad + tw + pad, h = H;
+    if (bmp) DeleteObject(bmp);
+    BITMAPINFO bi = { 0 };
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+    if (!bmp || !px) return NULL;
+    SelectObject(dc, bmp);
+    for (int i = 0; i < w * h; i++) px[i] = 0x202020;
+    int bw = h / 40 < 2 ? 2 : h / 40;   /* purple border like the menu */
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (x < bw || y < bw || x >= w - bw || y >= h - bw) px[y * w + x] = 0x8B5CF6;
+    /* badge, scaled (nearest is fine: RA badges are 64 x 64) and blended over the panel */
+    const Badge *b = badge_of(t->badge);
+    if (b && b->px && b->w > 0 && b->h > 0) {
+        for (int y = 0; y < B; y++)
+            for (int x = 0; x < B; x++) {
+                uint32_t c = b->px[(y * b->h / B) * b->w + x * b->w / B], a = c >> 24;
+                uint32_t r = (((c >> 16) & 255) * a + 0x20 * (255 - a)) / 255, g = (((c >> 8) & 255) * a + 0x20 * (255 - a)) / 255,
+                         bl = ((c & 255) * a + 0x20 * (255 - a)) / 255;
+                px[(pad + y) * w + pad + x] = r << 16 | g << 8 | bl;
+            }
+    } else {   /* no badge: a purple tile */
+        for (int y = 0; y < B; y++)
+            for (int x = 0; x < B; x++) px[(pad + y) * w + pad + x] = 0x5B3A9E;
+    }
+    SetBkMode(dc, TRANSPARENT);
+    int x0 = pad + B + pad;
+    RECT r = { x0, pad, x0 + tw, h - pad };
+    SelectObject(dc, f_head);
+    SetTextColor(dc, RGB(0xC4, 0xB5, 0xFD));
+    DrawTextW(dc, head, nh, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    r.top += h_head * 5 / 4;
+    SelectObject(dc, f_title);
+    SetTextColor(dc, RGB(255, 255, 255));
+    DrawTextW(dc, title, nt, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    r.top += h_title * 5 / 4;
+    SelectObject(dc, f_desc);
+    SetTextColor(dc, RGB(0xC8, 0xC8, 0xC8));
+    DrawTextW(dc, desc, nd, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    GdiFlush();
+    *ow = w; *oh = h;
+    return px;
+}
+
+/* each presented frame (D3D11): show, slide and retire toasts. paused = the F1 menu is open */
+void ra_toast_update(int cw, int ch, int paused) {
+    static int on, shown_ch, shown_cw, img_h, dy_now = -1;
+    static uint32_t t0, last;
+    uint32_t now = plat_ms();
+    if (paused) {   /* hidden; the clock stops */
+        if (on) { t0 += now - last; d3d_overlay(2, NULL, 0, 0); shown_ch = 0; }
+        last = now;
+        return;
+    }
+    last = now;
+    if (!on) {
+        if (!tq_n) return;
+        const Badge *b = badge_of(tq[0].badge);
+        if (b && b->state == 1 && now - tq[0].queued < T_WAIT) return;   /* give the badge a moment */
+        on = 1; t0 = now; shown_ch = 0; dy_now = -1;
+        if (toast_sound) spu_chime();
+    }
+    uint32_t e = now - t0;
+    if (e >= T_IN + T_HOLD + T_OUT) {
+        on = 0;
+        d3d_overlay(2, NULL, 0, 0);
+        memmove(tq, tq + 1, sizeof tq[0] * (TOASTS - 1));
+        tq_n--;
+        return;
+    }
+    if (shown_ch != ch || shown_cw != cw) {
+        int w, h;
+        uint32_t *px = toast_draw(&tq[0], cw, ch, &w, &h);
+        if (!px) return;
+        d3d_overlay(2, px, w, h);
+        shown_ch = ch; shown_cw = cw; img_h = h;
+    }
+    /* slide: from fully below the window edge to its place, and back (ease out / ease in) */
+    int margin = ch / 60 > 16 ? ch / 60 : 16, away = img_h + margin * 2;
+    float k = e < T_IN ? 1.0f - (float)e / T_IN : e < T_IN + T_HOLD ? 0.0f : (float)(e - T_IN - T_HOLD) / T_OUT;
+    k = k * k;   /* in: ease out, out: ease in */
+    int dy = (int)(away * k);
+    if (dy != dy_now) { d3d_overlay_offset(2, dy); dy_now = dy; }
+}
+
 /* ---- events ---- */
 static void RC_CCONV on_event(const rc_client_event_t *e, rc_client_t *c) {
     (void)c;
     switch (e->type) {
     case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED:
-        say("Achievement unlocked: %s (%u)", e->achievement->title, e->achievement->points);
+    {
+        char head[96];
+        snprintf(head, sizeof head, "Achievement unlocked - %u point%s", e->achievement->points, e->achievement->points == 1 ? "" : "s");
+        toast_push(e->achievement->id, head, e->achievement->title, e->achievement->description);
         break;
-    case RC_CLIENT_EVENT_GAME_COMPLETED:
-        say("All achievements earned!");
+    }
+    case RC_CLIENT_EVENT_GAME_COMPLETED: {
+        const rc_client_game_t *g = rc_client_get_game_info(client);
+        rc_client_user_game_summary_t s;
+        rc_client_get_user_game_summary(client, &s);
+        char desc[96];
+        snprintf(desc, sizeof desc, "All %u achievements earned (casual)", s.num_core_achievements);
+        toast_push(0, "Set complete", g && g->title ? g->title : "Rugrats: Search for Reptar", desc);
         break;
+    }
     case RC_CLIENT_EVENT_SERVER_ERROR:
         say("RetroAchievements: %s", e->server_error && e->server_error->error_message ? e->server_error->error_message : "server error");
         break;
@@ -287,6 +547,8 @@ static void RC_CCONV on_load(int result, const char *err, rc_client_t *c, void *
     const rc_client_game_t *g = rc_client_get_game_info(c);
     rt_logf("ra: game %u \"%s\" hash %s\n", g ? g->id : 0, g && g->title ? g->title : "?", g && g->hash ? g->hash : "?");
     say("RetroAchievements (casual): %u of %u unlocked", s.num_unlocked_achievements, s.num_core_achievements);
+    badges_prefetch();
+    if (toast_sound) spu_chime_load();
 }
 
 static void RC_CCONV on_login(int result, const char *err, rc_client_t *c, void *ud) {
@@ -371,6 +633,8 @@ void ra_start(const char *ini_path) {
     snprintf(ini_file, sizeof ini_file, "%s", ini_path);
     const char *e = getenv("RUGRATS_RA");   /* tests: 0 = off, 1 = on */
     if (e) opt.ra = atoi(e) != 0;
+    ini_open(ini_file);
+    toast_sound = ini_int(SEC, "sound", 1) != 0;
     if (opt.ra) ra_login();
 }
 
@@ -456,5 +720,6 @@ void ra_apply(void) {}
 void ra_status(char *out, int n) { snprintf(out, n, "Not in this build"); }
 void ra_vblank(void) {}
 void ra_idle(void) {}
+void ra_toast_update(int cw, int ch, int paused) { (void)cw; (void)ch; (void)paused; }
 void ra_state(StateIO *s) { (void)s; }
 #endif
