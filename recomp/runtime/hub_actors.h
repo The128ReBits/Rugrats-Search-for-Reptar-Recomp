@@ -598,7 +598,13 @@ static void stu_computer(void) {
    the room prop lists (as stu_box), wherever it is (the hub's only object 1152), unless Tommy holds it; works on old
    states too. 2026-12-17 (user: the bucket was missing after reloading the level): it had come back at
    10303,1152,38039 with its pick-up bit set, and the first version only took it from its spawn spot or from here.
+   Same day (user: turning the camera with the right stick made it vanish): it stayed in the lawn's room list (38,
+   where it spawns) while it stands in the sandbox (39, the twins' room); each room's props are drawn only inside that
+   room's own screen area, so it was cut off as soon as the lawn's area did not cover it. Now it is moved to the prop
+   list of Phil's room (obj+0x3b) when it is found in another one: unlinked with 8001a810, added with 8001a1c0 (the
+   list helpers 8004a218 uses on the character lists; 8004a218 itself only handles those), room byte set.
    RUGRATS_TWINBUCKET=x,y,z (test). */
+void f_8001a810(void); void f_8001a1c0(void);
 static int32_t twin_bkt[3] = { 17093, 1139, 34474 };
 static void twin_bucket(void) {
     if (!pa_on(&pa_phil)) return;
@@ -622,6 +628,17 @@ static void twin_bucket(void) {
             if (mem_r32(o + 84)) mem_w32(o + 84, 0);
             for (int k = 0; k < 3; k++) mem_w32(o + 0x18 + k * 4, (uint32_t)twin_bkt[k]);
             if (pa_phil.lg && x != twin_bkt[0]) rt_logf("phil: bucket %08x (room %d) moved\n", o, r);
+            const int tr = pa_phil.obj ? (int8_t)mem_r8(pa_phil.obj + 0x3b) : -1;   /* the twins' room (the sandbox) */
+            if (tr >= 0 && tr < nrooms && r != tr) {   /* move it to that room's prop list, as 8004a218 does for */
+                uint32_t save[32];                     /* characters (+0x4c): 8001a810 unlinks, 8001a1c0 adds */
+                memcpy(save, cpu.r, sizeof save);
+                const uint32_t from = tbl + (uint32_t)r * 0x70 + 0x48, to = tbl + (uint32_t)tr * 0x70 + 0x48;
+                gcall(0x8004a2a0u, f_8001a810, from, o, 0, 0);
+                mem_w32(to, gcall(0x8004a2c8u, f_8001a1c0, mem_r32(to), o, 0, 0));
+                mem_w8(o + 0x3b, (uint8_t)tr);
+                memcpy(cpu.r, save, sizeof cpu.r);
+                if (pa_phil.lg) rt_logf("phil: bucket %08x prop list of room %d -> %d\n", o, r, tr);
+            }
             return;
         }
     }
