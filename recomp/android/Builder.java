@@ -750,6 +750,16 @@ public class Builder extends Activity {
         for (String n : gl) if (n.endsWith(".c")) js.add(new String[] { "-O1", "gen/" + n });
         String[] rl = new File(src, "runtime").list(); Arrays.sort(rl);
         for (String n : rl) if (n.endsWith(".c")) js.add(new String[] { "-O2", "runtime/" + n });
+        /* RetroAchievements: rcheevos (src.zip rcheevos/, MIT), as build.py compiles it */
+        final boolean ra = new File(src, "rcheevos/include/rc_client.h").isFile();
+        if (ra) for (String d : new String[] { "src", "src/rapi", "src/rcheevos", "src/rhash" }) {
+            String[] cl = new File(src, "rcheevos/" + d).list();
+            if (cl == null) continue;
+            Arrays.sort(cl);
+            for (String n : cl)
+                if (n.endsWith(".c") && !n.equals("rc_libretro.c") && !n.equals("rc_client_raintegration.c"))
+                    js.add(new String[] { "-O2", "rcheevos/" + d + "/" + n });
+        }
         show(2, "Building the game", BUILDING, BTN_NONE, 0, "0 / " + js.size(), false);
         final File obj = new File(getCacheDir(), "obj");
         if (obj.isDirectory()) for (File f : obj.listFiles()) f.delete();
@@ -766,12 +776,15 @@ public class Builder extends Activity {
             fs.add(ex.submit(new Runnable() { public void run() {
                 long s = System.nanoTime();
                 File f = new File(src, j[1]);
-                File o = new File(obj, f.getName() + ".o");
+                File o = new File(obj, (j[1].startsWith("rcheevos/") ? "rcv_" : "") + f.getName() + ".o");
                 List<String> cmd = new ArrayList<>(Arrays.asList(nld + "/libclang_exe.so",
                     "--target=aarch64-linux-android24", "--sysroot=" + sys, "-resource-dir=" + sys + "/res", "-fPIC",
                     "-std=c11", "-I", src + "/runtime", "-I", src + "/gen", "-I", src + "/shaders", "-I", src + "/sdlinc",
                     "-w", "-fwrapv", "-fno-strict-aliasing", j[0], "-DPLAT_POSIX", "-pthread", "-DPLAT_NO_D3D11",
-                    "-DPLAT_SDLGPU", "-c", f.toString(), "-o", o.toString()));
+                    "-DPLAT_SDLGPU"));
+                if (ra) cmd.addAll(Arrays.asList("-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-DRA_SDL_HOST",
+                    "-I", src + "/rcheevos/include"));
+                cmd.addAll(Arrays.asList("-c", f.toString(), "-o", o.toString()));
                 try {
                     Object[] rr = Builder.this.run(cmd);
                     if ((int) rr[0] != 0) { fails.incrementAndGet(); log("  " + f.getName() + " FAILED\n" + rr[1]); }

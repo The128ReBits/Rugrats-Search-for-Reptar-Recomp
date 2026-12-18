@@ -52,7 +52,7 @@ static void show_golf(int v, char *out, int n) {
     else snprintf(out, n, "%d%%", v);
 }
 static const int v_bool[] = { 0, 1 };
-#ifdef RA_ENABLED   /* ra.c: Windows builds with rcheevos */
+#ifdef RA_ENABLED   /* ra.c: builds with rcheevos */
 void ra_apply(void);
 void ra_status(char *out, int n);
 static void show_ra(int v, char *out, int n) { (void)v; ra_status(out, n); }
@@ -261,8 +261,16 @@ static MenuItem menu_items[] = {
 #endif
 #ifdef RA_ENABLED
     { "RetroAchievements", MI_CHOICE, &opt.ra, v_bool, 2, NULL, NULL, show_ra, "retroachievements", "enabled", ra_apply,
+#ifdef RA_LOGIN_PAGE
+      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out on the "
+      "RetroAchievements login page below.", T_GAME },
+    { "RetroAchievements login...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ra,
+      "Log in to RetroAchievements with your user name and password (sent to RetroAchievements only, never saved: "
+      "the game keeps a login token), or log out.", T_GAME },
+#else
       "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out with the "
       "launcher: Settings > Game/Input > RetroAchievements.", T_GAME },
+#endif
 #endif
     { "Save slot", MI_CHOICE, &state_slot, v_slot, 4, NULL, NULL, show_slot, "game", "slot", NULL,
       "Slot for quick save / quick load. Keyboard: F6 next slot.", T_GAME },

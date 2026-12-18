@@ -1,5 +1,5 @@
 /* RetroAchievements, casual (softcore) mode only, through rcheevos (RetroAchievements' own C library, MIT, vendored
-   unmodified in recomp/vendor/rcheevos; build.py compiles it in and defines RA_ENABLED on the Windows host).
+   unmodified in recomp/vendor/rcheevos; build.py and the Android installer compile it in and define RA_ENABLED).
 
    RA's rules for recompilations (Dec 2026, forum topic 38675): casual mode only, never send hardcore unlocks; use the
    existing set for the original game as-is (Rugrats: Search for Reptar = game 826, found by hashing the user's
@@ -11,12 +11,16 @@
      the scratchpad (scratch[]). Our 6 MB extension at ram[0x200000..] is never shown to RA.
    - Achievements are checked once per 60 Hz vblank (hw.c vblank -> ra_vblank), whatever the frame rate, so frame
      counts in the set keep PS1 timing.
-   - Network: a background thread does the HTTP (WinHTTP, a Windows system DLL); finished replies wait in a queue
+   - Network: a background thread does the HTTP, with what each system has: WinHTTP on Windows, the system's
+     libcurl on Linux (loaded at run time: without it achievements stay off and the F1 row says so), Java's
+     HttpURLConnection on Android (JNI; the APK asks for the INTERNET permission). Finished replies wait in a queue
      and their callbacks run on the game thread (ra_vblank / ra_idle), so rcheevos and the game never race.
-   - Login: the launcher (Settings > Game/Input > RetroAchievements...) logs in and writes [retroachievements] user +
+   - Login: on Windows the launcher (Settings > Game/Input > RetroAchievements...) logs in; on the SDL host (Android,
+     Linux) the pause menu's RetroAchievements login page (ra_login_password). Both keep [retroachievements] user +
      token; the password is never stored. A hand-written password= also works once: after a good login it is erased
      and the token kept. Off unless [retroachievements] enabled=1 (opt.ra; F1 > Game/Input row, ra_apply / ra_status).
-   - Save states keep the achievement progress (ra_state). */
+   - Save states keep the achievement progress (ra_state).
+   - Unlocks show a toast with the chime (see "unlock toast" below). */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -25,11 +29,25 @@
 #include "hw.h"
 #include "savestate.h"
 #include "host_common.h"
+#include "ra.h"
 
-#if defined(RA_ENABLED) && defined(_WIN32)
+#if defined(RA_ENABLED)
+#if defined(_WIN32)
 #define COBJMACROS
 #include <windows.h>
 #include <winhttp.h>
+#endif
+#ifdef RA_SDL_HOST   /* host_sdl.c: SDL's threads (on Android they come attached to Java) */
+#include <SDL3/SDL.h>
+#endif
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#include <sys/utsname.h>
+#endif
+#ifdef __ANDROID__
+#include <jni.h>
+#include <sys/system_properties.h>
+#endif
 #include "cpu.h"
 #include "plat.h"
 #include "rc_client.h"
@@ -42,6 +60,7 @@ static rc_client_t *client;
 static char ini_file[1100];
 static int used_password;
 static uint32_t last_vblank_ms;
+static char agent[256];
 
 static void say(const char *fmt, ...) {
     va_list ap;
@@ -65,7 +84,7 @@ static uint32_t RC_CCONV ra_read(uint32_t a, uint8_t *buf, uint32_t n, rc_client
     return i;
 }
 
-/* ---- HTTP on a worker thread ---- */
+/* ---- HTTP requests: a queue for the worker thread, a queue of answers for the game thread ---- */
 typedef struct Req {
     struct Req *next;
     char *url, *post, *ctype;
@@ -76,11 +95,7 @@ typedef struct Req {
     size_t body_len;
 } Req;
 
-static CRITICAL_SECTION q_lock;
-static CONDITION_VARIABLE q_cv;
 static Req *todo_head, *todo_tail, *done_head, *done_tail;
-static HINTERNET session;
-static wchar_t agent_w[256];
 
 static char *dup_s(const char *s) {
     if (!s) return NULL;
@@ -102,9 +117,97 @@ static Req *pop(Req **head, Req **tail) {
     return r;
 }
 
-/* one request, blocking (worker thread only). status = HTTP code, or RETRYABLE_CLIENT_ERROR when the network failed */
+/* growing reply buffer */
+typedef struct { char *p; size_t len, cap; int bad; } Buf;
+static void buf_add(Buf *b, const void *d, size_t n) {
+    if (b->bad || !n) return;
+    if (b->len + n + 1 > b->cap) {
+        size_t nc = (b->len + n + 1) * 2;
+        char *np = realloc(b->p, nc);
+        if (!np) { b->bad = 1; return; }
+        b->p = np; b->cap = nc;
+    }
+    memcpy(b->p + b->len, d, n);
+    b->len += n;
+    b->p[b->len] = 0;
+}
+static void req_done(Req *r, int code, Buf *b) {   /* worker: a reply arrived (code = HTTP status) */
+    if (b->bad) { free(b->p); return; }
+    r->body = b->p; r->body_len = b->len;
+    r->status = code;
+}
+
+/* -- locks and the worker thread -- */
+#ifdef RA_SDL_HOST
+static SDL_Mutex *q_mx;
+static SDL_Condition *q_cv;
+static void q_lock(void) { SDL_LockMutex(q_mx); }
+static void q_unlock(void) { SDL_UnlockMutex(q_mx); }
+static void q_wait(void) { SDL_WaitCondition(q_cv, q_mx); }
+static void q_wake(void) { SDL_SignalCondition(q_cv); }
+#else
+static CRITICAL_SECTION q_cs;
+static CONDITION_VARIABLE q_cvw;
+static void q_lock(void) { EnterCriticalSection(&q_cs); }
+static void q_unlock(void) { LeaveCriticalSection(&q_cs); }
+static void q_wait(void) { SleepConditionVariableCS(&q_cvw, &q_cs, INFINITE); }
+static void q_wake(void) { WakeConditionVariable(&q_cvw); }
+#endif
+
+static void http_do(Req *r);
+
+static void http_loop(void) {
+    for (;;) {
+        q_lock();
+        while (!todo_head) q_wait();
+        Req *r = pop(&todo_head, &todo_tail);
+        q_unlock();
+        r->status = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
+        http_do(r);
+        q_lock();
+        push(&done_head, &done_tail, r);
+        q_unlock();
+    }
+}
+#ifdef RA_SDL_HOST
+static int SDLCALL http_thread(void *p) { (void)p; http_loop(); return 0; }
+static int thread_start(void) {
+    q_mx = SDL_CreateMutex();
+    q_cv = SDL_CreateCondition();
+    if (!q_mx || !q_cv) return 0;
+    SDL_Thread *t = SDL_CreateThread(http_thread, "ra-http", NULL);
+    if (!t) return 0;
+    SDL_DetachThread(t);
+    return 1;
+}
+#else
+static DWORD WINAPI http_thread(LPVOID p) { (void)p; http_loop(); return 0; }
+static int thread_start(void) {
+    InitializeCriticalSection(&q_cs);
+    InitializeConditionVariable(&q_cvw);
+    HANDLE h = CreateThread(NULL, 0, http_thread, NULL, 0, NULL);
+    if (!h) return 0;
+    CloseHandle(h);
+    return 1;
+}
+#endif
+
+/* -- one request, blocking (worker thread only): http_init once, then http_do per request -- */
+#if defined(_WIN32)   /* WinHTTP, a Windows system DLL */
+static HINTERNET session;
+
+static int http_init(void) {
+    wchar_t agent_w[256];
+    MultiByteToWideChar(CP_UTF8, 0, agent, -1, agent_w, 256);
+    session = WinHttpOpen(agent_w, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session)   /* before Windows 8.1 */
+        session = WinHttpOpen(agent_w, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) { rt_logf("ra: WinHttpOpen failed %lu\n", GetLastError()); return 0; }
+    WinHttpSetTimeouts(session, 10000, 10000, 30000, 30000);
+    return 1;
+}
+
 static void http_do(Req *r) {
-    r->status = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
     wchar_t url[2048];
     if (!MultiByteToWideChar(CP_UTF8, 0, r->url, -1, url, 2048)) return;
     URL_COMPONENTS uc;
@@ -138,49 +241,171 @@ static void http_do(Req *r) {
             DWORD code = 0, sz = sizeof code;
             WinHttpQueryHeaders(rq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                                 &code, &sz, WINHTTP_NO_HEADER_INDEX);
-            size_t cap = 0, len = 0;
-            char *body = NULL;
-            int ok = 1;
+            Buf b = { 0 };
+            char chunk[16384];
             for (;;) {
                 DWORD avail = 0, got = 0;
-                if (!WinHttpQueryDataAvailable(rq, &avail)) { ok = 0; break; }
+                if (!WinHttpQueryDataAvailable(rq, &avail)) { b.bad = 1; break; }
                 if (!avail) break;
-                if (len + avail + 1 > cap) {
-                    size_t nc = (len + avail + 1) * 2;
-                    char *nb = realloc(body, nc);
-                    if (!nb) { ok = 0; break; }
-                    body = nb; cap = nc;
-                }
-                if (!WinHttpReadData(rq, body + len, avail, &got)) { ok = 0; break; }
-                len += got;
+                if (avail > sizeof chunk) avail = sizeof chunk;
+                if (!WinHttpReadData(rq, chunk, avail, &got)) { b.bad = 1; break; }
+                buf_add(&b, chunk, got);
             }
-            if (ok) {
-                if (body) body[len] = 0;
-                r->body = body; r->body_len = len;
-                r->status = (int)code;
-            } else {
-                free(body);
-            }
+            req_done(r, (int)code, &b);
         }
         WinHttpCloseHandle(rq);
     }
     WinHttpCloseHandle(con);
 }
 
-static DWORD WINAPI http_thread(LPVOID p) {
-    (void)p;
-    for (;;) {
-        EnterCriticalSection(&q_lock);
-        while (!todo_head) SleepConditionVariableCS(&q_cv, &q_lock, INFINITE);
-        Req *r = pop(&todo_head, &todo_tail);
-        LeaveCriticalSection(&q_lock);
-        http_do(r);
-        EnterCriticalSection(&q_lock);
-        push(&done_head, &done_tail, r);
-        LeaveCriticalSection(&q_lock);
+#elif defined(__ANDROID__)   /* java.net.HttpURLConnection through JNI (SDL's threads are attached to the VM) */
+#define JX(env) ((*(env))->ExceptionCheck(env) ? ((*(env))->ExceptionClear(env), 1) : 0)
+static int http_init(void) { return 1; }
+
+static void http_do(Req *r) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    if (!env || (*env)->PushLocalFrame(env, 64) < 0) return;
+    jobject con = NULL;
+    jmethodID h_disc = NULL;
+    jclass cu = (*env)->FindClass(env, "java/net/URL");
+    jclass ch = (*env)->FindClass(env, "java/net/HttpURLConnection");
+    jclass co = (*env)->FindClass(env, "java/io/OutputStream");
+    jclass ci = (*env)->FindClass(env, "java/io/InputStream");
+    if (JX(env) || !cu || !ch || !co || !ci) goto out;
+    jmethodID u_init = (*env)->GetMethodID(env, cu, "<init>", "(Ljava/lang/String;)V");
+    jmethodID u_open = (*env)->GetMethodID(env, cu, "openConnection", "()Ljava/net/URLConnection;");
+    jmethodID h_ct = (*env)->GetMethodID(env, ch, "setConnectTimeout", "(I)V");
+    jmethodID h_rt = (*env)->GetMethodID(env, ch, "setReadTimeout", "(I)V");
+    jmethodID h_prop = (*env)->GetMethodID(env, ch, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V");
+    jmethodID h_meth = (*env)->GetMethodID(env, ch, "setRequestMethod", "(Ljava/lang/String;)V");
+    jmethodID h_out = (*env)->GetMethodID(env, ch, "setDoOutput", "(Z)V");
+    jmethodID h_os = (*env)->GetMethodID(env, ch, "getOutputStream", "()Ljava/io/OutputStream;");
+    jmethodID h_code = (*env)->GetMethodID(env, ch, "getResponseCode", "()I");
+    jmethodID h_is = (*env)->GetMethodID(env, ch, "getInputStream", "()Ljava/io/InputStream;");
+    jmethodID h_es = (*env)->GetMethodID(env, ch, "getErrorStream", "()Ljava/io/InputStream;");
+    h_disc = (*env)->GetMethodID(env, ch, "disconnect", "()V");
+    jmethodID o_write = (*env)->GetMethodID(env, co, "write", "([B)V");
+    jmethodID o_close = (*env)->GetMethodID(env, co, "close", "()V");
+    jmethodID i_read = (*env)->GetMethodID(env, ci, "read", "([B)I");
+    jmethodID i_close = (*env)->GetMethodID(env, ci, "close", "()V");
+    if (JX(env)) goto out;
+    jobject url = (*env)->NewObject(env, cu, u_init, (*env)->NewStringUTF(env, r->url));
+    if (JX(env) || !url) goto out;
+    con = (*env)->CallObjectMethod(env, url, u_open);
+    if (JX(env) || !con) { con = NULL; goto out; }
+    (*env)->CallVoidMethod(env, con, h_ct, (jint)10000);
+    (*env)->CallVoidMethod(env, con, h_rt, (jint)30000);
+    (*env)->CallVoidMethod(env, con, h_prop, (*env)->NewStringUTF(env, "User-Agent"), (*env)->NewStringUTF(env, agent));
+    if (JX(env)) goto out;
+    if (r->post) {
+        jsize n = (jsize)strlen(r->post);
+        (*env)->CallVoidMethod(env, con, h_meth, (*env)->NewStringUTF(env, "POST"));
+        (*env)->CallVoidMethod(env, con, h_out, JNI_TRUE);
+        (*env)->CallVoidMethod(env, con, h_prop, (*env)->NewStringUTF(env, "Content-Type"),
+                               (*env)->NewStringUTF(env, r->ctype ? r->ctype : "application/x-www-form-urlencoded"));
+        if (JX(env)) goto out;
+        jbyteArray body = (*env)->NewByteArray(env, n);
+        if (!body) goto out;
+        (*env)->SetByteArrayRegion(env, body, 0, n, (const jbyte *)r->post);
+        jobject os = (*env)->CallObjectMethod(env, con, h_os);
+        if (JX(env) || !os) goto out;
+        (*env)->CallVoidMethod(env, os, o_write, body);
+        (*env)->CallVoidMethod(env, os, o_close);
+        if (JX(env)) goto out;
     }
-    return 0;
+    {
+        jint code = (*env)->CallIntMethod(env, con, h_code);
+        if (JX(env)) goto out;
+        jobject is = (*env)->CallObjectMethod(env, con, code >= 400 ? h_es : h_is);
+        if (JX(env)) goto out;
+        Buf b = { 0 };
+        if (is) {
+            static jbyte tmp[16384];   /* the worker thread only */
+            jbyteArray chunk = (*env)->NewByteArray(env, (jsize)sizeof tmp);
+            if (!chunk) b.bad = 1;
+            while (chunk) {
+                jint got = (*env)->CallIntMethod(env, is, i_read, chunk);
+                if (JX(env)) { b.bad = 1; break; }
+                if (got < 0) break;
+                (*env)->GetByteArrayRegion(env, chunk, 0, got, tmp);
+                buf_add(&b, tmp, (size_t)got);
+            }
+            (*env)->CallVoidMethod(env, is, i_close);
+            JX(env);
+        }
+        req_done(r, (int)code, &b);
+    }
+out:
+    JX(env);
+    if (con && h_disc) { (*env)->CallVoidMethod(env, con, h_disc); JX(env); }
+    (*env)->PopLocalFrame(env, NULL);
 }
+
+#else   /* Linux: the system's libcurl, loaded at run time (no build dependency; desktop distros ship it) */
+typedef void CURL;
+struct curl_slist;
+static CURL *(*c_init)(void);
+static int (*c_setopt)(CURL *, int, ...);
+static int (*c_perform)(CURL *);
+static int (*c_getinfo)(CURL *, int, ...);
+static void (*c_cleanup)(CURL *);
+static struct curl_slist *(*c_append)(struct curl_slist *, const char *);
+static void (*c_slfree)(struct curl_slist *);
+enum { C_WRITEDATA = 10001, C_URL = 10002, C_POSTFIELDS = 10015, C_USERAGENT = 10018, C_HTTPHEADER = 10023,
+       C_WRITEFUNCTION = 20011, C_TIMEOUT = 13, C_FOLLOW = 52, C_POSTSIZE = 60, C_CONNTIMEOUT = 78, C_NOSIGNAL = 99,
+       C_INFO_CODE = 0x200002 };   /* curl.h's CURLOPT_* / CURLINFO_RESPONSE_CODE values (stable ABI) */
+
+static int http_init(void) {
+    static const char *const names[] = { "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl-nss.so.4", "libcurl.so" };
+    void *so = NULL;
+    for (int i = 0; i < 4 && !so; i++) so = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
+    if (!so) { rt_logf("ra: libcurl not found (%s)\n", dlerror()); return 0; }
+    int (*global)(long) = (int (*)(long))dlsym(so, "curl_global_init");
+    c_init = (CURL *(*)(void))dlsym(so, "curl_easy_init");
+    c_setopt = (int (*)(CURL *, int, ...))dlsym(so, "curl_easy_setopt");
+    c_perform = (int (*)(CURL *))dlsym(so, "curl_easy_perform");
+    c_getinfo = (int (*)(CURL *, int, ...))dlsym(so, "curl_easy_getinfo");
+    c_cleanup = (void (*)(CURL *))dlsym(so, "curl_easy_cleanup");
+    c_append = (struct curl_slist *(*)(struct curl_slist *, const char *))dlsym(so, "curl_slist_append");
+    c_slfree = (void (*)(struct curl_slist *))dlsym(so, "curl_slist_free_all");
+    if (!global || !c_init || !c_setopt || !c_perform || !c_getinfo || !c_cleanup || !c_append || !c_slfree) {
+        rt_logf("ra: libcurl lacks a function\n");
+        return 0;
+    }
+    global(3);   /* CURL_GLOBAL_DEFAULT, once, before the worker thread starts */
+    return 1;
+}
+
+static size_t curl_write(char *p, size_t sz, size_t n, void *ud) { buf_add((Buf *)ud, p, sz * n); return sz * n; }
+
+static void http_do(Req *r) {
+    CURL *h = c_init();
+    if (!h) return;
+    Buf b = { 0 };
+    struct curl_slist *hdr = NULL;
+    c_setopt(h, C_URL, r->url);
+    c_setopt(h, C_USERAGENT, agent);
+    c_setopt(h, C_NOSIGNAL, 1L);
+    c_setopt(h, C_CONNTIMEOUT, 10L);
+    c_setopt(h, C_TIMEOUT, 30L);
+    c_setopt(h, C_FOLLOW, 1L);
+    c_setopt(h, C_WRITEFUNCTION, curl_write);
+    c_setopt(h, C_WRITEDATA, &b);
+    if (r->post) {
+        char ct[160];
+        snprintf(ct, sizeof ct, "Content-Type: %s", r->ctype ? r->ctype : "application/x-www-form-urlencoded");
+        hdr = c_append(NULL, ct);
+        c_setopt(h, C_HTTPHEADER, hdr);
+        c_setopt(h, C_POSTFIELDS, r->post);
+        c_setopt(h, C_POSTSIZE, (long)strlen(r->post));
+    }
+    long code = 0;
+    if (c_perform(h) == 0 && c_getinfo(h, C_INFO_CODE, &code) == 0 && code > 0) req_done(r, (int)code, &b);
+    else free(b.p);
+    if (hdr) c_slfree(hdr);
+    c_cleanup(h);
+}
+#endif
 
 /* 1 = the text holds the query parameter h=1 (a hardcore unlock or hardcore session) */
 static int asks_hardcore(const char *s) {
@@ -191,6 +416,13 @@ static int asks_hardcore(const char *s) {
         if (start && end) return 1;
     }
     return 0;
+}
+
+static void enqueue(Req *r) {
+    q_lock();
+    push(&todo_head, &todo_tail, r);
+    q_unlock();
+    q_wake();
 }
 
 static void RC_CCONV server_call(const rc_api_request_t *rq, rc_client_server_callback_t cb, void *cb_data, rc_client_t *c) {
@@ -214,18 +446,15 @@ static void RC_CCONV server_call(const rc_api_request_t *rq, rc_client_server_ca
     r->ctype = dup_s(rq->content_type);
     r->cb = cb;
     r->cb_data = cb_data;
-    EnterCriticalSection(&q_lock);
-    push(&todo_head, &todo_tail, r);
-    LeaveCriticalSection(&q_lock);
-    WakeConditionVariable(&q_cv);
+    enqueue(r);
 }
 
 /* run the callbacks of finished requests (game thread) */
 static void pump(void) {
     for (;;) {
-        EnterCriticalSection(&q_lock);
+        q_lock();
         Req *r = pop(&done_head, &done_tail);
-        LeaveCriticalSection(&q_lock);
+        q_unlock();
         if (!r) return;
         rc_api_server_response_t resp;
         resp.body = r->body ? r->body : "";
@@ -240,17 +469,25 @@ static void pump(void) {
    An unlock (or the whole set done) shows a panel at the bottom centre of the window: the achievement's badge,
    "Achievement unlocked - N points", its title and description. It slides up, stays 4.5 s, slides away; several in a
    row queue up. The chime (spu_chime: the chime half of the Reptar bar pickup sound, from the user's disc) plays as
-   it appears. Badges are fetched from RA's image server when the game loads (only the ones still locked), kept in
-   memory, decoded with WIC; a toast whose badge has not arrived waits up to 1.5 s for it, then shows a points tile.
-   D3D11 presenter only (overlay slot 2); with GDI the plain top-left message is used. Paused while the F1 menu is
-   open. ini [retroachievements] sound=0 keeps the toast silent. */
-#include <wincodec.h>
-#include "present_d3d11.h"
+   it appears. Badges are fetched from RA's image server when the game loads (only the ones still locked) and kept
+   in memory as PNG files; a toast whose badge has not arrived waits up to 1.5 s for it, then shows a plain tile.
+   Paused and hidden while the menu is open. ini [retroachievements] sound=0 keeps the toast silent.
+   Drawing: ra_toast_update below on the Windows host (GDI picture in D3D11 overlay slot 2; with GDI presentation
+   the plain top-left message instead), host_sdl.c on the SDL host (ra_toast). */
 void spu_chime(void);
 int spu_chime_load(void);
 
 enum { BADGES = 256, TOASTS = 8, T_IN = 250, T_HOLD = 4500, T_OUT = 250, T_WAIT = 1500 };
-typedef struct { uint32_t id; int state; uint32_t *px; int w, h; } Badge;   /* state 0 none, 1 fetching, 2 done */
+typedef struct {
+    uint32_t id;
+    int state;          /* 1 fetching, 2 done */
+    char *png;          /* the PNG file (NULL: failed) */
+    size_t png_len;
+#ifndef RA_SDL_HOST
+    uint32_t *px;       /* decoded (Windows host, WIC), 0xAARRGGBB */
+    int w, h, decoded;
+#endif
+} Badge;
 static Badge badges[BADGES];
 static int n_badges;
 typedef struct { uint32_t badge; char head[96], title[160], desc[320]; uint32_t queued; } Toast;
@@ -263,6 +500,116 @@ static Badge *badge_of(uint32_t id) {
     return NULL;
 }
 
+static void RC_CCONV badge_done(const rc_api_server_response_t *r, void *ud) {
+    Badge *b = badge_of((uint32_t)(uintptr_t)ud);
+    if (!b) return;
+    b->state = 2;
+    if (r->http_status_code == 200 && r->body_length > 8 && !memcmp(r->body, "\x89PNG", 4) &&
+        (b->png = malloc(r->body_length)) != NULL) {
+        memcpy(b->png, r->body, r->body_length);
+        b->png_len = r->body_length;
+    } else {
+        rt_logf("ra: badge %u not loaded (http %d)\n", b->id, r->http_status_code);
+    }
+}
+
+/* fetch one badge picture (id 0 = the game's icon) */
+static void badge_fetch(uint32_t id, const char *url) {
+    if (!url || strncmp(url, "http", 4) || badge_of(id) || n_badges >= BADGES) return;
+    Req *r = calloc(1, sizeof *r);
+    if (!r) return;
+    Badge *b = &badges[n_badges++];
+    memset(b, 0, sizeof *b);
+    b->id = id; b->state = 1;
+    r->url = dup_s(url);
+    r->cb = badge_done;
+    r->cb_data = (void *)(uintptr_t)id;
+    enqueue(r);
+}
+
+/* after the game loads: the badges of the achievements still to earn, and the game's icon (set complete) */
+static void badges_prefetch(void) {
+    char url[512];
+    rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,
+                                                                        RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
+    int n = 0;
+    if (l) {
+        for (uint32_t i = 0; i < l->num_buckets; i++)
+            for (uint32_t k = 0; k < l->buckets[i].num_achievements; k++) {
+                const rc_client_achievement_t *a = l->buckets[i].achievements[k];
+                if (a->unlocked) continue;
+                if (rc_client_achievement_get_image_url(a, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof url) == RC_OK) {
+                    badge_fetch(a->id, url);
+                    n++;
+                }
+            }
+        rc_client_destroy_achievement_list(l);
+    }
+    const rc_client_game_t *g = rc_client_get_game_info(client);
+    if (g && rc_client_game_get_image_url(g, url, sizeof url) == RC_OK) badge_fetch(0, url);
+    rt_logf("ra: fetching %d badges\n", n);
+}
+
+#ifndef RA_SDL_HOST
+#include "present_d3d11.h"
+#endif
+static void toast_push(uint32_t badge, const char *head, const char *title, const char *desc) {
+#ifndef RA_SDL_HOST
+    if (!d3d_ok()) {   /* GDI presentation: no overlay, the plain message */
+        say("%s: %s", head, title);
+        return;
+    }
+#endif
+    rt_logf("ra: %s: %s - %s\n", head, title, desc);
+    if (tq_n == TOASTS) { memmove(tq, tq + 1, sizeof tq[0] * (TOASTS - 1)); tq_n--; }
+    Toast *t = &tq[tq_n++];
+    t->badge = badge;
+    snprintf(t->head, sizeof t->head, "%s", head);
+    snprintf(t->title, sizeof t->title, "%s", title ? title : "");
+    snprintf(t->desc, sizeof t->desc, "%s", desc ? desc : "");
+    t->queued = plat_ms();
+}
+
+/* the toast clock: show, slide and retire toasts (every presented frame) */
+int ra_toast(RaToast *v, int paused) {
+    static int on;
+    static uint32_t t0, last;
+    static unsigned serial;
+    uint32_t now = plat_ms();
+    if (paused) {   /* hidden; the clock stops */
+        if (on) t0 += now - last;
+        last = now;
+        return 0;
+    }
+    last = now;
+    if (!on) {
+        if (!tq_n) return 0;
+        const Badge *b = badge_of(tq[0].badge);
+        if (b && b->state == 1 && now - tq[0].queued < T_WAIT) return 0;   /* give the badge a moment */
+        on = 1; t0 = now; serial++;
+        if (toast_sound) spu_chime();
+    }
+    uint32_t e = now - t0;
+    if (e >= T_IN + T_HOLD + T_OUT) {
+        on = 0;
+        memmove(tq, tq + 1, sizeof tq[0] * (TOASTS - 1));
+        tq_n--;
+        return 0;
+    }
+    /* slide: from fully below the window edge to its place, and back */
+    float k = e < T_IN ? 1.0f - (float)e / T_IN : e < T_IN + T_HOLD ? 0.0f : (float)(e - T_IN - T_HOLD) / T_OUT;
+    const Toast *t = &tq[0];
+    const Badge *b = badge_of(t->badge);
+    v->head = t->head; v->title = t->title; v->desc = t->desc;
+    v->png = b && b->png ? b->png : NULL;
+    v->png_len = b && b->png ? b->png_len : 0;
+    v->serial = serial;
+    v->slide = k * k;   /* in: ease out, out: ease in */
+    return 1;
+}
+
+#ifndef RA_SDL_HOST   /* Windows host: the toast as a GDI picture in the D3D11 presenter's overlay slot 2 */
+#include <wincodec.h>
 static uint32_t *png_decode(const char *data, size_t len, int *w, int *h) {
     static IWICImagingFactory *wic;
     static int tried;
@@ -296,69 +643,6 @@ static uint32_t *png_decode(const char *data, size_t len, int *w, int *h) {
     return px;
 }
 
-static void RC_CCONV badge_done(const rc_api_server_response_t *r, void *ud) {
-    Badge *b = badge_of((uint32_t)(uintptr_t)ud);
-    if (!b) return;
-    b->state = 2;
-    if (r->http_status_code == 200) b->px = png_decode(r->body, r->body_length, &b->w, &b->h);
-    if (!b->px) rt_logf("ra: badge %u not loaded (http %d)\n", b->id, r->http_status_code);
-}
-
-/* fetch one badge picture (id 0 = the game's icon) */
-static void badge_fetch(uint32_t id, const char *url) {
-    if (!url || strncmp(url, "http", 4) || badge_of(id) || n_badges >= BADGES) return;
-    Req *r = calloc(1, sizeof *r);
-    if (!r) return;
-    Badge *b = &badges[n_badges++];
-    memset(b, 0, sizeof *b);
-    b->id = id; b->state = 1;
-    r->url = dup_s(url);
-    r->cb = badge_done;
-    r->cb_data = (void *)(uintptr_t)id;
-    EnterCriticalSection(&q_lock);
-    push(&todo_head, &todo_tail, r);
-    LeaveCriticalSection(&q_lock);
-    WakeConditionVariable(&q_cv);
-}
-
-/* after the game loads: the badges of the achievements still to earn, and the game's icon (set complete) */
-static void badges_prefetch(void) {
-    char url[512];
-    rc_client_achievement_list_t *l = rc_client_create_achievement_list(client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,
-                                                                        RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
-    int n = 0;
-    if (l) {
-        for (uint32_t i = 0; i < l->num_buckets; i++)
-            for (uint32_t k = 0; k < l->buckets[i].num_achievements; k++) {
-                const rc_client_achievement_t *a = l->buckets[i].achievements[k];
-                if (a->unlocked) continue;
-                if (rc_client_achievement_get_image_url(a, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof url) == RC_OK) {
-                    badge_fetch(a->id, url);
-                    n++;
-                }
-            }
-        rc_client_destroy_achievement_list(l);
-    }
-    const rc_client_game_t *g = rc_client_get_game_info(client);
-    if (g && rc_client_game_get_image_url(g, url, sizeof url) == RC_OK) badge_fetch(0, url);
-    rt_logf("ra: fetching %d badges\n", n);
-}
-
-static void toast_push(uint32_t badge, const char *head, const char *title, const char *desc) {
-    if (!d3d_ok()) {   /* GDI: no overlay, the plain message */
-        say("%s: %s", head, title);
-        return;
-    }
-    rt_logf("ra: %s: %s - %s\n", head, title, desc);
-    if (tq_n == TOASTS) { memmove(tq, tq + 1, sizeof tq[0] * (TOASTS - 1)); tq_n--; }
-    Toast *t = &tq[tq_n++];
-    t->badge = badge;
-    snprintf(t->head, sizeof t->head, "%s", head);
-    snprintf(t->title, sizeof t->title, "%s", title ? title : "");
-    snprintf(t->desc, sizeof t->desc, "%s", desc ? desc : "");
-    t->queued = plat_ms();
-}
-
 static HFONT toast_font(HFONT *f, int *fh, int h, int weight) {
     if (*f && *fh == h) return *f;
     if (*f) DeleteObject(*f);
@@ -374,7 +658,7 @@ static int utf8_to_w(const char *s, wchar_t *w, int n) {
     return k - 1;
 }
 
-/* draw toast t into a new image for a window ch pixels tall; returns its pixels (w x h, 0x00RRGGBB) */
+/* draw toast t into a new image for a cw x ch window; returns its pixels (w x h, 0x00RRGGBB) */
 static uint32_t *toast_draw(const Toast *t, int cw, int ch, int *ow, int *oh) {
     static HDC dc;
     static HBITMAP bmp;
@@ -412,7 +696,8 @@ static uint32_t *toast_draw(const Toast *t, int cw, int ch, int *ow, int *oh) {
         for (int x = 0; x < w; x++)
             if (x < bw || y < bw || x >= w - bw || y >= h - bw) px[y * w + x] = 0x8B5CF6;
     /* badge, scaled (nearest is fine: RA badges are 64 x 64) and blended over the panel */
-    const Badge *b = badge_of(t->badge);
+    Badge *b = badge_of(t->badge);
+    if (b && b->png && !b->decoded) { b->decoded = 1; b->px = png_decode(b->png, b->png_len, &b->w, &b->h); }
     if (b && b->px && b->w > 0 && b->h > 0) {
         for (int y = 0; y < B; y++)
             for (int x = 0; x < B; x++) {
@@ -444,53 +729,33 @@ static uint32_t *toast_draw(const Toast *t, int cw, int ch, int *ow, int *oh) {
     return px;
 }
 
-/* each presented frame (D3D11): show, slide and retire toasts. paused = the F1 menu is open */
+/* each presented frame (D3D11): paused = the F1 menu is open */
 void ra_toast_update(int cw, int ch, int paused) {
-    static int on, shown_ch, shown_cw, img_h, dy_now = -1;
-    static uint32_t t0, last;
-    uint32_t now = plat_ms();
-    if (paused) {   /* hidden; the clock stops */
-        if (on) { t0 += now - last; d3d_overlay(2, NULL, 0, 0); shown_ch = 0; }
-        last = now;
+    static int visible, shown_cw, shown_ch, img_h, dy_now = -1;
+    static unsigned shown_serial;
+    RaToast v;
+    if (!ra_toast(&v, paused)) {
+        if (visible) { d3d_overlay(2, NULL, 0, 0); visible = 0; }
         return;
     }
-    last = now;
-    if (!on) {
-        if (!tq_n) return;
-        const Badge *b = badge_of(tq[0].badge);
-        if (b && b->state == 1 && now - tq[0].queued < T_WAIT) return;   /* give the badge a moment */
-        on = 1; t0 = now; shown_ch = 0; dy_now = -1;
-        if (toast_sound) spu_chime();
-    }
-    uint32_t e = now - t0;
-    if (e >= T_IN + T_HOLD + T_OUT) {
-        on = 0;
-        d3d_overlay(2, NULL, 0, 0);
-        memmove(tq, tq + 1, sizeof tq[0] * (TOASTS - 1));
-        tq_n--;
-        return;
-    }
-    if (shown_ch != ch || shown_cw != cw) {
+    if (!visible || v.serial != shown_serial || shown_cw != cw || shown_ch != ch) {
         int w, h;
         uint32_t *px = toast_draw(&tq[0], cw, ch, &w, &h);
         if (!px) return;
         d3d_overlay(2, px, w, h);
-        shown_ch = ch; shown_cw = cw; img_h = h;
+        visible = 1; shown_serial = v.serial; shown_cw = cw; shown_ch = ch; img_h = h; dy_now = -1;
     }
-    /* slide: from fully below the window edge to its place, and back (ease out / ease in) */
-    int margin = ch / 60 > 16 ? ch / 60 : 16, away = img_h + margin * 2;
-    float k = e < T_IN ? 1.0f - (float)e / T_IN : e < T_IN + T_HOLD ? 0.0f : (float)(e - T_IN - T_HOLD) / T_OUT;
-    k = k * k;   /* in: ease out, out: ease in */
-    int dy = (int)(away * k);
+    int margin = ch / 60 > 16 ? ch / 60 : 16;
+    int dy = (int)((img_h + margin * 2) * v.slide);
     if (dy != dy_now) { d3d_overlay_offset(2, dy); dy_now = dy; }
 }
+#endif
 
 /* ---- events ---- */
 static void RC_CCONV on_event(const rc_client_event_t *e, rc_client_t *c) {
     (void)c;
     switch (e->type) {
-    case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED:
-    {
+    case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED: {
         char head[96];
         snprintf(head, sizeof head, "Achievement unlocked - %u point%s", e->achievement->points, e->achievement->points == 1 ? "" : "s");
         toast_push(e->achievement->id, head, e->achievement->title, e->achievement->description);
@@ -530,7 +795,7 @@ static void RC_CCONV on_log(const char *m, const rc_client_t *c) {
 }
 
 /* where the connection stands, for the F1 row (ra_status) */
-enum { ST_NONE, ST_NOLOGIN, ST_LOGGING_IN, ST_LOGIN_FAILED, ST_LOADING, ST_UNKNOWN_GAME, ST_LOAD_FAILED, ST_READY };
+enum { ST_NONE, ST_NOLOGIN, ST_LOGGING_IN, ST_LOGIN_FAILED, ST_LOADING, ST_UNKNOWN_GAME, ST_LOAD_FAILED, ST_READY, ST_NO_NET };
 static int ra_st;
 
 static void RC_CCONV on_load(int result, const char *err, rc_client_t *c, void *ud) {
@@ -555,13 +820,20 @@ static void RC_CCONV on_login(int result, const char *err, rc_client_t *c, void 
     (void)ud;
     if (result != RC_OK) {
         ra_st = ST_LOGIN_FAILED;
+        used_password = 0;
+#ifdef RA_SDL_HOST
+        say("RetroAchievements: login failed (%s)", err ? err : rc_error_str(result));
+#else
         say("RetroAchievements: login failed (%s). Log in again with the launcher", err ? err : rc_error_str(result));
+#endif
         return;
     }
     const rc_client_user_t *u = rc_client_get_user_info(c);
     if (used_password && u && u->token) {   /* keep the token, forget the password */
+        if (u->username) ini_set(ini_file, SEC, "user", u->username);
         ini_set(ini_file, SEC, "token", u->token);
         ini_set(ini_file, SEC, "password", "");
+        ini_set(ini_file, SEC, "enabled", "1");
     }
     used_password = 0;
     rt_logf("ra: logged in as %s\n", u && u->display_name ? u->display_name : "?");
@@ -569,22 +841,35 @@ static void RC_CCONV on_login(int result, const char *err, rc_client_t *c, void 
     rc_client_begin_identify_and_load_game(c, RC_CONSOLE_PLAYSTATION, opt.disc, NULL, 0, on_load, NULL);
 }
 
+/* User-Agent: "RugratsRecomp/1.0 (<system> <version>) rcheevos/12.5" */
 static void make_agent(void) {
-    char a[256], clause[64] = "";
+    char clause[64] = "", os[128] = "?";
     rc_client_get_user_agent_clause(client, clause, sizeof clause);
+#if defined(_WIN32)
     OSVERSIONINFOW v = { sizeof v };
     typedef LONG (WINAPI *RtlGetVersionFn)(OSVERSIONINFOW *);
     RtlGetVersionFn rgv = (RtlGetVersionFn)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
     if (!rgv || rgv(&v) != 0) { v.dwMajorVersion = 10; v.dwMinorVersion = 0; v.dwBuildNumber = 0; }
-    snprintf(a, sizeof a, RA_AGENT " (Windows NT %lu.%lu.%lu) %s", (unsigned long)v.dwMajorVersion,
-             (unsigned long)v.dwMinorVersion, (unsigned long)v.dwBuildNumber, clause);
-    MultiByteToWideChar(CP_UTF8, 0, a, -1, agent_w, 256);
-    rt_logf("ra: user agent %s\n", a);
+    snprintf(os, sizeof os, "Windows NT %lu.%lu.%lu", (unsigned long)v.dwMajorVersion, (unsigned long)v.dwMinorVersion,
+             (unsigned long)v.dwBuildNumber);
+#elif defined(__ANDROID__)
+    char rel[PROP_VALUE_MAX] = "";
+    __system_property_get("ro.build.version.release", rel);
+    snprintf(os, sizeof os, "Android %s", rel[0] ? rel : "?");
+#else
+    struct utsname u;
+    if (uname(&u) == 0) snprintf(os, sizeof os, "%s %s %s", u.sysname, u.release, u.machine);
+    else snprintf(os, sizeof os, "Linux");
+#endif
+    snprintf(agent, sizeof agent, RA_AGENT " (%s) %s", os, clause);
+    rt_logf("ra: user agent %s\n", agent);
 }
 
-/* the client, the HTTP session and its thread, once */
+/* the client, the HTTP backend and its thread, once */
 static int ra_init(void) {
+    static int failed;
     if (client) return 1;
+    if (failed) return 0;
     rc_client_t *c = rc_client_create(ra_read, server_call);
     if (!c) return 0;
     client = c;
@@ -595,18 +880,22 @@ static int ra_init(void) {
     const char *e = getenv("RUGRATS_RA_HOST");   /* tests: a local mock server */
     if (e) rc_client_set_host(client, e);
     make_agent();
-    session = WinHttpOpen(agent_w, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session)   /* before Windows 8.1 */
-        session = WinHttpOpen(agent_w, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) { rt_logf("ra: WinHttpOpen failed %lu\n", GetLastError()); rc_client_destroy(client); client = NULL; return 0; }
-    WinHttpSetTimeouts(session, 10000, 10000, 30000, 30000);
-    InitializeCriticalSection(&q_lock);
-    InitializeConditionVariable(&q_cv);
-    CreateThread(NULL, 0, http_thread, NULL, 0, NULL);
+    if (!http_init() || !thread_start()) {
+        rc_client_destroy(client);
+        client = NULL;
+        failed = 1;
+        ra_st = ST_NO_NET;
+#if !defined(_WIN32) && !defined(__ANDROID__)
+        say("RetroAchievements: needs libcurl (install your system's curl package)");
+#else
+        say("RetroAchievements: no network");
+#endif
+        return 0;
+    }
     return 1;
 }
 
-/* log in with what the ini holds (the launcher writes user + token; a hand-written password works once) */
+/* log in with what the ini holds (user + token; a hand-written password works once) */
 static void ra_login(void) {
     char user[128], token[128], pass[256];
     ini_open(ini_file);
@@ -615,7 +904,11 @@ static void ra_login(void) {
     ini_str(SEC, "password", "", pass, sizeof pass);
     if (!user[0] || (!token[0] && !pass[0])) {
         ra_st = ST_NOLOGIN;
+#ifdef RA_SDL_HOST
+        say("RetroAchievements: log in from the menu (Settings > Game/Input > RetroAchievements login)");
+#else
         say("RetroAchievements: log in with the launcher (Settings > Game/Input)");
+#endif
         return;
     }
     if (!ra_init()) return;
@@ -626,16 +919,47 @@ static void ra_login(void) {
         used_password = 1;
         rc_client_begin_login_with_password(client, user, pass, on_login, NULL);
     }
-    SecureZeroMemory(pass, sizeof pass);
+    memset(pass, 0, sizeof pass);
 }
 
 void ra_start(const char *ini_path) {
     snprintf(ini_file, sizeof ini_file, "%s", ini_path);
     const char *e = getenv("RUGRATS_RA");   /* tests: 0 = off, 1 = on */
     if (e) opt.ra = atoi(e) != 0;
+    if (getenv("RUGRATS_RA_HOST")) rt_logf("ra: test host %s\n", getenv("RUGRATS_RA_HOST"));
     ini_open(ini_file);
     toast_sound = ini_int(SEC, "sound", 1) != 0;
     if (opt.ra) ra_login();
+}
+
+/* in-game login (SDL host's menu page): a fresh password login; the token is written when it succeeds */
+void ra_login_password(const char *user, const char *pass) {
+    if (!user[0] || !pass[0]) { say("RetroAchievements: enter your user name and password"); return; }
+    if (!ra_init()) return;
+    if (rc_client_get_user_info(client)) rc_client_logout(client);
+    opt.ra = 1;
+    ra_st = ST_LOGGING_IN;
+    used_password = 1;
+    rt_logf("ra: logging in as %s\n", user);
+    rc_client_begin_login_with_password(client, user, pass, on_login, NULL);
+}
+
+void ra_logout(void) {
+    if (client) rc_client_logout(client);
+    ini_set(ini_file, SEC, "token", "");
+    ini_set(ini_file, SEC, "password", "");
+    ini_set(ini_file, SEC, "enabled", "0");
+    opt.ra = 0;
+    ra_st = ST_NOLOGIN;
+    say("RetroAchievements: logged out");
+}
+
+int ra_user(char *out, int n) {
+    const rc_client_user_t *u = client ? rc_client_get_user_info(client) : NULL;
+    if (u && u->display_name) { snprintf(out, n, "%s", u->display_name); return 1; }
+    ini_open(ini_file);
+    ini_str(SEC, "user", "", out, (size_t)n);
+    return 0;
 }
 
 /* F1 row changed opt.ra. Off: achievements are not checked (the login stays). On: log in if not done yet. */
@@ -654,6 +978,11 @@ void ra_status(char *out, int n) {
     case ST_LOADING: snprintf(out, n, "On - loading..."); return;
     case ST_UNKNOWN_GAME: snprintf(out, n, "On - disc not known"); return;
     case ST_LOAD_FAILED: snprintf(out, n, "On - offline"); return;
+#if !defined(_WIN32) && !defined(__ANDROID__)
+    case ST_NO_NET: snprintf(out, n, "On - needs libcurl"); return;
+#else
+    case ST_NO_NET: snprintf(out, n, "On - no network"); return;
+#endif
     case ST_READY: {
         rc_client_user_game_summary_t s;
         rc_client_get_user_game_summary(client, &s);
@@ -714,12 +1043,16 @@ void ra_state(StateIO *s) {
     free(buf);
 }
 
-#else   /* built without rcheevos, or not on Windows yet */
+#else   /* built without rcheevos */
 void ra_start(const char *ini_path) { (void)ini_path; }
 void ra_apply(void) {}
 void ra_status(char *out, int n) { snprintf(out, n, "Not in this build"); }
 void ra_vblank(void) {}
 void ra_idle(void) {}
+void ra_login_password(const char *user, const char *pass) { (void)user; (void)pass; }
+void ra_logout(void) {}
+int ra_user(char *out, int n) { if (n > 0) out[0] = 0; return 0; }
+int ra_toast(RaToast *t, int paused) { (void)t; (void)paused; return 0; }
 void ra_toast_update(int cw, int ch, int paused) { (void)cw; (void)ch; (void)paused; }
 void ra_state(StateIO *s) { (void)s; }
 #endif

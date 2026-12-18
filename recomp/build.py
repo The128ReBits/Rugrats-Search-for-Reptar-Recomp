@@ -90,6 +90,7 @@ APK_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
   <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
   <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
   <application android:label="Rugrats" android:icon="@mipmap/ic_launcher"
       android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:hasFragileUserData="true" android:extractNativeLibs="false"
       android:hardwareAccelerated="true" android:isGame="true" android:appCategory="game"
@@ -358,12 +359,14 @@ def main():
     skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
     srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c") and f not in skip]
     # RetroAchievements (runtime/ra.c, casual mode only): rcheevos, RetroAchievements' MIT C library, vendored unmodified
-    # in recomp/vendor/rcheevos (see recomp/vendor/README.md). Windows host only for now (HTTP via WinHTTP); other hosts
-    # build ra.c as empty stubs.
+    # in recomp/vendor/rcheevos (see recomp/vendor/README.md). Every target: HTTP via WinHTTP (Windows), the system's
+    # libcurl loaded at run time (Linux), HttpURLConnection through JNI (Android). Without the folder ra.c builds as stubs.
     rcv = os.path.join(HERE, "vendor", "rcheevos")
-    use_ra = a.host == "win32" and not android and not linux and os.path.isfile(os.path.join(rcv, "include", "rc_client.h"))
+    use_ra = os.path.isfile(os.path.join(rcv, "include", "rc_client.h"))
     if use_ra:
         common += ["-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-I", os.path.join(rcv, "include")]
+        if a.host == "sdl":
+            common += ["-DRA_SDL_HOST"]   # ra.c: SDL threads, the toast drawn by host_sdl.c
         for sub in ("src", os.path.join("src", "rapi"), os.path.join("src", "rcheevos"), os.path.join("src", "rhash")):
             d = os.path.join(rcv, sub)
             srcs += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".c")
@@ -400,10 +403,10 @@ def main():
         win += ["-ld3d11", "-ldxgi", "-ldxguid", "-lwindowscodecs", "-lole32"]
     if a.host == "win32":
         win += ["-lhid", "-lsetupapi"]   # pad_dualsense.c
-    if use_ra:
-        win += ["-lwinhttp", "-l:libwinpthread.a"]   # ra.c (rcheevos calls clock_gettime: static winpthread, no extra DLL)
     if a.plat == "posix" and a.no_d3d11:
         win = []   # the closest to a Linux build: only SDL3, the C runtime and pthreads (+ kernel32 for discord.c)
+    if use_ra and not android and not linux:
+        win += ["-lwinhttp", "-l:libwinpthread.a"]   # ra.c (rcheevos calls clock_gettime: static winpthread, no extra DLL)
     if android:   # a shared library for SDL's Java activity (SDL_main); the C runtime and libm come with the NDK
         win = [f"--target=aarch64-linux-android{ANDROID_API}", "-shared", "-Wl,--no-undefined", "-landroid", "-llog", "-lm",
                "-Wl,-z,max-page-size=16384"]   # 16 KB pages (Android 15+ devices may use them)

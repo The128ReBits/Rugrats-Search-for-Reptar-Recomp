@@ -79,6 +79,7 @@ MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
   <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
   <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
   <!-- BuildService: keeps the on-phone build running while the user is in another app. Both are install-time
        permissions (nothing to ask the user); no POST_NOTIFICATIONS on purpose: no permission prompt -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -258,6 +259,11 @@ def main():
             for f in fs:
                 z.write(os.path.join(r, f), "sdlinc/" + os.path.relpath(os.path.join(r, f), inc).replace(os.sep, "/"))
         z.write(os.path.join(HERE, "tagsites.txt"), "tagsites.txt")
+        rcv = os.path.join(RECOMP, "vendor", "rcheevos")   # RetroAchievements (MIT): compiled on the phone too (Builder)
+        for r, _, fs in os.walk(rcv):
+            for f in fs:
+                if f.endswith((".c", ".h")) or f == "LICENSE.txt":
+                    z.write(os.path.join(r, f), "rcheevos/" + os.path.relpath(os.path.join(r, f), rcv).replace(os.sep, "/"))
         names = z.namelist()
     bad = [n for n in names if "/gen/" in n or n.startswith("gen/") or "recomp_exe" in n or n.endswith((".bin", ".exe", ".so"))]
     if bad:

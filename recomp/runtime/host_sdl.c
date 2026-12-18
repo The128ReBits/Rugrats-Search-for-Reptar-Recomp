@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include "sdl34.h"   /* SDL 3.4 names when built against older SDL3 headers (Linux) */
+#include "ra.h"      /* RetroAchievements: login page, unlock toast */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -370,7 +371,7 @@ static int menu_open, menu_page, menu_tab, menu_sel = -1, menu_kb;   /* menu_kb:
 static uint64_t menu_opened;
 static float menu_scroll;
 static struct { int down, moved; float x0, y0, s0; } mtouch;
-enum { MP_MAIN, MP_TABS, MP_PAGE, MP_MODS, MP_BINDS, MP_LEVELS };
+enum { MP_MAIN, MP_TABS, MP_PAGE, MP_MODS, MP_BINDS, MP_LEVELS, MP_RA };
 #ifdef __ANDROID__
 enum { MAIN_N = 5 };
 #else
@@ -407,6 +408,7 @@ static void ac_resume(void) { menu_set_open(0); }
 static void ac_levels(void) { menu_go(MP_LEVELS); }
 static void ac_mods(void) { menu_go(MP_MODS); }
 static void ac_binds(void) { menu_go(MP_BINDS); }
+static void ac_ra(void) { menu_go(MP_RA); }
 static void ac_qsave(void) { state_request(1, state_slot); menu_set_open(0); }
 static void ac_qload(void) { state_request(0, state_slot); menu_set_open(0); }
 static void ac_quit(void) { quit = 1; }
@@ -415,6 +417,7 @@ static void ac_quit(void) { quit = 1; }
 #define MENU_NO_DISCORD
 #endif
 #define MENU_WS_FILL   /* Widescreen: Off / 16:9 / Fill screen */
+#define RA_LOGIN_PAGE  /* the RetroAchievements row leads to the login page (MP_RA) */
 #include "menu_items.h"
 #define MENU_N ((int)(sizeof menu_items / sizeof menu_items[0]))
 
@@ -510,10 +513,61 @@ static void bind_pad_got(int pb) {
 /* Level Select page (lvl_list in menu_items.h) */
 static const char *lvl_err;
 
+/* RetroAchievements login page (MP_RA): user name and password typed with the system keyboard (SDL text input:
+   Android's on-screen keyboard), Log in / Log out. The password lives here only until Log in (or leaving the
+   page), then it is wiped; ra.c sends it to RetroAchievements and keeps the token it gets back. */
+enum { RA_USER_MAX = 64, RA_PASS_MAX = 128 };
+static char ra_in_user[RA_USER_MAX + 1], ra_in_pass[RA_PASS_MAX + 1];
+static int ra_edit;   /* 0 none, 1 user name, 2 password */
+static void ra_edit_start(int f) {   /* phone keyboard: no capitals, no autocorrect (a password is typed as is) */
+    ra_edit = f;
+    SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTINPUT_TYPE_NUMBER, f == 1 ? SDL_TEXTINPUT_TYPE_TEXT_USERNAME : SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, SDL_CAPITALIZE_NONE);
+    SDL_SetBooleanProperty(p, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
+    SDL_StartTextInputWithProperties(win, p);
+    SDL_DestroyProperties(p);
+}
+static void ra_field_text(int i, char *v, size_t n) {   /* a field's shown value: the user name, the password as stars */
+    const char *cur = ra_edit == i && (SDL_GetTicks() / 500) % 2 ? "_" : "";
+    if (i == 1) { snprintf(v, n, "%s%s", ra_in_user[0] || ra_edit == 1 ? ra_in_user : "(tap to type)", cur); return; }
+    size_t k = strlen(ra_in_pass);
+    if (k > 40) k = 40;
+    if (k + 2 > n) k = n - 2;
+    for (size_t j = 0; j < k; j++) v[j] = '*';
+    v[k] = 0;
+    if (!k && ra_edit != 2) snprintf(v, n, "(tap to type)");
+    strcat(v, cur);
+}
+static void ra_edit_stop(int wipe) {
+    if (ra_edit) SDL_StopTextInput(win);
+    ra_edit = 0;
+    if (wipe) SDL_memset(ra_in_pass, 0, sizeof ra_in_pass);
+}
+static void ra_text(const char *t) {   /* SDL_EVENT_TEXT_INPUT */
+    char *f = ra_edit == 1 ? ra_in_user : ra_in_pass;
+    size_t cap = ra_edit == 1 ? RA_USER_MAX : RA_PASS_MAX, n = strlen(f);
+    for (; *t && n < cap; t++) if ((unsigned char)*t >= 32 && *t != 127) f[n++] = *t;
+    f[n] = 0;
+}
+static void ra_backspace(void) {
+    char *f = ra_edit == 1 ? ra_in_user : ra_in_pass;
+    size_t n = strlen(f);
+    while (n > 0 && ((unsigned char)f[n - 1] & 0xC0) == 0x80) n--;   /* a whole UTF-8 character */
+    if (n > 0) n--;
+    f[n] = 0;
+}
+static void ra_do_login(void) {
+    ra_edit_stop(0);
+    ra_login_password(ra_in_user, ra_in_pass);
+    SDL_memset(ra_in_pass, 0, sizeof ra_in_pass);
+}
+
 static void menu_leave_page(void) {   /* saves what a page keeps until it closes */
     if (menu_page == MP_MODS && mod_dirty) { if (menu_saves()) mods_save(); mod_dirty = 0; update_title(); }
     if (menu_page == MP_BINDS && bnd_dirty) { bind_save(); bnd_dirty = 0; }
     bnd_wait = 0; bnd_msg = NULL; lvl_err = NULL;
+    ra_edit_stop(1);
 }
 static void menu_go(int page) {
     menu_leave_page();
@@ -521,6 +575,7 @@ static void menu_go(int page) {
     menu_scroll = 0;
     menu_sel = menu_kb ? 0 : -1;   /* keys / d-pad: the selection goes to the first row */
     if (page == MP_PAGE) page_build();
+    if (page == MP_RA && !ra_in_user[0]) ra_user(ra_in_user, sizeof ra_in_user);
     if (test_frames) rt_logf("menu: page %d tab %d at frame %d\n", page, menu_tab, frame_no);
     if (page == MP_LEVELS && menu_sel >= 0)
         for (int i = 0; i < LVL_N; i++) if (lvl_list[i].db == hooks_level) menu_sel = 1 + i;
@@ -536,7 +591,7 @@ static void menu_back(void) {
         if (p == MP_TABS) menu_sel = 4;
         else if (p == MP_PAGE) menu_sel = 1 + tab;
         else for (int i = 0; i < page_n; i++)
-            if (menu_items[page_items[i]].apply == (p == MP_MODS ? ac_mods : p == MP_BINDS ? ac_binds : ac_levels)) menu_sel = 1 + i;
+            if (menu_items[page_items[i]].apply == (p == MP_MODS ? ac_mods : p == MP_BINDS ? ac_binds : p == MP_RA ? ac_ra : ac_levels)) menu_sel = 1 + i;
     }
 }
 static int menu_rows(void) {
@@ -546,6 +601,7 @@ static int menu_rows(void) {
     case MP_PAGE: return 1 + page_n;
     case MP_MODS: return 1 + mods_count();
     case MP_BINDS: return 1 + BA_N + 1;
+    case MP_RA: return 5;
     default: return 1 + LVL_N;
     }
 }
@@ -556,6 +612,7 @@ static const char *menu_title(void) {
     case MP_PAGE: return tab_names[menu_tab];
     case MP_MODS: return "Mods";
     case MP_BINDS: return "Control Bindings";
+    case MP_RA: return "RetroAchievements";
     default: return "Level Select";
     }
 }
@@ -584,6 +641,16 @@ static const char *menu_hint(void) {
         if (bnd_wait == 1) return "Press a key... (Esc or a tap cancels)";
         if (bnd_wait == 2) return "Press a controller button... (Guide / L3 / R3 or a tap cancels)";
         return "Tap a key or controller cell, then press the new key or button. An action that had it gets the old one.";
+    case MP_RA: {
+        char st[96];
+        ra_status(st, sizeof st);
+        snprintf(b, sizeof b, "Status: %s.   %s", st,
+                 ra_edit ? "Type, then Enter (or tap the row again) when done." :
+                 r == 2 ? "Your password goes to RetroAchievements only and is never saved: the game keeps a login token." :
+                 r == 4 ? "Log out: forgets the token and turns achievements off." :
+                 "Casual mode only. Tap a field to type (your RetroAchievements account), then Log in.");
+        return b;
+    }
     default:
         return lvl_err ? lvl_err : "Jump to any level during gameplay. The level you leave is not saved.";
     }
@@ -706,6 +773,11 @@ static void menu_do(int r, int d, float x01) {
         MenuItem *it = &menu_items[page_items[r - 1]];
         if (it->kind == MI_ACTION) { if (!d && it->apply) it->apply(); }
         else item_step(it, d ? d : 1);
+    } else if (menu_page == MP_RA) {
+        if (d) return;
+        if (r == 1 || r == 2) { if (ra_edit == r) ra_edit_stop(0); else { ra_edit_stop(0); ra_edit_start(r); } }
+        else if (r == 3) ra_do_login();
+        else if (r == 4) { ra_edit_stop(1); ra_logout(); }
     } else if (menu_page == MP_MODS) {
         if (mods_toggle(r - 1)) { mod_dirty = 1; update_title(); }
     } else if (menu_page == MP_BINDS) {
@@ -916,7 +988,11 @@ static void tv_rect(float x, float y, float hw, float hh, SDL_FColor c) {
 /* text in SDL's 8x8 debug font, s pixels per font pixel; align -1 left, 0 centre, 1 right of x; y = centre.
    text_clip (pixels, w = 0: none) limits it; SDL scales a clip rect with the render scale, so it is set here. */
 static SDL_Rect text_clip;
+static void text_c(SDL_Renderer *r, float x, float y, float s, int align, const char *str, Uint8 cr, Uint8 cg, Uint8 cb, Uint8 a);
 static void text(SDL_Renderer *r, float x, float y, float s, int align, const char *str, Uint8 a) {
+    text_c(r, x, y, s, align, str, 255, 255, 255, a);
+}
+static void text_c(SDL_Renderer *r, float x, float y, float s, int align, const char *str, Uint8 cr, Uint8 cg, Uint8 cb, Uint8 a) {
     float w = 8.0f * s * (float)strlen(str);
     x -= align < 0 ? 0 : align == 0 ? w / 2 : w;
     SDL_SetRenderScale(r, s, s);
@@ -924,7 +1000,7 @@ static void text(SDL_Renderer *r, float x, float y, float s, int align, const ch
         SDL_Rect c = { (int)(text_clip.x / s), (int)(text_clip.y / s), (int)(text_clip.w / s) + 1, (int)(text_clip.h / s) + 1 };
         SDL_SetRenderClipRect(r, &c);
     }
-    SDL_SetRenderDrawColor(r, 255, 255, 255, a);
+    SDL_SetRenderDrawColor(r, cr, cg, cb, a);
     SDL_RenderDebugText(r, x / s, y / s - 4, str);
     SDL_SetRenderScale(r, 1, 1);
     if (text_clip.w) SDL_SetRenderClipRect(r, &text_clip);
@@ -1077,6 +1153,16 @@ static void menu_draw(SDL_Renderer *r) {
                 text(r, (a + e) / 2, y, cs, 0, b, 220);
             }
             break;
+        case MP_RA: {
+            static const char *const ral[] = { "", "User name", "Password", "Log in", "Log out" };
+            label = ral[i];
+            if (i == 1 || i == 2) ra_field_text(i, v, sizeof v);
+            else if (i == 4) {
+                char nm[64];
+                if (ra_user(nm, sizeof nm)) snprintf(v, sizeof v, "%s", nm);
+            }
+            break;
+        }
         default:
             label = lvl_list[i - 1].name;
             if (lvl_list[i - 1].db == hooks_level) snprintf(v, sizeof v, "current");
@@ -1114,6 +1200,81 @@ static int win_w(void);
 static int win_h(void);
 
 /* everything drawn over the picture: the pause menu, else the touch pad + MENU button; messages and the fps */
+/* RetroAchievements unlock toast (ra.c ra_toast: queue, timing, chime): a panel at the bottom centre of the safe
+   area with the badge (PNG from RA, decoded with SDL_LoadPNG_IO: SDL 3.4; older SDL draws a purple tile), the
+   points line, the title and the description in the debug font. Slides up / down; hidden while the menu is open. */
+static void fit_text(char *out, size_t n, const char *s, int chars) {   /* "..." when longer than chars */
+    if (chars < 4) chars = 4;
+    if ((int)strlen(s) <= chars) { snprintf(out, n, "%s", s); return; }
+    snprintf(out, n, "%.*s...", chars - 3, s);
+}
+static void ra_toast_draw(SDL_Renderer *r) {
+    static unsigned serial;
+    static SDL_Texture *badge;
+    RaToast v;
+    if (!ra_toast(&v, menu_open)) return;
+    if (v.serial != serial) {
+        serial = v.serial;
+        if (badge) { SDL_DestroyTexture(badge); badge = NULL; }
+        if (v.png) {
+            SDL_IOStream *io = SDL_IOFromConstMem(v.png, v.png_len);
+            SDL_Surface *sf = io ? SDL_LoadPNG_IO(io, true) : NULL;
+            if (sf) { badge = SDL_CreateTextureFromSurface(r, sf); SDL_DestroySurface(sf); }
+        }
+    }
+    const float sw = sa_r - sa_l, sh = sa_b - sa_t;
+    float H = sh / 7 < 64 ? 64 : sh / 7, pad = H / 8, B = H - 2 * pad, margin = sh / 60 < 8 ? 8 : sh / 60;
+    float st = text_scale(H * 0.2f), ss = text_scale(H * 0.13f);
+    float maxw = sw * 0.9f - B - 3 * pad;
+    int ct = (int)(maxw / (8 * st)), cs = (int)(maxw / (8 * ss));
+    char head[128], title[160], desc[200];
+    fit_text(head, sizeof head, v.head, cs);
+    fit_text(title, sizeof title, v.title, ct);
+    fit_text(desc, sizeof desc, v.desc, cs);
+    float tw = 8 * st * (float)strlen(title), w2 = 8 * ss * (float)(strlen(head) > strlen(desc) ? strlen(head) : strlen(desc));
+    if (w2 > tw) tw = w2;
+    if (tw < H * 2) tw = H * 2;
+    float w = pad + B + pad + tw + pad;
+    float x = (sa_l + sa_r) / 2 - w / 2, y = sa_b - H - margin + v.slide * (H + 2 * margin);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_FRect bg = { x, y, w, H };
+    SDL_SetRenderDrawColor(r, 0x20, 0x20, 0x20, 240);
+    SDL_RenderFillRect(r, &bg);
+    float bw = H / 40 < 2 ? 2 : H / 40;   /* purple border like the menu */
+    SDL_SetRenderDrawColor(r, 0x8B, 0x5C, 0xF6, 255);
+    SDL_FRect e[4] = { { x, y, w, bw }, { x, y + H - bw, w, bw }, { x, y, bw, H }, { x + w - bw, y, bw, H } };
+    SDL_RenderFillRects(r, e, 4);
+    SDL_FRect bd = { x + pad, y + pad, B, B };
+    if (badge) SDL_RenderTexture(r, badge, NULL, &bd);
+    else { SDL_SetRenderDrawColor(r, 0x5B, 0x3A, 0x9E, 255); SDL_RenderFillRect(r, &bd); }
+    float tx = x + pad + B + pad;
+    text_c(r, tx, y + H * 0.24f, ss, -1, head, 0xC4, 0xB5, 0xFD, 255);
+    text_c(r, tx, y + H * 0.5f, st, -1, title, 255, 255, 255, 255);
+    text_c(r, tx, y + H * 0.76f, ss, -1, desc, 0xC8, 0xC8, 0xC8, 255);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+}
+
+/* the login page while a phone keyboard is up: it covers the lower half, so the field being typed is shown again in a
+   strip at the top of the screen */
+static void ra_edit_strip(SDL_Renderer *r) {
+    if (!menu_open || menu_page != MP_RA || !ra_edit || !SDL_HasScreenKeyboardSupport()) return;
+    const float sw = sa_r - sa_l, sh = sa_b - sa_t, H = sh * 0.22f;
+    char v[96];
+    ra_field_text(ra_edit, v, sizeof v);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_FRect bg = { sa_l, sa_t, sw, H };
+    SDL_SetRenderDrawColor(r, 0x14, 0x12, 0x1C, 250);
+    SDL_RenderFillRect(r, &bg);
+    SDL_FRect line = { sa_l, sa_t + H - 3, sw, 3 };
+    SDL_SetRenderDrawColor(r, 0x8B, 0x5C, 0xF6, 255);
+    SDL_RenderFillRect(r, &line);
+    float s1 = text_scale(H * 0.16f), s2 = text_scale(H * 0.26f);
+    text_c(r, sa_l + sw * 0.05f, sa_t + H * 0.3f, s1, -1, ra_edit == 1 ? "RetroAchievements user name" : "RetroAchievements password",
+           0xC4, 0xB5, 0xFD, 255);
+    text(r, sa_l + sw * 0.05f, sa_t + H * 0.66f, s2, -1, v, 255);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+}
+
 static void touch_draw(SDL_Renderer *r, int cw, int ch) {
     {   /* size, safe area (window units -> pixels) and the size cap: re-laid out when any of them changes */
         static int ww0 = -1; static SDL_Rect s0; static float c0 = -1;
@@ -1134,6 +1295,8 @@ static void touch_draw(SDL_Renderer *r, int cw, int ch) {
     }
     if (menu_open) menu_draw(r);
     else if (touch_visible() && touch_mode != 2) pad_draw(r);
+    ra_toast_draw(r);
+    ra_edit_strip(r);
     if (!menu_open && !touch_visible()) return;   /* desktop without touch: messages and fps stay in the title */
     float ts = text_scale(t_u * 0.032f);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
@@ -1379,6 +1542,15 @@ static void on_key(const SDL_KeyboardEvent *k) {
         else bind_key_got(k->scancode);
         return;
     }
+    if (menu_open && menu_page == MP_RA && ra_edit) {   /* typing on the login page */
+        if (c == SDLK_BACKSPACE) ra_backspace();
+        else if (c == SDLK_RETURN || c == SDLK_KP_ENTER || c == SDLK_TAB) {
+            if (ra_edit == 1) { ra_edit_stop(0); ra_edit_start(2); menu_sel = 2; }
+            else if (c == SDLK_TAB) ra_edit_stop(0);
+            else { menu_sel = 3; ra_do_login(); }
+        } else if (c == SDLK_ESCAPE || c == SDLK_AC_BACK || c == SDLK_F1) ra_edit_stop(0);
+        return;
+    }
     if (c == SDLK_F1) { menu_set_open(!menu_open); return; }
     if (menu_open) {
         if (c == SDLK_UP) menu_nav(0);
@@ -1423,6 +1595,7 @@ static void pump(void) {
         switch (e.type) {
         case SDL_EVENT_QUIT: quit = 1; break;
         case SDL_EVENT_KEY_DOWN: on_key(&e.key); break;
+        case SDL_EVENT_TEXT_INPUT: if (menu_open && menu_page == MP_RA && ra_edit) ra_text(e.text.text); break;
         case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED: pads_refresh(); break;
         case SDL_EVENT_WINDOW_DISPLAY_CHANGED: case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED: query_hz(); break;
         case SDL_EVENT_WINDOW_FOCUS_LOST: pad_block = 1; break;   /* keys held while leaving must not stick */
@@ -1568,6 +1741,7 @@ static void win_shot(void) {
 }
 
 static void show(void) {
+    ra_idle();   /* ra.c: network replies while paused */
     int cw = 0, ch = 0;
     SDL_GetCurrentRenderOutputSize(ren, &cw, &ch);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
@@ -1641,6 +1815,28 @@ static void touch_script(void) {   /* RUGRATS_TOUCHIN=<frame>:<x0>:<y0>:<x1>:<y1
             ev.tfinger.y = st == 1 ? q[2] : q[4];
             touch_event(&ev);
             tst[i] = st;
+        }
+        /* RUGRATS_KEYIN=<frame>:k<key name>;<frame>:t<text>;...: scripted keys (SDL key names: Return, Down, F1)
+           and typed text (the login page's fields), same frame count as RUGRATS_TOUCHIN */
+        static char kin[2048]; static int kpos = -1;
+        if (kpos < 0) { const char *e = getenv("RUGRATS_KEYIN"); snprintf(kin, sizeof kin, "%s", e ? e : ""); kpos = 0; }
+        while (kin[kpos]) {
+            int fr = 0, used = 0;
+            if (sscanf(kin + kpos, "%d:%n", &fr, &used) != 1 || !used) { kin[kpos] = 0; break; }
+            if (frame_no < fr) break;
+            char item[256];
+            const char *b = kin + kpos + used, *semi = strchr(b, ';');
+            size_t n = semi ? (size_t)(semi - b) : strlen(b);
+            snprintf(item, sizeof item, "%.*s", (int)(n < 255 ? n : 255), b);
+            kpos = (int)(b - kin + n + (semi ? 1 : 0));
+            if (item[0] == 't') { if (menu_open && menu_page == MP_RA && ra_edit) ra_text(item + 1); }
+            else if (item[0] == 'k') {
+                SDL_KeyboardEvent k;
+                SDL_zero(k);
+                k.key = SDL_GetKeyFromName(item + 1);
+                k.scancode = SDL_GetScancodeFromKey(k.key, NULL);
+                if (k.key != SDLK_UNKNOWN) on_key(&k); else rt_logf("keyin: unknown key %s\n", item + 1);
+            }
         }
     }
 
@@ -1899,6 +2095,7 @@ int main(int argc, char **argv) {
     { void mods_tex_init(int); mods_tex_init(opt.tex_dump); }
     bios_init();
     { void discord_start(void); discord_start(); }   /* a stub off Windows */
+    ra_start(ini_path);   /* ra.c: RetroAchievements (casual), off unless enabled */
     rt_boot();
     return 0;
 }

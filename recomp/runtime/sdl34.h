@@ -35,7 +35,14 @@ static inline bool sdl34_SavePNG(SDL_Surface *s, const char *file) {
     if (!f) f = (bool (SDLCALL *)(SDL_Surface *, const char *))sdl34_fn("SDL_SavePNG");
     return f ? f(s, file) : false;
 }
+static inline SDL_Surface *sdl34_LoadPNG_IO(SDL_IOStream *src, bool closeio) {
+    static SDL_Surface *(SDLCALL *f)(SDL_IOStream *, bool);
+    if (!f) f = (SDL_Surface *(SDLCALL *)(SDL_IOStream *, bool))sdl34_fn("SDL_LoadPNG_IO");
+    if (!f && closeio) SDL_CloseIO(src);
+    return f ? f(src, closeio) : NULL;
+}
 #define SDL_CreateGPURenderer sdl34_CreateGPURenderer
+#define SDL_LoadPNG_IO sdl34_LoadPNG_IO
 #define SDL_LoadPNG sdl34_LoadPNG
 #define SDL_SavePNG sdl34_SavePNG
 #endif

@@ -1,0 +1,26 @@
+/* RetroAchievements (ra.c): what the hosts call. Without RA_ENABLED every function is an empty stub. */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+void ra_start(const char *ini_path);   /* once at start-up: log in when [retroachievements] enabled=1 */
+void ra_apply(void);                   /* the F1 row changed opt.ra */
+void ra_status(char *out, int n);      /* F1 row text: "Off", "On - name, 3/24", ... */
+void ra_idle(void);                    /* every presented frame: network replies while paused */
+
+/* in-game login (SDL host; the Windows launcher does it there): the password goes to RetroAchievements only and is
+   never written anywhere; a good login writes [retroachievements] user + token + enabled=1 */
+void ra_login_password(const char *user, const char *pass);
+void ra_logout(void);
+int ra_user(char *out, int n);         /* 1 = logged in (out = the name), else 0 (out = the ini's user name, if any) */
+
+/* unlock toast, for hosts that draw it themselves (SDL). Call every presented frame; paused = a menu covers the
+   picture (the toast hides and its clock stops). Returns 1 while one shows. */
+typedef struct {
+    const char *head, *title, *desc;   /* "Achievement unlocked - 5 points", title, description (UTF-8) */
+    const void *png;                   /* the badge as a PNG file in memory (NULL: none yet / failed) */
+    size_t png_len;
+    unsigned serial;                   /* changes for every new toast (rebuild cached textures) */
+    float slide;                       /* 0 = in place, 1 = fully below the bottom edge */
+} RaToast;
+int ra_toast(RaToast *t, int paused);

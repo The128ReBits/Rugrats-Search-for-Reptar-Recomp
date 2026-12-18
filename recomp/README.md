@@ -1723,11 +1723,15 @@ as "Invalid Client ID").
 The game can earn the existing [RetroAchievements](https://retroachievements.org/game/826) set for Rugrats: Search for
 Reptar. RetroAchievements allows recompilations in **casual (softcore) mode only**, so that is all this port does:
 hardcore is switched off, and `runtime/ra.c` refuses to send any request that asks for hardcore (or a leaderboard
-entry, which RA ranks in hardcore only). Windows build only for now; off unless you turn it on.
+entry, which RA ranks in hardcore only). Windows, Android and Linux; off unless you turn it on.
 
 Build: nothing to install. rcheevos (RetroAchievements' own C library, MIT licence) comes with this repo, unmodified,
 in `recomp/vendor/rcheevos` (version and update steps in `recomp/vendor/README.md`); `build.py` compiles it in (it
-prints `retroachievements: rcheevos found`). The exe still needs only Windows' own DLLs (WinHTTP for the network).
+prints `retroachievements: rcheevos found`; the Android installer packs it too and compiles it on the phone). The
+network goes through what each system has: WinHTTP on Windows (the exe still needs only Windows' own DLLs), Java's
+HTTP client on Android (the app asks for the Internet permission), the system's libcurl on Linux, loaded only when
+achievements are on (`libcurl.so.4`, installed on nearly every desktop distro; without it the F1 row says
+`On - needs libcurl` and the game runs as usual).
 
 Log in with the launcher: **Settings > Game/Input > RetroAchievements...** Enter your RetroAchievements user name
 and password and press **Log in**. The password goes only to RetroAchievements (HTTPS) and is never saved: the
@@ -1735,6 +1739,11 @@ launcher writes your user name and a login token to `rugrats.ini` and turns achi
 **Log out** (removes the token) and **Earn achievements while playing** (on / off, you stay logged in).
 Without the window: `python -I recomp/launcher.py --ra-login <user>` (asks for the password), `--ra-logout`,
 `--ra-status`.
+
+Android and Linux log in from the game itself: **Settings (F1) > Game/Input > RetroAchievements login...** Tap
+**User name** and **Password** to type (the system keyboard on a phone; Enter moves on), then **Log in**. As with
+the launcher the password is sent to RetroAchievements only and never saved: the game writes your user name and a
+token to `rugrats.ini` and turns achievements on. **Log out** there forgets the token and turns them off.
 
 In game: **F1 > Game/Input > RetroAchievements** shows the state (`Off`, `On - logging in...`, `On - <name>, 3/24`
 = unlocked / total, `On - not logged in`, `On - login failed`, `On - offline`, `On - disc not known`) and turns it
@@ -1762,7 +1771,8 @@ How it works:
   title and description. It slides up, stays about 4.5 s and slides away (several queue up; hidden while F1 is
   open), with the chime from the Reptar bar pickup (taken from your disc: the part "Chime only" keeps). Badges come
   from RA's image server when the game loads and stay in memory only. Earning the whole set shows "Set complete".
-  With the GDI fallback (no Direct3D 11) the unlock is a plain message at the top instead.
+  With the GDI fallback (no Direct3D 11) the unlock is a plain message at the top instead. On Android and Linux the
+  toast uses the menu's pixel font; its badge needs SDL 3.4 (older SDL3 shows a purple tile).
 - Other messages (login, offline, errors) show at the top like quick-save messages; the log has `ra:` and
   `rcheevos:` lines.
 
@@ -1771,7 +1781,9 @@ codes). Achievements were made for the original game, so with those on some may 
 
 Debug: `RUGRATS_RA=0/1` overrides `enabled`; `RUGRATS_RA_HOST=http://127.0.0.1:8765` sends every request (game and
 launcher) to a local test server instead of RetroAchievements; launcher tests: `RUGRATS_LAUNCHER_RA_TEST=<user>:<pw>`
-opens the dialog and logs in, `RUGRATS_RA_PASSWORD` answers `--ra-login`.
+opens the dialog and logs in, `RUGRATS_RA_PASSWORD` answers `--ra-login`. SDL builds in test mode:
+`RUGRATS_KEYIN=<frame>:k<key>;<frame>:t<text>;...` presses keys (SDL names: `F1`, `Down`, `Return`) and types text
+into the login page, like `RUGRATS_TOUCHIN` for fingers.
 
 ## Mods
 
