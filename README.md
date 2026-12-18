@@ -51,13 +51,15 @@ python -I recomp/launcher.py
 The launcher asks for your disc image (`.bin` or `.cue`), checks its SHA1, builds the game from it and puts
 `Rugrats.exe` + `rugrats.ini` in an install folder of your choice. After that it is the launcher: **Play** starts
 the game, and the **Settings** tab edits every option without starting it. Reinstalling (to update) keeps your
-settings and saves. **Desktop shortcut** puts a shortcut to the game on your desktop. **Uninstall** removes the game
+settings and saves. **Create shortcut...** asks where to put a shortcut that starts the game directly (no launcher).
+**Add to Steam** adds the game to your Steam library as a non-Steam game; if Steam is running, the launcher closes it,
+adds the game and starts it again (Steam would undo the change otherwise). **Uninstall** removes the game
 and asks whether to keep your settings and saves; your disc image is never touched. Paths with characters outside
 your Windows language's character set don't work for the install folder (for the disc image, tick "Copy the disc
 image into the install folder").
 
-Without the window: `python -I recomp/launcher.py --install <disc> [--dir DIR] [--cc clang]`, `--shortcut`,
-`--uninstall [--purge]`.
+Without the window: `python -I recomp/launcher.py --install <disc> [--dir DIR] [--cc clang]`, `--shortcut [--shortcut-at X.lnk]`,
+`--steam` (Steam closed), `--uninstall [--purge]`.
 
 ## Build by hand
 

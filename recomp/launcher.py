@@ -2,7 +2,7 @@
 
 Run it with no arguments for the window:      python -I recomp/launcher.py
 Install without the window:                   python -I recomp/launcher.py --install <disc.bin|.cue> [--dir DIR] [--cc clang] [--copy-disc]
-Desktop shortcut / uninstall:                 python -I recomp/launcher.py --shortcut | --uninstall [--purge]
+Shortcut / Steam / uninstall:                 python -I recomp/launcher.py --shortcut [--shortcut-at X.lnk] | --steam | --uninstall [--purge]
 Check the settings table against the game:    python -I recomp/launcher.py --check
 Mods:                                         --list-mods | --add-mod <zip|folder> [--replace] | --validate-mod <folder>
 RetroAchievements (casual):                   --ra-login <user> (asks for the password) | --ra-logout | --ra-status
@@ -611,9 +611,19 @@ def shortcut_path():
     return os.path.normpath(os.path.join(d, LNK_NAME))
 
 
-def make_shortcut(d):
-    """Desktop shortcut that starts the installed game. Returns the .lnk path."""
-    lnk = shortcut_path()
+def remember_shortcut(lnk):
+    """Shortcuts made somewhere other than the desktop are listed in launcher.json so uninstall can remove them."""
+    c = cfg_load()
+    lst = [p for p in c.get("shortcuts", []) if os.path.normcase(p) != os.path.normcase(lnk)]
+    c["shortcuts"] = lst + [lnk]
+    cfg_save(c)
+
+
+def make_shortcut(d, lnk=None):
+    """Shortcut that starts the installed game (desktop when lnk is None). Returns the .lnk path."""
+    lnk = os.path.abspath(lnk) if lnk else shortcut_path()
+    if not lnk.lower().endswith(".lnk"):
+        lnk += ".lnk"
     ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:RR_LNK);$s.TargetPath=$env:RR_EXE;"
           "$s.WorkingDirectory=$env:RR_DIR;$s.Description='Rugrats: Search for Reptar (native PC port)';$s.Save()")
     env = dict(os.environ, RR_LNK=lnk, RR_EXE=os.path.join(d, "Rugrats.exe"), RR_DIR=d)
@@ -625,7 +635,180 @@ def make_shortcut(d):
         raise InstallError(f"Can't make the shortcut: {e}")
     if r.returncode or not os.path.isfile(lnk):
         raise InstallError("Can't make the shortcut.\n" + (r.stderr or r.stdout).strip()[:400])
+    remember_shortcut(lnk)
     return lnk
+
+
+# ---- Steam: the game as a "non-Steam game" (userdata/<id>/config/shortcuts.vdf, binary KeyValues) ----------------
+STEAM_NAME = APP
+VDF_MAP, VDF_STR, VDF_INT, VDF_END = 0, 1, 2, 8
+VDF_RAW = {3: 4, 7: 8, 10: 8}  # float32, uint64, int64: kept as bytes
+
+
+def _vdf_cstr(b, i):
+    j = b.index(b"\0", i)
+    return b[i:j].decode("utf-8", "surrogateescape"), j + 1
+
+
+def vdf_parse(b, i=0):
+    """Binary KeyValues map -> list of [type, key, value]; nested maps are lists. Returns (list, next index)."""
+    out = []
+    while True:
+        if i >= len(b):
+            raise InstallError("shortcuts.vdf is cut short")
+        t = b[i]
+        i += 1
+        if t == VDF_END:
+            return out, i
+        k, i = _vdf_cstr(b, i)
+        if t == VDF_MAP:
+            v, i = vdf_parse(b, i)
+        elif t == VDF_STR:
+            v, i = _vdf_cstr(b, i)
+        elif t == VDF_INT:
+            v, i = int.from_bytes(b[i:i + 4], "little", signed=True), i + 4
+        elif t in VDF_RAW:
+            v, i = b[i:i + VDF_RAW[t]], i + VDF_RAW[t]
+        else:
+            raise InstallError(f"shortcuts.vdf has an unknown field type {t}")
+        out.append([t, k, v])
+
+
+def vdf_dump(m):
+    o = bytearray()
+    for t, k, v in m:
+        o += bytes([t]) + k.encode("utf-8", "surrogateescape") + b"\0"
+        if t == VDF_MAP:
+            o += vdf_dump(v)
+        elif t == VDF_STR:
+            o += v.encode("utf-8", "surrogateescape") + b"\0"
+        elif t == VDF_INT:
+            o += (v & 0xFFFFFFFF).to_bytes(4, "little")
+        else:
+            o += v
+    return bytes(o + bytes([VDF_END]))
+
+
+def _vdf_get(m, key, default=None):
+    for t, k, v in m:
+        if k.lower() == key.lower():
+            return v
+    return default
+
+
+def steam_dir():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            p = winreg.QueryValueEx(k, "SteamPath")[0]
+    except OSError:
+        return ""
+    p = os.path.normpath(p)
+    return p if os.path.isfile(os.path.join(p, "steam.exe")) else ""
+
+
+def steam_config_dir():
+    """userdata/<account>/config of the Steam user who is (or was last) logged in."""
+    p = os.environ.get("RUGRATS_LAUNCHER_STEAM")  # testing: a config folder of our own
+    if p:
+        return p
+    root = steam_dir()
+    if not root:
+        raise InstallError("Steam isn't installed (or has never been started) on this PC.")
+    ud = os.path.join(root, "userdata")
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam\ActiveProcess") as k:
+            uid = winreg.QueryValueEx(k, "ActiveUser")[0]
+        if uid and os.path.isdir(os.path.join(ud, str(uid))):
+            return os.path.join(ud, str(uid), "config")
+    except OSError:
+        pass
+    users = [os.path.join(ud, n) for n in (os.listdir(ud) if os.path.isdir(ud) else []) if n.isdigit() and n != "0"]
+    if not users:
+        raise InstallError("No Steam account found. Start Steam and log in once, then try again.")
+    users.sort(key=lambda u: os.path.getmtime(os.path.join(u, "config", "localconfig.vdf"))
+               if os.path.isfile(os.path.join(u, "config", "localconfig.vdf")) else 0, reverse=True)
+    return os.path.join(users[0], "config")
+
+
+def steam_running():
+    if os.environ.get("RUGRATS_LAUNCHER_STEAM"):
+        return False
+    try:
+        r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq steam.exe", "/NH"], capture_output=True, text=True,
+                           errors="replace", creationflags=NO_WINDOW)
+    except OSError:
+        return False
+    return "steam.exe" in r.stdout.lower()
+
+
+def steam_appid(exe_quoted, name):
+    """Steam's id for a non-Steam shortcut (crc32 of exe + name, top bit set), as the signed int it stores."""
+    import zlib
+    v = zlib.crc32((exe_quoted + name).encode("utf-8")) | 0x80000000
+    return v - (1 << 32)
+
+
+def add_to_steam(d):
+    """Add (or update) the installed game in Steam's library as a non-Steam game. Steam must not be running (it
+    keeps its own copy and writes it back on exit). Returns (shortcuts.vdf path, "added" | "updated")."""
+    cdir = steam_config_dir()
+    vdf = os.path.join(cdir, "shortcuts.vdf")
+    exe = os.path.join(os.path.abspath(d), "Rugrats.exe")
+    exe_q = f'"{exe}"'
+    start = f'"{os.path.abspath(d)}"'
+    if os.path.isfile(vdf):
+        with open(vdf, "rb") as f:
+            raw = f.read()
+        top, end = vdf_parse(raw)
+        if end != len(raw):
+            raise InstallError("shortcuts.vdf has extra bytes at the end; not touching it.")
+    else:
+        raw, top = None, []
+    sc = _vdf_get(top, "shortcuts")
+    if sc is None:
+        sc = []
+        top.append([VDF_MAP, "shortcuts", sc])
+    hit = None
+    for t, k, e in sc:
+        if t == VDF_MAP and (os.path.normcase(_vdf_get(e, "Exe", "").strip('"')) == os.path.normcase(exe)
+                             or _vdf_get(e, "AppName", "") == STEAM_NAME):
+            hit = e
+            break
+    fields = [(VDF_INT, "appid", steam_appid(exe_q, STEAM_NAME)), (VDF_STR, "AppName", STEAM_NAME),
+              (VDF_STR, "Exe", exe_q), (VDF_STR, "StartDir", start), (VDF_STR, "icon", exe),
+              (VDF_STR, "ShortcutPath", ""), (VDF_STR, "LaunchOptions", ""), (VDF_INT, "IsHidden", 0),
+              (VDF_INT, "AllowDesktopConfig", 1), (VDF_INT, "AllowOverlay", 1), (VDF_INT, "openvr", 0),
+              (VDF_INT, "Devkit", 0), (VDF_STR, "DevkitGameID", ""), (VDF_INT, "DevkitOverrideAppID", 0),
+              (VDF_INT, "LastPlayTime", 0), (VDF_STR, "FlatpakAppID", ""), (VDF_STR, "sortas", ""),
+              (VDF_MAP, "tags", [])]
+    if hit is None:
+        nums = [int(k) for t, k, e in sc if k.isdigit()]
+        sc.append([VDF_MAP, str(max(nums) + 1 if nums else 0), [list(f) for f in fields]])
+        how = "added"
+    else:  # same game moved / reinstalled: fix its paths, keep the user's own choices (hidden, tags, options)
+        for t, k, v in fields:
+            if k in ("appid", "AppName", "Exe", "StartDir", "icon"):
+                for f in hit:
+                    if f[1].lower() == k.lower():
+                        f[0], f[2] = t, v
+                        break
+                else:
+                    hit.append([t, k, v])
+        how = "updated"
+    out = vdf_dump(top)
+    os.makedirs(cdir, exist_ok=True)
+    try:
+        if raw is not None:
+            with open(vdf + ".rugrats-backup", "wb") as f:  # Steam's list as it was before our last change
+                f.write(raw)
+        with open(vdf + ".tmp", "wb") as f:
+            f.write(out)
+        os.replace(vdf + ".tmp", vdf)
+    except OSError as e:
+        raise InstallError(f"Can't write {vdf}: {e}")
+    return vdf, how
 
 
 def uninstall(d, purge=False, log=print):
@@ -652,13 +835,16 @@ def uninstall(d, purge=False, log=print):
             os.rmdir(p)
         except OSError:
             pass
-    lnk = shortcut_path()
-    if os.path.isfile(lnk):
-        try:
-            os.remove(lnk)
-            log(f"Deleted {lnk}")
-        except OSError:
-            pass
+    c = cfg_load()
+    for lnk in [shortcut_path()] + c.get("shortcuts", []):
+        if lnk.lower().endswith(".lnk") and os.path.isfile(lnk):
+            try:
+                os.remove(lnk)
+                log(f"Deleted {lnk}")
+            except OSError:
+                pass
+    if c.pop("shortcuts", None) is not None:
+        cfg_save(c)
     if purge:
         c = cfg_load()
         if os.path.normcase(c.get("install_dir", "")) == os.path.normcase(d):
@@ -1203,8 +1389,10 @@ def gui():
     folder_btn = ttk.Button(row, text="Open game folder", command=lambda: os.startfile(installed_dir()))
     folder_btn.pack(side="left", padx=4)
     ttk.Button(row, text="Settings", command=lambda: nb.select(set_tab)).pack(side="left", padx=4)
-    lnk_btn = ttk.Button(row, text="Desktop shortcut")
+    lnk_btn = ttk.Button(row, text="Create shortcut...")
     lnk_btn.pack(side="left", padx=4)
+    steam_btn = ttk.Button(row, text="Add to Steam")
+    steam_btn.pack(side="left", padx=4)
     unin_btn = ttk.Button(row, text="Uninstall")
     unin_btn.pack(side="left", padx=4)
     ttk.Label(play_tab, text="In game:  F1 options   |   F5 / F7 quick save / load   |   F11 fullscreen   |   Esc quit",
@@ -1765,7 +1953,7 @@ def gui():
             text = "Not installed yet. Pick your own disc image of the game below, then press Install."
         status.config(text=text)
         play_btn.config(text="Play" if ok else "Install", state="normal")
-        for b in (folder_btn, lnk_btn, unin_btn):
+        for b in (folder_btn, lnk_btn, steam_btn, unin_btn):
             b.config(state="normal" if ok else "disabled")
         save_btn.config(state="normal" if ok else "disabled")
         inst_btn.config(text="Check disc and reinstall / update" if ok else "Check disc and install", state="normal")
@@ -1799,12 +1987,68 @@ def gui():
         d = installed_dir()
         if not d:
             return
+        dflt = shortcut_path()
+        p = filedialog.asksaveasfilename(
+            title="Where should the shortcut go?", initialdir=os.path.dirname(dflt),
+            initialfile=os.path.basename(dflt), defaultextension=".lnk", filetypes=[("Shortcut", "*.lnk")])
+        if not p:
+            return
         try:
-            lnk = make_shortcut(d)
+            lnk = make_shortcut(d, p)
         except InstallError as e:
             messagebox.showerror(APP, str(e))
             return
-        messagebox.showinfo(APP, f"Shortcut made:\n{lnk}")
+        messagebox.showinfo(APP, f"Shortcut made:\n{lnk}\n\nIt starts the game directly (no launcher).")
+
+    def add_steam():
+        d = installed_dir()
+        if busy["on"] or not d:
+            return
+        try:
+            steam_config_dir()
+        except InstallError as e:
+            messagebox.showerror(APP, str(e))
+            return
+        restart = steam_running()
+        if restart:
+            if not messagebox.askokcancel(
+                    APP, "Steam is running. It only reads its list of non-Steam games when it starts, and would "
+                         "undo the change when it closes.\n\nOK = close Steam, add the game, then start Steam again\n"
+                         "Cancel = do nothing", icon="warning"):
+                return
+            exe = os.path.join(steam_dir(), "steam.exe")
+            root.config(cursor="watch")
+            try:
+                subprocess.Popen([exe, "-shutdown"])
+                for _ in range(600):  # up to 60 s
+                    root.update()
+                    root.after(100)
+                    if not steam_running():
+                        break
+                else:
+                    messagebox.showerror(APP, "Steam didn't close. Close it yourself (Steam menu > Exit), "
+                                              "then press Add to Steam again.")
+                    return
+                root.after(1500)  # let it finish writing its files
+            except OSError as e:
+                messagebox.showerror(APP, f"Can't close Steam: {e}")
+                return
+            finally:
+                root.config(cursor="")
+        try:
+            vdf, how = add_to_steam(d)
+        except InstallError as e:
+            messagebox.showerror(APP, str(e))
+            return
+        finally:
+            if restart:
+                try:
+                    subprocess.Popen([os.path.join(steam_dir(), "steam.exe")])
+                except OSError:
+                    pass
+        log(f"Steam: {how} '{STEAM_NAME}' in {vdf}")
+        messagebox.showinfo(APP, f"'{STEAM_NAME}' {how} in your Steam library (non-Steam games)."
+                                 + ("" if restart else "\n\nIt shows up the next time Steam starts."))
 
     def do_uninstall():
         d = installed_dir()
@@ -1829,6 +2073,7 @@ def gui():
         refresh()
 
     lnk_btn.config(command=add_shortcut)
+    steam_btn.config(command=add_steam)
     unin_btn.config(command=do_uninstall)
 
     def play():
@@ -1909,6 +2154,8 @@ def main():
     ap.add_argument("--uninstall", action="store_true", help="remove the installed game (keeps settings and saves)")
     ap.add_argument("--purge", action="store_true", help="with --uninstall: delete settings and saves too")
     ap.add_argument("--shortcut", action="store_true", help="make a desktop shortcut to the installed game")
+    ap.add_argument("--shortcut-at", metavar="LNK", help="with --shortcut: put it here instead of the desktop")
+    ap.add_argument("--steam", action="store_true", help="add the installed game to Steam (close Steam first)")
     ap.add_argument("--check", action="store_true", help="compare the settings table with host_win32.c")
     ap.add_argument("--validate-mod", metavar="DIR", help="check a mod folder the way the game reads it")
     ap.add_argument("--list-mods", action="store_true", help="list the installed mods in load order")
@@ -1960,13 +2207,18 @@ def main():
         print(f"RetroAchievements: {'logged in as ' + user if logged else 'not logged in'}, "
               f"achievements {'on' if enabled else 'off'}")
         return
-    if a.uninstall or a.shortcut:
+    if a.uninstall or a.shortcut or a.steam:
         d = a.dir or installed_dir()
         if not d or not os.path.isfile(os.path.join(d, "Rugrats.exe")):
             sys.exit("no installed game found")
         try:
-            if a.shortcut:
-                print("Shortcut:", make_shortcut(d))
+            if a.steam:
+                if steam_running():
+                    sys.exit("Steam is running: close it first (it would undo the change)")
+                vdf, how = add_to_steam(d)
+                print(f"Steam: {how} in {vdf}")
+            elif a.shortcut:
+                print("Shortcut:", make_shortcut(d, a.shortcut_at))
             else:
                 uninstall(d, a.purge)
         except InstallError as e:
