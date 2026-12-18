@@ -7,6 +7,16 @@ traditional emulator: a build tool statically recompiles the game's code from **
 of time, which is compiled into a native x86 Windows program. A runtime recreates the PS1 hardware the game talks to
 (graphics, sound, CD, video), the same approach as other recompilation projects such as N64Recomp.
 
+## How to play
+
+1. **You need:** your own disc image of *Rugrats: Search for Reptar* (USA, SLUS-00650) as `.bin` + `.cue`, and
+   Windows 10 or 11. Other regions and CHD/PBP/ISO files don't work.
+2. Download `RugratsRecomp-…-Windows-x64.zip` from the [releases](../../releases), extract the whole zip into a folder,
+   and double-click **`RugratsLauncher.exe`**.
+3. Pick your `.bin` or `.cue` (it can stay where it is), press **Check disc and install**, then **Play**. F1 in game opens the options.
+
+Or install it from [RecompLauncher](#recomplauncher), which does all of this for you.
+
 What it adds:
 
 - **Display:** 16:9 widescreen (the 3D world is really wider, not stretched; HUD and menus can stay 4:3 with
@@ -71,6 +81,11 @@ your disc image (`.bin` or `.cue`) once: the launcher checks it, builds the game
 there, and saves are backed up. Everything lives in the game's own folder (`recompdata\game`: `Rugrats.exe`,
 `rugrats.ini`, `saves\`, `mods\`, a copy of your disc so a new release can be built again without asking for it).
 `recomplauncher.json` in the release zip tells the launcher all this.
+Started from RecompLauncher's Big Picture (controller) mode, the game opens fullscreen; your Fullscreen setting is
+left as it is. If it can't find or open your disc, the launcher says so instead of reporting a crash.
+
+The game keeps the logs of its last three runs next to `Rugrats.exe`: `rugrats.log` (newest), `rugrats.1.log`,
+`rugrats.2.log`.
 
 ## Build by hand
 
