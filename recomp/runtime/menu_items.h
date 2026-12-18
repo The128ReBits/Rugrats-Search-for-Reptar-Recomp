@@ -20,6 +20,7 @@ typedef struct {
     const char *hint;
     int tab;                        /* page (T_*); T_ACTIONS rows show under every page */
     const char *section;            /* non-NULL: a sub-heading row with this text is drawn above the row */
+    int tight;                      /* MI_ACTION: right under the row above (no empty row before it) */
 } MenuItem;
 enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_ENH, T_DEBUG, T_COUNT, T_ACTIONS = T_COUNT };
 static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input", "Enhancements", "Debug" };
@@ -259,22 +260,6 @@ static MenuItem menu_items[] = {
     { "Discord status", MI_CHOICE, &opt.discord, v_bool, 2, off_on, NULL, NULL, "discord", "enabled", NULL,
       "Shows the game and the current level in your Discord profile (Discord desktop app must be running).", T_GAME },
 #endif
-#ifdef RA_ENABLED
-    { "RetroAchievements", MI_CHOICE, &opt.ra, v_bool, 2, NULL, NULL, show_ra, "retroachievements", "enabled", ra_apply,
-#ifdef RA_LOGIN_PAGE
-      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out on the "
-      "RetroAchievements login page below.", T_GAME },
-    { "RetroAchievements login...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ra,
-      "Log in to RetroAchievements with your user name and password (sent to RetroAchievements only, never saved: "
-      "the game keeps a login token), or log out.", T_GAME },
-#else
-      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out with the "
-      "launcher: Settings > Game/Input > RetroAchievements.", T_GAME },
-#endif
-    { "Achievements...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ach,
-      "The RetroAchievements set: what you earned (and when) and what is left, with progress where an achievement "
-      "counts something.", T_GAME },
-#endif
     { "Save slot", MI_CHOICE, &state_slot, v_slot, 4, NULL, NULL, show_slot, "game", "slot", NULL,
       "Slot for quick save / quick load. Keyboard: F6 next slot.", T_GAME },
     { "Dump textures", MI_CHOICE, &opt.tex_dump, v_bool, 2, off_on, NULL, NULL, "textures", "dump", ap_texdump,
@@ -282,6 +267,25 @@ static MenuItem menu_items[] = {
       "textures_dump next to the game (GPU renderer). See MODDING.md.", T_GAME },
     { "Mods...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_mods,  /* last of the Game section */
       "Turn installed mods on or off (cheats and RAM patches take effect right away). Add mods with the launcher.", T_GAME },
+#ifdef RA_ENABLED
+    { "RetroAchievements", MI_CHOICE, &opt.ra, v_bool, 2, NULL, NULL, show_ra, "retroachievements", "enabled", ra_apply,
+#ifdef RA_LOGIN_PAGE
+      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out on the "
+      "RetroAchievements login page below.", T_GAME, "RetroAchievements" },
+    { "Achievements...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ach,
+      "The RetroAchievements set: what you earned (and when) and what is left, with progress where an achievement "
+      "counts something.", T_GAME, NULL, 1 },
+    { "RetroAchievements login...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ra,
+      "Log in to RetroAchievements with your user name and password (sent to RetroAchievements only, never saved: "
+      "the game keeps a login token), or log out.", T_GAME, NULL, 1 },
+#else
+      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out with the "
+      "launcher: Settings > Game/Input > RetroAchievements.", T_GAME, "RetroAchievements" },
+    { "Achievements...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_ach,
+      "The RetroAchievements set: what you earned (and when) and what is left, with progress where an achievement "
+      "counts something.", T_GAME, NULL, 1 },
+#endif
+#endif
     { "Analog Movement", MI_CHOICE, &opt.analog_move, v_bool, 2, off_on, NULL, NULL, "input", "analog_move", NULL,
       "On: the left stick moves in any direction, and a light push walks slower. Off: the left stick acts as the "
       "d-pad (8 directions, original).", T_GAME, "Input" },

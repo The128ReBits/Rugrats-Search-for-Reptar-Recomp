@@ -425,10 +425,14 @@ static void ac_quit(void) { quit = 1; }
 static int menu_saves(void) { return !test_frames || getenv("RUGRATS_MENU_SAVE") != NULL; }   /* tests keep the ini */
 
 /* one tab's rows (MP_PAGE) */
-static int page_items[MENU_N], page_n;
+static int page_items[2 * MENU_N], page_n;   /* a page's rows: item index, or -1 - index for the heading row above it */
 static void page_build(void) {
     page_n = 0;
-    for (int i = 0; i < MENU_N; i++) if (menu_items[i].tab == menu_tab) page_items[page_n++] = i;
+    for (int i = 0; i < MENU_N; i++)
+        if (menu_items[i].tab == menu_tab) {
+            if (menu_items[i].section && page_n) page_items[page_n++] = -1 - i;   /* not above the first row: the title is */
+            page_items[page_n++] = i;
+        }
 }
 static int item_index(const MenuItem *it) {
     int i = 0;
@@ -593,7 +597,7 @@ static void menu_back(void) {
         if (p == MP_TABS) menu_sel = 4;
         else if (p == MP_PAGE) menu_sel = 1 + tab;
         else for (int i = 0; i < page_n; i++)
-            if (menu_items[page_items[i]].apply == (p == MP_MODS ? ac_mods : p == MP_BINDS ? ac_binds : p == MP_RA ? ac_ra : p == MP_ACH ? ac_ach : ac_levels)) menu_sel = 1 + i;
+            if (page_items[i] >= 0 && menu_items[page_items[i]].apply == (p == MP_MODS ? ac_mods : p == MP_BINDS ? ac_binds : p == MP_RA ? ac_ra : p == MP_ACH ? ac_ach : ac_levels)) menu_sel = 1 + i;
     }
 }
 static int menu_rows(void) {
@@ -641,7 +645,7 @@ static const char *menu_hint(void) {
         return r >= 0 && r < MAIN_N ? h[r] : "";
     }
     case MP_TABS: return "Changes apply at once and are saved to rugrats.ini.";
-    case MP_PAGE: return r >= 1 && r <= page_n ? menu_items[page_items[r - 1]].hint : "";
+    case MP_PAGE: return r >= 1 && r <= page_n && page_items[r - 1] >= 0 ? menu_items[page_items[r - 1]].hint : "";
     case MP_MODS:
         if (!mods_count()) return "No mods installed. Add mods with the launcher, or put them in the mods folder (MODDING.md).";
         if (r < 1) return "Tap a mod to turn it on or off. Cheats and RAM patches take effect right away.";
@@ -799,6 +803,7 @@ static void menu_do(int r, int d, float x01) {
     }
     if (r == 0) { if (!d) menu_back(); return; }
     if (menu_page == MP_PAGE) {
+        if (page_items[r - 1] < 0) return;   /* a heading */
         MenuItem *it = &menu_items[page_items[r - 1]];
         if (it->kind == MI_ACTION) { if (!d && it->apply) it->apply(); }
         else item_step(it, d ? d : 1);
@@ -861,7 +866,8 @@ static void menu_touch(int what, float x, float y) {
     if (r < 0 || r >= menu_rows()) return;
     menu_sel = r;   /* touch: the row's hint shows, no highlight (menu_kb 0) */
     menu_kb = 0;
-    int choice = (menu_page == MP_MAIN && r == 3) || (menu_page == MP_PAGE && r > 0 && menu_items[page_items[r - 1]].kind == MI_CHOICE);
+    int choice = (menu_page == MP_MAIN && r == 3) ||
+                 (menu_page == MP_PAGE && r > 0 && page_items[r - 1] >= 0 && menu_items[page_items[r - 1]].kind == MI_CHOICE);
     menu_do(r, choice ? (x < px + pw / 3 ? -1 : 1) : 0, (x - px) / pw);
 }
 /* keys and the d-pad: 0 up, 1 down, 2 left, 3 right, 4 pick, 5 back */
@@ -869,11 +875,14 @@ static void menu_nav(int k) {
     int n = menu_rows();
     if (menu_page == MP_BINDS && bnd_wait) { if (k == 5) bnd_wait = 0; return; }
     if (!menu_kb || menu_sel < 0 || menu_sel >= n) { menu_kb = 1; if (menu_sel < 0 || menu_sel >= n) menu_sel = 0; if (k != 5) k = -1; }   /* first key: show the selection */
-    else if (k == 0) menu_sel = (menu_sel + n - 1) % n;
-    else if (k == 1) menu_sel = (menu_sel + 1) % n;
+    else if (k == 0 || k == 1) {   /* headings are not rows to stop on */
+        do menu_sel = (menu_sel + (k ? 1 : n - 1)) % n;
+        while (menu_page == MP_PAGE && menu_sel > 0 && page_items[menu_sel - 1] < 0);
+    }
     if (k == 2 || k == 3) {
         int choice = (menu_page == MP_MAIN && menu_sel == 3) || menu_page == MP_BINDS ||
-                     (menu_page == MP_PAGE && menu_sel > 0 && menu_items[page_items[menu_sel - 1]].kind == MI_CHOICE);
+                     (menu_page == MP_PAGE && menu_sel > 0 && page_items[menu_sel - 1] >= 0 &&
+                      menu_items[page_items[menu_sel - 1]].kind == MI_CHOICE);
         if (choice) menu_do(menu_sel, k == 2 ? -1 : 1, -1);
     }
     if (k == 4) menu_do(menu_sel, 0, -1);
@@ -1160,6 +1169,10 @@ static void menu_draw(SDL_Renderer *r) {
     for (int i = 0; i < n; i++) {
         float y = ly + i * rh - menu_scroll;
         if (y + rh < ly || y > lb) continue;
+        if (menu_page == MP_PAGE && i > 0 && page_items[i - 1] < 0) {   /* heading: a thin accent rule, no row */
+            tv_line(px + pad, y + rh * 0.78f, px + pw - pad, y + rh * 0.78f, 1, edge);
+            continue;
+        }
         tv_rect(px + pw / 2, y + rh / 2, pw / 2 - pad / 2, rh / 2 - rh * 0.06f, menu_kb && i == menu_sel ? sel : row);
         if (menu_page == MP_BINDS && i >= 1 && i <= BA_N)
             for (int c = 0; c < 2; c++) {
@@ -1186,6 +1199,12 @@ static void menu_draw(SDL_Renderer *r) {
         }
         case MP_TABS: snprintf(lab, sizeof lab, "%s  >", tab_names[i - 1]); break;
         case MP_PAGE: {
+            if (page_items[i - 1] < 0) {   /* heading text in the accent colour, over its rule */
+                text_c(r, px + pad, y, text_scale(rh * 0.28f), -1, menu_items[-1 - page_items[i - 1]].section,
+                       0xC4, 0xB5, 0xFD, 255);
+                label = "";
+                break;
+            }
             const MenuItem *it = &menu_items[page_items[i - 1]];
             label = it->label;
             if (it->kind == MI_CHOICE) { item_text(it, v, sizeof v); arrows = 1; }

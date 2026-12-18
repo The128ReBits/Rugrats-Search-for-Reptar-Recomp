@@ -1248,8 +1248,9 @@ static int lay_x0, lay_x1, lay_y0, lay_rowh, lay_vx0, lay_vx1; /* last drawn lay
 static int lay_ty0, lay_ty1;         /* tab bar */
 
 /* rows on a page / actions: the panel is sized for the longest page so it doesn't jump when switching */
-/* an action on a page (Level Select...) gets an empty row above it; a row with a section gets its heading row */
-static int item_spaced(const MenuItem *it) { return (it->kind == MI_ACTION && it->tab < T_COUNT) || it->section; }
+/* an action on a page (Level Select...) gets an empty row above it (not a tight one: Achievements... right under
+   its setting); a row with a section gets its heading row */
+static int item_spaced(const MenuItem *it) { return (it->kind == MI_ACTION && it->tab < T_COUNT && !it->tight) || it->section; }
 static int tab_rows(int t) {
     int n = 0;
     for (int i = 0; i < MENU_N; i++) n += menu_items[i].tab == t ? 1 + item_spaced(&menu_items[i]) : 0;
