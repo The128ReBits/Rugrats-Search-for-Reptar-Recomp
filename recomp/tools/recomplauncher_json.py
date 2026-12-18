@@ -52,9 +52,12 @@ def settings():
         if (sec, key) in SKIP:
             continue
         k = f"{sec}/{key}"
-        row = {"id": f"{sec}_{key}", "label": label, "help": hint, "group": tab,
-               "choices": [{"label": label_of(names, v, i), "set": {k: str(v)}} for i, v in enumerate(values)],
-               "defaults": {k: str(default)}}
+        row = {"id": f"{sec}_{key}", "label": label, "help": hint, "group": tab}
+        if values == launcher.VOL:   # volumes: a slider (steps of 5; F1 shows such a value as it is and snaps to 10s)
+            row["slider"] = {"key": k, "min": 0, "max": 100, "step": 5, "format": "%d"}
+        else:
+            row["choices"] = [{"label": label_of(names, v, i), "set": {k: str(v)}} for i, v in enumerate(values)]
+        row["defaults"] = {k: str(default)}
         if (sec, key) in WHEN:
             row["when"] = WHEN[(sec, key)]
         if (sec, key) in ADVANCED:

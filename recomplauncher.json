@@ -641,74 +641,13 @@
       "label": "Volume",
       "help": "Master volume.",
       "group": "Audio",
-      "choices": [
-        {
-          "label": "0%",
-          "set": {
-            "audio/volume": "0"
-          }
-        },
-        {
-          "label": "10%",
-          "set": {
-            "audio/volume": "10"
-          }
-        },
-        {
-          "label": "20%",
-          "set": {
-            "audio/volume": "20"
-          }
-        },
-        {
-          "label": "30%",
-          "set": {
-            "audio/volume": "30"
-          }
-        },
-        {
-          "label": "40%",
-          "set": {
-            "audio/volume": "40"
-          }
-        },
-        {
-          "label": "50%",
-          "set": {
-            "audio/volume": "50"
-          }
-        },
-        {
-          "label": "60%",
-          "set": {
-            "audio/volume": "60"
-          }
-        },
-        {
-          "label": "70%",
-          "set": {
-            "audio/volume": "70"
-          }
-        },
-        {
-          "label": "80%",
-          "set": {
-            "audio/volume": "80"
-          }
-        },
-        {
-          "label": "90%",
-          "set": {
-            "audio/volume": "90"
-          }
-        },
-        {
-          "label": "100%",
-          "set": {
-            "audio/volume": "100"
-          }
-        }
-      ],
+      "slider": {
+        "key": "audio/volume",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%d"
+      },
       "defaults": {
         "audio/volume": "100"
       }
@@ -718,74 +657,13 @@
       "label": "Music",
       "help": "Background music.",
       "group": "Audio",
-      "choices": [
-        {
-          "label": "0%",
-          "set": {
-            "audio/music": "0"
-          }
-        },
-        {
-          "label": "10%",
-          "set": {
-            "audio/music": "10"
-          }
-        },
-        {
-          "label": "20%",
-          "set": {
-            "audio/music": "20"
-          }
-        },
-        {
-          "label": "30%",
-          "set": {
-            "audio/music": "30"
-          }
-        },
-        {
-          "label": "40%",
-          "set": {
-            "audio/music": "40"
-          }
-        },
-        {
-          "label": "50%",
-          "set": {
-            "audio/music": "50"
-          }
-        },
-        {
-          "label": "60%",
-          "set": {
-            "audio/music": "60"
-          }
-        },
-        {
-          "label": "70%",
-          "set": {
-            "audio/music": "70"
-          }
-        },
-        {
-          "label": "80%",
-          "set": {
-            "audio/music": "80"
-          }
-        },
-        {
-          "label": "90%",
-          "set": {
-            "audio/music": "90"
-          }
-        },
-        {
-          "label": "100%",
-          "set": {
-            "audio/music": "100"
-          }
-        }
-      ],
+      "slider": {
+        "key": "audio/music",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%d"
+      },
       "defaults": {
         "audio/music": "100"
       }
@@ -795,74 +673,13 @@
       "label": "Sound effects",
       "help": "Effects and ambient sounds.",
       "group": "Audio",
-      "choices": [
-        {
-          "label": "0%",
-          "set": {
-            "audio/sfx": "0"
-          }
-        },
-        {
-          "label": "10%",
-          "set": {
-            "audio/sfx": "10"
-          }
-        },
-        {
-          "label": "20%",
-          "set": {
-            "audio/sfx": "20"
-          }
-        },
-        {
-          "label": "30%",
-          "set": {
-            "audio/sfx": "30"
-          }
-        },
-        {
-          "label": "40%",
-          "set": {
-            "audio/sfx": "40"
-          }
-        },
-        {
-          "label": "50%",
-          "set": {
-            "audio/sfx": "50"
-          }
-        },
-        {
-          "label": "60%",
-          "set": {
-            "audio/sfx": "60"
-          }
-        },
-        {
-          "label": "70%",
-          "set": {
-            "audio/sfx": "70"
-          }
-        },
-        {
-          "label": "80%",
-          "set": {
-            "audio/sfx": "80"
-          }
-        },
-        {
-          "label": "90%",
-          "set": {
-            "audio/sfx": "90"
-          }
-        },
-        {
-          "label": "100%",
-          "set": {
-            "audio/sfx": "100"
-          }
-        }
-      ],
+      "slider": {
+        "key": "audio/sfx",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%d"
+      },
       "defaults": {
         "audio/sfx": "100"
       }
@@ -872,74 +689,13 @@
       "label": "Dialogue",
       "help": "Spoken lines in play and in-game cutscenes. Movies follow only the master volume.",
       "group": "Audio",
-      "choices": [
-        {
-          "label": "0%",
-          "set": {
-            "audio/dialogue": "0"
-          }
-        },
-        {
-          "label": "10%",
-          "set": {
-            "audio/dialogue": "10"
-          }
-        },
-        {
-          "label": "20%",
-          "set": {
-            "audio/dialogue": "20"
-          }
-        },
-        {
-          "label": "30%",
-          "set": {
-            "audio/dialogue": "30"
-          }
-        },
-        {
-          "label": "40%",
-          "set": {
-            "audio/dialogue": "40"
-          }
-        },
-        {
-          "label": "50%",
-          "set": {
-            "audio/dialogue": "50"
-          }
-        },
-        {
-          "label": "60%",
-          "set": {
-            "audio/dialogue": "60"
-          }
-        },
-        {
-          "label": "70%",
-          "set": {
-            "audio/dialogue": "70"
-          }
-        },
-        {
-          "label": "80%",
-          "set": {
-            "audio/dialogue": "80"
-          }
-        },
-        {
-          "label": "90%",
-          "set": {
-            "audio/dialogue": "90"
-          }
-        },
-        {
-          "label": "100%",
-          "set": {
-            "audio/dialogue": "100"
-          }
-        }
-      ],
+      "slider": {
+        "key": "audio/dialogue",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%d"
+      },
       "defaults": {
         "audio/dialogue": "100"
       }
