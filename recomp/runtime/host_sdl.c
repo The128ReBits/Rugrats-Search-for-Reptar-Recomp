@@ -296,7 +296,8 @@ static int has_focus(void) { return win && SDL_GetKeyboardFocus() == win; }
 /* On-screen pad for phones. rugrats.ini [input] touch = -1 auto (default: on Android, shown until a gamepad is used,
    back on the next touch; off on the desktop) | 1 always (on the desktop the mouse acts as one finger) | 0 off |
    2 hidden (works as always, nothing drawn). Android: the gamepad button at the top right of the pause menu's main
-   page cycles Off / On (-1) / Hidden and saves it.
+   page cycles Off / On (-1) / Hidden and saves it. [input] touch_float = 1 (the stick button at the top left of that
+   page; env RUGRATS_TOUCHFLOAT): the sticks are not drawn at rest and appear under the thumb wherever it lands.
    Left half: a floating stick (it centres where the thumb lands) that acts like a gamepad's left stick: host_lstick
    (the game's analog walk) + the d-pad bits. Right half off the buttons: a second floating stick = the right stick
    (host_rstick: the camera), its rest ring left of the face buttons. Right: the four face buttons (a thumb between
@@ -305,7 +306,7 @@ static int has_focus(void) { return win && SDL_GetKeyboardFocus() == win; }
    bound straight to the PS1 buttons (not through [bindings]). */
 enum { TF_MAX = 10 };
 static struct { SDL_FingerID id; float x, y, x0, y0; int on, stick; } tfing[TF_MAX];   /* x, y in pixels */
-static int touch_mode = -1, pad_used, tw = 1280, th = 720;
+static int touch_mode = -1, touch_float, pad_used, tw = 1280, th = 720;
 typedef struct { int a; float x, y, w, h; int round; const char *label; } TouchBtn;   /* a = bind_def index */
 enum { TB_N = 10 };
 static TouchBtn tbtn[TB_N];
@@ -636,6 +637,26 @@ static void touch_cycle(void) {
     if (menu_saves()) { char b[8]; snprintf(b, sizeof b, "%d", touch_mode); ini_set(ini_path, "input", "touch", b); }
     say(touch_mode == 0 ? "On-screen controls: Off" : touch_mode == 2 ? "On-screen controls: On, hidden" : "On-screen controls: On");
 }
+/* Android, main page: the square stick button at the panel's top left (opposite the gamepad button): sticks fixed
+   (drawn at their rest place) <-> under the thumb ([input] touch_float 0 / 1) */
+static void touch_float_geom(float *x, float *y, float *hs) {
+    float px, py, pw, ph, rh, ly, lb;
+    menu_geom(&px, &py, &pw, &ph, &rh, &ly, &lb);
+    *hs = rh * 0.42f;
+    *x = px + rh * 0.3f + *hs;
+    *y = py + rh * 0.6f;
+}
+static int touch_float_hit(float x, float y) {
+    if (!TOUCH_TOGGLE || menu_page != MP_MAIN) return 0;
+    float bx, by, hs;
+    touch_float_geom(&bx, &by, &hs);
+    return fabsf(x - bx) <= hs * 1.25f && fabsf(y - by) <= hs * 1.25f;
+}
+static void touch_float_toggle(void) {
+    touch_float = !touch_float;
+    if (menu_saves()) ini_set(ini_path, "input", "touch_float", touch_float ? "1" : "0");
+    say(touch_float ? "Sticks: appear under your thumb" : "Sticks: fixed place");
+}
 static void menu_set_open(int on) {
     if (on == menu_open) return;
     if (!on) menu_leave_page();
@@ -730,6 +751,7 @@ static void menu_touch(int what, float x, float y) {
     if (mtouch.moved) return;
     if (menu_page == MP_BINDS && bnd_wait) { bnd_wait = 0; return; }   /* a tap cancels the wait */
     if (touch_tog_hit(x, y)) { touch_cycle(); return; }
+    if (touch_float_hit(x, y)) { touch_float_toggle(); return; }
     if (x < px || x > px + pw || y < py || y > py + ph) { menu_back(); return; }   /* outside the panel */
     if (y < ly || y >= lb) return;
     int r = (int)((y - ly + menu_scroll) / rh);
@@ -806,7 +828,7 @@ static void touch_event(const SDL_Event *e) {
         for (int k = 0; k < TF_MAX; k++) if (s && tfing[k].on && tfing[k].stick == s) s = 0;   /* one finger each */
         tfing[i].stick = s;
         tfing[i].x0 = x; tfing[i].y0 = y;
-        if (s) {   /* near the rest place: centre there (a tap on the drawn stick is not a push) */
+        if (s && !touch_float) {   /* near the rest place: centre there (a tap on the drawn stick is not a push) */
             float dx = x - t_sx[s], dy = y - t_sy[s];
             if (dx * dx + dy * dy <= t_sr * t_sr) { tfing[i].x0 = t_sx[s]; tfing[i].y0 = t_sy[s]; }
         }
@@ -971,6 +993,26 @@ static void menu_draw(SDL_Renderer *r) {
         tv_disc(bx + iw * 0.42f, dy + ih * 0.22f, ih * 0.2f, cut);
         tv_disc(bx + iw * 0.78f, dy - ih * 0.22f, ih * 0.2f, cut);
         if (m == 0) tv_line(bx - hs * 0.7f, by + hs * 0.7f, bx + hs * 0.7f, by - hs * 0.7f, hs * 0.12f, slash);
+    }
+    if (TOUCH_TOGGLE && menu_page == MP_MAIN) {   /* stick button: a stick base + knob with four arrows out; on = bright
+                                                     on the accent, off = dim */
+        float bx, by, hs;
+        touch_float_geom(&bx, &by, &hs);
+        const SDL_FColor on_bg = { 0.545f, 0.361f, 0.965f, 0.55f },
+                         ic = { touch_float ? 1 : 0.6f, touch_float ? 1 : 0.58f, touch_float ? 1 : 0.66f, 1 };
+        tv_rect(bx, by, hs, hs, touch_float ? on_bg : row);
+        tv_line(bx - hs, by - hs, bx + hs, by - hs, 1, edge);
+        tv_line(bx + hs, by - hs, bx + hs, by + hs, 1, edge);
+        tv_line(bx + hs, by + hs, bx - hs, by + hs, 1, edge);
+        tv_line(bx - hs, by + hs, bx - hs, by - hs, 1, edge);
+        float rr = hs * 0.46f, w = hs * 0.09f < 1 ? 1 : hs * 0.09f;
+        tv_ring(bx, by, rr, w, ic);
+        tv_disc(bx, by, rr * 0.42f, ic);
+        for (int k = 0; k < 4; k++) {   /* arrow heads just outside the ring */
+            float ux = k == 0 ? 1 : k == 1 ? -1 : 0, uy = k == 2 ? 1 : k == 3 ? -1 : 0, vx = -uy, vy = ux;
+            float a = hs * 0.86f, b = hs * 0.64f, c = hs * 0.14f;
+            tv_tri(bx + ux * a, by + uy * a, bx + ux * b + vx * c, by + uy * b + vy * c, bx + ux * b - vx * c, by + uy * b - vy * c, ic);
+        }
     }
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(r, NULL, tv, tvn, NULL, 0);
@@ -1148,14 +1190,17 @@ static void pad_draw(SDL_Renderer *r) {
     }
     for (int s = 1; s <= 2; s++) {   /* sticks: the base where it is held (else at rest), the knob at the thumb */
         float bx = t_sx[s], by = t_sy[s], kx = bx, ky = by;
+        int held_s = 0;
         for (int i = 0; i < TF_MAX; i++)
             if (tfing[i].on && tfing[i].stick == s) {
+                held_s = 1;
                 bx = tfing[i].x0; by = tfing[i].y0;
                 float dx = tfing[i].x - bx, dy = tfing[i].y - by, m = sqrtf(dx * dx + dy * dy);
                 if (m > t_sr) { dx *= t_sr / m; dy *= t_sr / m; }
                 kx = bx + dx; ky = by + dy;
                 break;
             }
+        if (touch_float && !held_s) continue;   /* under-thumb sticks: nothing at rest */
         tv_disc(bx, by, t_sr, bg);
         tv_ring(bx, by, t_sr, lw, fg);
         tv_disc(kx, ky, t_sr * 0.45f, (kx != bx || ky != by) ? bgp : bg);
@@ -1778,6 +1823,8 @@ static void load_config(void) {
     bind_load();
     touch_mode = ini_int("input", "touch", -1);
     { const char *e = getenv("RUGRATS_TOUCH"); if (e) touch_mode = atoi(e); }
+    touch_float = ini_int("input", "touch_float", 0) != 0;
+    { const char *e = getenv("RUGRATS_TOUCHFLOAT"); if (e) touch_float = atoi(e) != 0; }
 #ifndef __ANDROID__
     if (touch_mode == 1) SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "1");   /* the mouse as a finger (testing) */
 #endif

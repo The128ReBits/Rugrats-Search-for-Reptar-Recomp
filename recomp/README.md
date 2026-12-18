@@ -92,6 +92,9 @@ On-screen controls (`[input] touch`): -1 = on (shown until a controller is used,
 2 = hidden (they work, nothing is drawn; the invisible MENU button stays at the top centre, Back also opens the
 menu), 1 = always shown. The square gamepad button at the top right of the pause menu (three-bar MENU button, or
 Back) cycles Off -> On -> Hidden and saves it: bright = on, dim = hidden, crossed out = off.
+The square stick button at the top left of the same menu (`[input] touch_float`, 0 = off, default) makes the
+sticks follow your thumb: nothing is drawn at rest and each stick appears where the thumb lands (left half = move,
+right half = camera). Off: the sticks are drawn at their rest places. Bright = on, dim = off.
 
 ## Linux
 
