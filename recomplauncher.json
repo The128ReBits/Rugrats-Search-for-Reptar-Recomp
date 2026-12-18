@@ -1,0 +1,1847 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Rugrats: Search for Reptar",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your disc image of Rugrats: Search for Reptar (USA), SLUS-00650: the .bin (or its .cue).",
+      "help": "Only this release works (Redump, single-track .bin). Other regions, CHD, PBP and ISO don't.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "bin",
+            "cue"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "SLUS-00650"
+        ]
+      },
+      "dumps": [
+        {
+          "name": "USA",
+          "size": 608424768,
+          "crc32": "f7bbe7de"
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": [
+      "RugratsLauncher.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--game={input:game}",
+      "--dir={data}/game"
+    ],
+    "label": "Building the game from your disc (a few minutes)",
+    "done": [
+      "{data}/game/Rugrats.exe",
+      "{data}/game/disc/rugrats.bin",
+      "{data}/game/.recomplauncher-build"
+    ],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": [
+      "RugratsLauncher.exe"
+    ],
+    "args": [
+      "--play",
+      "--dir={data}/game"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/game/rugrats.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "video_scale",
+      "label": "Window size",
+      "help": "Window size in windowed mode (multiple of the PS1's 320x240).",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "1x (240 lines)",
+          "set": {
+            "video/scale": "1"
+          }
+        },
+        {
+          "label": "2x (480 lines)",
+          "set": {
+            "video/scale": "2"
+          }
+        },
+        {
+          "label": "3x (720 lines)",
+          "set": {
+            "video/scale": "3"
+          }
+        },
+        {
+          "label": "4x (960 lines)",
+          "set": {
+            "video/scale": "4"
+          }
+        },
+        {
+          "label": "5x (1200 lines)",
+          "set": {
+            "video/scale": "5"
+          }
+        },
+        {
+          "label": "6x (1440 lines)",
+          "set": {
+            "video/scale": "6"
+          }
+        }
+      ],
+      "defaults": {
+        "video/scale": "3"
+      },
+      "when": {
+        "video/fullscreen": "0"
+      }
+    },
+    {
+      "id": "video_fullscreen",
+      "label": "Fullscreen",
+      "help": "Borderless fullscreen. In game: F11 or Alt+Enter.",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/fullscreen": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/fullscreen": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/fullscreen": "0"
+      }
+    },
+    {
+      "id": "video_widescreen",
+      "label": "Widescreen",
+      "help": "16:9 view of the 3D world. Stretch 2D picks how menus, HUD and text are shown.",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/widescreen": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/widescreen": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/widescreen": "1"
+      }
+    },
+    {
+      "id": "video_stretch2d",
+      "label": "Stretch 2D",
+      "help": "On: menus, HUD and text fill the 16:9 screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/stretch2d": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/stretch2d": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/stretch2d": "1"
+      },
+      "when": {
+        "video/widescreen": "1"
+      }
+    },
+    {
+      "id": "video_fps",
+      "label": "Frame rate",
+      "help": "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion.",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "60 fps",
+          "set": {
+            "video/fps": "60"
+          }
+        },
+        {
+          "label": "75 fps",
+          "set": {
+            "video/fps": "75"
+          }
+        },
+        {
+          "label": "100 fps",
+          "set": {
+            "video/fps": "100"
+          }
+        },
+        {
+          "label": "120 fps",
+          "set": {
+            "video/fps": "120"
+          }
+        },
+        {
+          "label": "144 fps",
+          "set": {
+            "video/fps": "144"
+          }
+        },
+        {
+          "label": "150 fps",
+          "set": {
+            "video/fps": "150"
+          }
+        },
+        {
+          "label": "240 fps",
+          "set": {
+            "video/fps": "240"
+          }
+        }
+      ],
+      "defaults": {
+        "video/fps": "60"
+      }
+    },
+    {
+      "id": "video_vsync",
+      "label": "VSync",
+      "help": "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync.",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/vsync": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/vsync": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/vsync": "1"
+      }
+    },
+    {
+      "id": "video_internal",
+      "label": "Internal resolution",
+      "help": "Sharper 3D and 2D. 4x is about 1080p, 6x 1440p, 9x 4K. Cheap on the GPU renderer; CPU renderer: above 4x needs a strong CPU.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "1x (320 x 240)",
+          "set": {
+            "video/internal": "1"
+          }
+        },
+        {
+          "label": "2x (640 x 480)",
+          "set": {
+            "video/internal": "2"
+          }
+        },
+        {
+          "label": "3x (960 x 720)",
+          "set": {
+            "video/internal": "3"
+          }
+        },
+        {
+          "label": "4x (~1080p)",
+          "set": {
+            "video/internal": "4"
+          }
+        },
+        {
+          "label": "5x (1600 x 1200)",
+          "set": {
+            "video/internal": "5"
+          }
+        },
+        {
+          "label": "6x (1440p)",
+          "set": {
+            "video/internal": "6"
+          }
+        },
+        {
+          "label": "7x (2240 x 1680)",
+          "set": {
+            "video/internal": "7"
+          }
+        },
+        {
+          "label": "8x (2560 x 1920)",
+          "set": {
+            "video/internal": "8"
+          }
+        },
+        {
+          "label": "9x (4K)",
+          "set": {
+            "video/internal": "9"
+          }
+        }
+      ],
+      "defaults": {
+        "video/internal": "2"
+      }
+    },
+    {
+      "id": "video_renderer",
+      "label": "Renderer",
+      "help": "GPU: the graphics card draws the picture (fast at any resolution). CPU: drawn on the processor (old path).",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "CPU",
+          "set": {
+            "video/renderer": "0"
+          }
+        },
+        {
+          "label": "GPU (D3D11)",
+          "set": {
+            "video/renderer": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/renderer": "1"
+      },
+      "advanced": true
+    },
+    {
+      "id": "video_fps_counter",
+      "label": "FPS counter",
+      "help": "Shows the frames per second, top-right. In game: F3.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/fps_counter": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/fps_counter": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/fps_counter": "0"
+      },
+      "advanced": true
+    },
+    {
+      "id": "video_smooth",
+      "label": "Filter",
+      "help": "Sharp keeps the original pixels. Smooth blurs them when scaled up.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Sharp",
+          "set": {
+            "video/smooth": "0"
+          }
+        },
+        {
+          "label": "Smooth",
+          "set": {
+            "video/smooth": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/smooth": "0"
+      }
+    },
+    {
+      "id": "video_aa",
+      "label": "Anti-aliasing",
+      "help": "Downsample: internal resolution above the window is averaged down (smooth edges; try 9x). FXAA also smooths edges (slight blur).",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/aa": "0"
+          }
+        },
+        {
+          "label": "Downsample",
+          "set": {
+            "video/aa": "1"
+          }
+        },
+        {
+          "label": "Downsample + FXAA",
+          "set": {
+            "video/aa": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "video/aa": "1"
+      }
+    },
+    {
+      "id": "video_aniso",
+      "label": "Anisotropic filtering",
+      "help": "Far and slanted floors and walls stop shimmering: squeezed textures are averaged. Close-up texels stay sharp. GPU renderer.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/aniso": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "video/aniso": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "video/aniso": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "video/aniso": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "video/aniso": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "video/aniso": "16"
+      }
+    },
+    {
+      "id": "video_msaa",
+      "label": "MSAA",
+      "help": "Smooth polygon edges by multisampling (GPU renderer). Uses a lot of video memory at high internal resolution (4x at 9x: ~2 GB).",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/msaa": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "video/msaa": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "video/msaa": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "video/msaa": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "video/msaa": "1"
+      }
+    },
+    {
+      "id": "video_dither",
+      "label": "Dithering",
+      "help": "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer).",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "video/dither": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "video/dither": "0"
+          }
+        },
+        {
+          "label": "Off + full colour",
+          "set": {
+            "video/dither": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "video/dither": "1"
+      }
+    },
+    {
+      "id": "video_subpixel",
+      "label": "Sub-pixel 3D",
+      "help": "Smooth 3D (no wobble). Near only: far scenery stays on whole pixels, so its seams stay shut. Off: original.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/subpixel": "0"
+          }
+        },
+        {
+          "label": "Near only",
+          "set": {
+            "video/subpixel": "1"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/subpixel": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "video/subpixel": "1"
+      }
+    },
+    {
+      "id": "video_overlap",
+      "label": "Frame overlap",
+      "help": "On: at 2x-4x each frame is shown one frame later so the render threads keep working. More fps, +1 frame lag.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/overlap": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/overlap": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/overlap": "0"
+      },
+      "advanced": true
+    },
+    {
+      "id": "video_perspective",
+      "label": "Perspective textures",
+      "help": "On: textures on walls and floors stay straight. Needs Renderer Fixes. Off: original.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/perspective": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/perspective": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/perspective": "1"
+      }
+    },
+    {
+      "id": "video_render_fixes",
+      "label": "Renderer Fixes",
+      "help": "Objects stay hidden behind nearer walls; doubled faces no longer flicker; a model's solid parts hide its parts behind them; props right at the camera keep their faces up to the screen edge. Off: original.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/render_fixes": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/render_fixes": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/render_fixes": "1"
+      }
+    },
+    {
+      "id": "audio_volume",
+      "label": "Volume",
+      "help": "Master volume.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "0%",
+          "set": {
+            "audio/volume": "0"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "audio/volume": "10"
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "audio/volume": "20"
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "audio/volume": "30"
+          }
+        },
+        {
+          "label": "40%",
+          "set": {
+            "audio/volume": "40"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "audio/volume": "50"
+          }
+        },
+        {
+          "label": "60%",
+          "set": {
+            "audio/volume": "60"
+          }
+        },
+        {
+          "label": "70%",
+          "set": {
+            "audio/volume": "70"
+          }
+        },
+        {
+          "label": "80%",
+          "set": {
+            "audio/volume": "80"
+          }
+        },
+        {
+          "label": "90%",
+          "set": {
+            "audio/volume": "90"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "audio/volume": "100"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/volume": "100"
+      }
+    },
+    {
+      "id": "audio_music",
+      "label": "Music",
+      "help": "Background music.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "0%",
+          "set": {
+            "audio/music": "0"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "audio/music": "10"
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "audio/music": "20"
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "audio/music": "30"
+          }
+        },
+        {
+          "label": "40%",
+          "set": {
+            "audio/music": "40"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "audio/music": "50"
+          }
+        },
+        {
+          "label": "60%",
+          "set": {
+            "audio/music": "60"
+          }
+        },
+        {
+          "label": "70%",
+          "set": {
+            "audio/music": "70"
+          }
+        },
+        {
+          "label": "80%",
+          "set": {
+            "audio/music": "80"
+          }
+        },
+        {
+          "label": "90%",
+          "set": {
+            "audio/music": "90"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "audio/music": "100"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/music": "100"
+      }
+    },
+    {
+      "id": "audio_sfx",
+      "label": "Sound effects",
+      "help": "Effects and ambient sounds.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "0%",
+          "set": {
+            "audio/sfx": "0"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "audio/sfx": "10"
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "audio/sfx": "20"
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "audio/sfx": "30"
+          }
+        },
+        {
+          "label": "40%",
+          "set": {
+            "audio/sfx": "40"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "audio/sfx": "50"
+          }
+        },
+        {
+          "label": "60%",
+          "set": {
+            "audio/sfx": "60"
+          }
+        },
+        {
+          "label": "70%",
+          "set": {
+            "audio/sfx": "70"
+          }
+        },
+        {
+          "label": "80%",
+          "set": {
+            "audio/sfx": "80"
+          }
+        },
+        {
+          "label": "90%",
+          "set": {
+            "audio/sfx": "90"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "audio/sfx": "100"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/sfx": "100"
+      }
+    },
+    {
+      "id": "audio_dialogue",
+      "label": "Dialogue",
+      "help": "Spoken lines in play and in-game cutscenes. Movies follow only the master volume.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "0%",
+          "set": {
+            "audio/dialogue": "0"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "audio/dialogue": "10"
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "audio/dialogue": "20"
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "audio/dialogue": "30"
+          }
+        },
+        {
+          "label": "40%",
+          "set": {
+            "audio/dialogue": "40"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "audio/dialogue": "50"
+          }
+        },
+        {
+          "label": "60%",
+          "set": {
+            "audio/dialogue": "60"
+          }
+        },
+        {
+          "label": "70%",
+          "set": {
+            "audio/dialogue": "70"
+          }
+        },
+        {
+          "label": "80%",
+          "set": {
+            "audio/dialogue": "80"
+          }
+        },
+        {
+          "label": "90%",
+          "set": {
+            "audio/dialogue": "90"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "audio/dialogue": "100"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/dialogue": "100"
+      }
+    },
+    {
+      "id": "audio_chatter",
+      "label": "Chatter Frequency",
+      "help": "How often the babies say random lines while you play. Cutscenes are not affected.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "audio/chatter": "0"
+          }
+        },
+        {
+          "label": "Less often",
+          "set": {
+            "audio/chatter": "1"
+          }
+        },
+        {
+          "label": "Rarely",
+          "set": {
+            "audio/chatter": "2"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "audio/chatter": "3"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/chatter": "0"
+      }
+    },
+    {
+      "id": "audio_voice_restore",
+      "label": "Restored Lines",
+      "help": "On: lines the game recorded but never plays come back: in random chatter (unheard first, then repeating), the deli clerks in the pie gallery, Phil's trike target landing.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "audio/voice_restore": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "audio/voice_restore": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/voice_restore": "1"
+      }
+    },
+    {
+      "id": "audio_voice_hub",
+      "label": "Unused Hub Lines",
+      "help": "On: in the house between levels, Tommy now and then says one of his unused lines (needs Restored Lines On).",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "audio/voice_hub": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "audio/voice_hub": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/voice_hub": "1"
+      },
+      "when": {
+        "audio/voice_restore": "1"
+      }
+    },
+    {
+      "id": "audio_voice_golf",
+      "label": "Golf Reactions",
+      "help": "On: mini golf babies react to hole in one, birdie, bogey and over par, and sometimes while the ball rolls. Off: original.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "audio/voice_golf": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "audio/voice_golf": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/voice_golf": "1"
+      }
+    },
+    {
+      "id": "audio_bar_roar",
+      "label": "Reptar Bar Sound",
+      "help": "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "Chime + roar",
+          "set": {
+            "audio/bar_roar": "1"
+          }
+        },
+        {
+          "label": "Chime only",
+          "set": {
+            "audio/bar_roar": "0"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "audio/bar_roar": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/bar_roar": "1"
+      }
+    },
+    {
+      "id": "audio_note_fade",
+      "label": "Note Fade-out",
+      "help": "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "audio/note_fade": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "audio/note_fade": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/note_fade": "1"
+      }
+    },
+    {
+      "id": "audio_cine_music",
+      "label": "Cutscene Music",
+      "help": "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should. Original: the level music keeps playing under the cutscene's own music.",
+      "group": "Audio",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "audio/cine_music": "0"
+          }
+        },
+        {
+          "label": "Fixed",
+          "set": {
+            "audio/cine_music": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "audio/cine_music": "1"
+      }
+    },
+    {
+      "id": "video_realtime_step",
+      "label": "Real-time game step",
+      "help": "Game time follows real time. Needed for correct speed above 60 fps.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/realtime_step": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/realtime_step": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/realtime_step": "1"
+      },
+      "advanced": true
+    },
+    {
+      "id": "video_overclock",
+      "label": "CPU overclock",
+      "help": "Virtual PS1 CPU speed.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "video/overclock": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "video/overclock": "2"
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "video/overclock": "3"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "video/overclock": "4"
+          }
+        },
+        {
+          "label": "6x",
+          "set": {
+            "video/overclock": "6"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "video/overclock": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "video/overclock": "4"
+      },
+      "advanced": true
+    },
+    {
+      "id": "game_golf_aim",
+      "label": "Golf aim speed",
+      "help": "How fast left/right turns the aim in the golf holes, same at any frame rate. Uncorrected: faster at higher fps.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Uncorrected",
+          "set": {
+            "game/golf_aim": "0"
+          }
+        },
+        {
+          "label": "25%",
+          "set": {
+            "game/golf_aim": "25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "game/golf_aim": "50"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "game/golf_aim": "75"
+          }
+        },
+        {
+          "label": "100% (PS1)",
+          "set": {
+            "game/golf_aim": "100"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "game/golf_aim": "150"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "game/golf_aim": "200"
+          }
+        }
+      ],
+      "defaults": {
+        "game/golf_aim": "100"
+      }
+    },
+    {
+      "id": "game_skip_intro",
+      "label": "Skip intro",
+      "help": "Boot straight to the title: skips the legal screen and logo movies.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/skip_intro": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "game/skip_intro": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/skip_intro": "0"
+      }
+    },
+    {
+      "id": "discord_enabled",
+      "label": "Discord status",
+      "help": "Shows the game and the current level in your Discord profile (Discord desktop app must be running).",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "discord/enabled": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "discord/enabled": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "discord/enabled": "1"
+      }
+    },
+    {
+      "id": "textures_dump",
+      "label": "Dump textures",
+      "help": "For texture pack makers: every texture the game draws is saved once as a PNG named for packs, in textures_dump next to the game (GPU renderer). See MODDING.md.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "textures/dump": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "textures/dump": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "textures/dump": "0"
+      },
+      "advanced": true
+    },
+    {
+      "id": "input_analog_move",
+      "label": "Analog Movement",
+      "help": "On: the left stick moves in any direction, and a light push walks slower. Off: the left stick acts as the d-pad (8 directions, original).",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "input/analog_move": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "input/analog_move": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "input/analog_move": "1"
+      }
+    },
+    {
+      "id": "input_rstick_camera",
+      "label": "Right-stick camera",
+      "help": "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "input/rstick_camera": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "input/rstick_camera": "1"
+          }
+        },
+        {
+          "label": "On, auto-center",
+          "set": {
+            "input/rstick_camera": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "input/rstick_camera": "1"
+      }
+    },
+    {
+      "id": "input_rstick_invert",
+      "label": "Camera up/down",
+      "help": "Normal: stick up looks up. Inverted: stick up looks down.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Normal",
+          "set": {
+            "input/rstick_invert": "0"
+          }
+        },
+        {
+          "label": "Inverted",
+          "set": {
+            "input/rstick_invert": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "input/rstick_invert": "0"
+      },
+      "when": {
+        "input/rstick_camera": "1"
+      }
+    },
+    {
+      "id": "video_view_ext",
+      "label": "Extended View Distance",
+      "help": "Hedge maze and Reptar 2010: how far rooms seen over walls are drawn. Lower = fewer polygons, faster; far parts can then be missing. Off: original.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/view_ext": "0"
+          }
+        },
+        {
+          "label": "Short",
+          "set": {
+            "video/view_ext": "1"
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "video/view_ext": "2"
+          }
+        },
+        {
+          "label": "Full",
+          "set": {
+            "video/view_ext": "3"
+          }
+        }
+      ],
+      "defaults": {
+        "video/view_ext": "2"
+      }
+    },
+    {
+      "id": "video_cut_smooth",
+      "label": "Smooth Cutscenes",
+      "help": "On: in-engine cutscenes run at your frame rate (motion blended between the disc's 18.75 steps per second). Off: original 18.75 fps.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/cut_smooth": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/cut_smooth": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/cut_smooth": "1"
+      }
+    },
+    {
+      "id": "input_first_person",
+      "label": "First Person Camera",
+      "help": "On: the camera sits at the player's eye level; the right stick (J L I K) looks around and turns the player, so a throw goes where you look; a held toy shows in the corner; looking down shows the body. Cutscenes and the game's fixed cameras keep the normal view.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "input/first_person": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "input/first_person": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "input/first_person": "0"
+      }
+    },
+    {
+      "id": "input_fp_limbs",
+      "label": "First Person Limbs",
+      "help": "First Person Camera only. Hidden: looking down shows the torso and diaper, no arms or legs. Shown: the arms and legs are drawn too (the head always stays hidden). Cutscenes always show the whole body.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Hidden",
+          "set": {
+            "input/fp_limbs": "0"
+          }
+        },
+        {
+          "label": "Shown",
+          "set": {
+            "input/fp_limbs": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "input/fp_limbs": "0"
+      },
+      "when": {
+        "input/first_person": "1"
+      }
+    },
+    {
+      "id": "input_rcam_override",
+      "label": "Override Camera",
+      "help": "On: the right-stick camera also works in levels where it is normally off (Touchdown Tommy).",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "input/rcam_override": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "input/rcam_override": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "input/rcam_override": "0"
+      }
+    },
+    {
+      "id": "game_wall_bonk",
+      "label": "Wall Bonk",
+      "help": "On: walking into a wall bonks (sound, short loss of control). Off: you just stop at the wall.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/wall_bonk": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "game/wall_bonk": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/wall_bonk": "1"
+      }
+    },
+    {
+      "id": "game_shot_walk",
+      "label": "Walk After Shooting",
+      "help": "Fixed: after firing while walking, the walk animation goes back to normal speed. Original: it stays double speed.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/shot_walk": "0"
+          }
+        },
+        {
+          "label": "Fixed",
+          "set": {
+            "game/shot_walk": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/shot_walk": "1"
+      }
+    },
+    {
+      "id": "game_circus_jump",
+      "label": "Circus Jump Carryover",
+      "help": "Fixed: the extra-long jump from Circus Angelicus stays in that level. Original: after playing Circus Angelicus, jumps in every other level go much further until the game is restarted.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/circus_jump": "0"
+          }
+        },
+        {
+          "label": "Fixed",
+          "set": {
+            "game/circus_jump": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/circus_jump": "1"
+      }
+    },
+    {
+      "id": "game_light_fixes",
+      "label": "\"Let There Be Light\" Fixes",
+      "help": "Fixed: the power is out in Let There Be Light, so the kitchen ceiling fan stands still and various objects that kept their daytime colours get night colours; hedges shed leaves instead of stray markers; the stair banister is whole as in the house; the garage windows show the night sky. Original: as on the disc.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/light_fixes": "0"
+          }
+        },
+        {
+          "label": "Fixed",
+          "set": {
+            "game/light_fixes": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/light_fixes": "1"
+      }
+    },
+    {
+      "id": "game_cookie_fixes",
+      "label": "Cookie Race Fixes",
+      "help": "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is back and the trash can and rug are where they belong; the cookie bowl and the tray beside it sit on the kitchen table instead of floating above it; the backyard cookie by Spike's doghouse sits on the race path. Applies when Cookie Race loads. Original: as on the disc.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/cookie_fixes": "0"
+          }
+        },
+        {
+          "label": "Fixed",
+          "set": {
+            "game/cookie_fixes": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/cookie_fixes": "1"
+      }
+    },
+    {
+      "id": "game_minor_fixes",
+      "label": "Minor Fixes",
+      "help": "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are going without walking in place; the living-room armchair's front no longer flickers; the stair banister has no gap at its top post and sits on the steps in every level; the bathroom ceiling in the house has no hall-coloured patch; the pulled-out kitchen drawer has a top (the floor no longer shows through it); the backyard flowers sit on the ground in Let There Be Light; the front room has the family portrait from Touchdown Tommy in every house level; the garage has Let There Be Light's garage door opener (ceiling box and door tracks) in Chuckie's Glasses, Egg Hunt and No More Cookies; a toy Tommy throws or sets down lands on the floor instead of sinking partly into it. Original: as on the disc.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/minor_fixes": "0"
+          }
+        },
+        {
+          "label": "Fixed",
+          "set": {
+            "game/minor_fixes": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/minor_fixes": "1"
+      }
+    },
+    {
+      "id": "game_hub_world",
+      "label": "Hub World Enhancements",
+      "help": "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from your disc; the garage has its door opener from Let There Be Light), and the closet behind the front room's door stands open (from Touchdown Tommy), with the golf bag (Ice Cream Mountain) inside and a bedside table in its old corner; the toy chest in Tommy's room takes you to the Training Level (and you come back to it); Grandpa naps in his armchair, DiDi washes up, Stu types at the basement computer, Angelica sits under the backyard tree eating from her box of cookies, Phil and Lil sit in the sandbox scooping sand into the bucket and Chuckie and Susie kick a ball back and forth on the lawn; an alphabet block is back on the living room floor. Applies when the house loads.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/hub_world": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "game/hub_world": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/hub_world": "1"
+      }
+    },
+    {
+      "id": "game_egg_fixes",
+      "label": "Egg Hunt Fixes",
+      "help": "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, and the toys that can be picked up in the house (and the alphabet block) can be picked up too. Applies when Egg Hunt starts. Original: as on the disc.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/egg_fixes": "0"
+          }
+        },
+        {
+          "label": "Fixed",
+          "set": {
+            "game/egg_fixes": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/egg_fixes": "1"
+      }
+    },
+    {
+      "id": "game_egg_angelica",
+      "label": "Angelica in Egg Hunt",
+      "help": "On: Egg Hunt is a contest. Angelica runs around the house and takes eggs too; her count is at the top right. The round ends when all eggs are taken or the time is up, and you win if you have more than she has. Off: original, find all 35.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/egg_angelica": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "game/egg_angelica": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/egg_angelica": "1"
+      }
+    },
+    {
+      "id": "game_golf_fixes",
+      "label": "Minigolf Fixes",
+      "help": "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group cheers); Cross jumps in the golf holes when standing or walking (not while lining up, hitting, or the ball is rolling). Original: as on the disc.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/golf_fixes": "0"
+          }
+        },
+        {
+          "label": "Fixed",
+          "set": {
+            "game/golf_fixes": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/golf_fixes": "1"
+      }
+    },
+    {
+      "id": "game_no_timers",
+      "label": "Disable Stage Timers",
+      "help": "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/no_timers": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "game/no_timers": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/no_timers": "0"
+      }
+    },
+    {
+      "id": "game_final_level",
+      "label": "Final Level Behavior",
+      "help": "Enhanced: after the last puzzle piece you stay in the level; the TV in the house starts Reptar 2010. Default: straight on.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Default",
+          "set": {
+            "game/final_level": "0"
+          }
+        },
+        {
+          "label": "Enhanced",
+          "set": {
+            "game/final_level": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/final_level": "1"
+      }
+    }
+  ],
+  "saves": [
+    "{data}/game/saves"
+  ],
+  "folders": {
+    "game": [
+      {
+        "path": "{data}/game"
+      }
+    ],
+    "mods": [
+      {
+        "path": "{data}/game/mods"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/game"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "open": "mods"
+    }
+  ],
+  "exit_codes": {
+    "2": "The game hasn't been built yet. Press Set Up Again on its page."
+  },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "d3d11": "10_0"
+      }
+    }
+  }
+}
