@@ -31,7 +31,8 @@ SOURCE_EXT = {".c", ".h", ".py", ".lua", ".md", ".txt", ".hlsl", ".java", ".html
 MOD_INI = re.compile(r"recomp/mods/[A-Za-z0-9_.\-]{1,63}/mod\.ini")  # example mods (our own text, MODDING.md)
 MAX_BYTES = 256 * 1024          # most source files are well under 100 KB
 # Hand-written files allowed to be bigger (the content checks below still apply to them).
-SIZE_OK = {"recomp/runtime/hooks.c": 512 * 1024}   # all game hooks in one file, ~270 KB on 2026-11-22
+SIZE_OK = {"recomp/runtime/hooks.c": 512 * 1024,   # all game hooks in one file, ~270 KB on 2026-11-22
+           "recomp/vendor/rcheevos/src/rc_client.c": 320 * 1024}   # rcheevos v12.5.0 (MIT, unmodified), 270 KB
 
 # Things that only appear in game data or in files the build generates.
 GEN_LABEL = re.compile(rb"^L_[0-9a-f]{8}:", re.M)            # labels in build/gen/*.c
@@ -39,7 +40,8 @@ GEN_FUNC = re.compile(rb"^void f_[0-9a-f]{8}\(void\) \{", re.M)  # functions in 
 NUM_ROW = re.compile(rb"^\s*(-?(0x)?[0-9a-fA-F]+[uU]?,\s*){8,}")  # a row of a numeric table
 BLOB = re.compile(rb"[A-Za-z0-9+/=]{200,}")                  # base64 / hex dumps
 # Hardware constant tables we wrote from the psx-spx documentation (allowed by name, with a row limit).
-TABLE_OK = {"recomp/runtime/spu.c": 70, "recomp/runtime/mdec.c": 12}
+TABLE_OK = {"recomp/runtime/spu.c": 70, "recomp/runtime/mdec.c": 12,
+            "recomp/vendor/rcheevos/src/rhash/aes.c": 40}   # the standard AES S-box tables (rcheevos, MIT, unmodified)
 NOREPLY = re.compile(r"[^@\s<>]+@users\.noreply\.github\.com", re.I)   # the only identity e-mail allowed
 EMAIL = re.compile(rb"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 GENERIC_PRIVATE = [rb"[A-Z]:[\\/]+Users[\\/]+[A-Za-z]", rb"/home/[a-z]", rb"AppData[\\/]+Local[\\/]+Temp"]

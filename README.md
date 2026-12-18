@@ -93,6 +93,8 @@ renderer, else the CPU one) and Vulkan on the Linux machine. Not tested on Linux
 
 The code and documentation in this repository are under the [MIT licence](LICENSE). That covers only our own work:
 the game itself (code, data, characters, trademarks) belongs to its owners and is not part of this project.
+Third-party code in `recomp/vendor/` keeps its own licence: [rcheevos](https://github.com/RetroAchievements/rcheevos)
+(MIT, Copyright (c) 2018 RetroAchievements.org, [licence](recomp/vendor/rcheevos/LICENSE.txt)).
 
 ## Credits
 
@@ -101,9 +103,11 @@ the game itself (code, data, characters, trademarks) belongs to its owners and i
 - [PCSX-Redux](https://github.com/grumpycoders/pcsx-redux) was used as a reference to compare behaviour while
   debugging; none of its code is included.
 - flamespeedy: idea for the still ceiling fan in Let There Be Light.
+- [RetroAchievements](https://retroachievements.org/): achievement support uses their
+  [rcheevos](https://github.com/RetroAchievements/rcheevos) library (MIT), included unmodified in `recomp/vendor/`.
 
 ## Disclaimer
 
 Rugrats, Reptar and related titles and characters are trademarks of their respective owners (Nickelodeon).
 *Rugrats: Search for Reptar* was developed by n-Space and published by THQ. This project is not affiliated with, endorsed by or connected to any of
-them. It contains only original code; you must own the game to use it.
+them. It contains only original code (plus the open-source library listed under Licence); you must own the game to use it.

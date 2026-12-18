@@ -357,13 +357,25 @@ def main():
             print("sdlgpu: no DXIL shaders (Windows SDK dxc + dxil.dll not found): Vulkan only")
     skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
     srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c") and f not in skip]
+    # RetroAchievements (runtime/ra.c, casual mode only): rcheevos, RetroAchievements' MIT C library, vendored unmodified
+    # in recomp/vendor/rcheevos (see recomp/vendor/README.md). Windows host only for now (HTTP via WinHTTP); other hosts
+    # build ra.c as empty stubs.
+    rcv = os.path.join(HERE, "vendor", "rcheevos")
+    use_ra = a.host == "win32" and not android and not linux and os.path.isfile(os.path.join(rcv, "include", "rc_client.h"))
+    if use_ra:
+        common += ["-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-I", os.path.join(rcv, "include")]
+        for sub in ("src", os.path.join("src", "rapi"), os.path.join("src", "rcheevos"), os.path.join("src", "rhash")):
+            d = os.path.join(rcv, sub)
+            srcs += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".c")
+                     and f not in ("rc_libretro.c", "rc_client_raintegration.c")]
+        print("retroachievements: rcheevos found, compiled in")
     sdl = ""
     if a.host == "sdl" and not linux:   # linux: SDL3 headers + library come from the sysroot
         sdl = os.path.abspath(a.sdl) if a.sdl else find_sdl()
         common += ["-I", os.path.join(sdl, "include")]
 
     def compile_one(src):
-        o = os.path.join(obj, os.path.basename(src) + ".o")
+        o = os.path.join(obj, ("rcv_" if os.sep + "rcheevos" + os.sep in src else "") + os.path.basename(src) + ".o")
         flags = list(common)
         if os.path.basename(src).startswith("recomp_") and not a.debug:
             flags = [f for f in flags if f != "-O2"] + ["-O1"]  # huge generated functions: keep compile time sane
@@ -388,6 +400,8 @@ def main():
         win += ["-ld3d11", "-ldxgi", "-ldxguid", "-lwindowscodecs", "-lole32"]
     if a.host == "win32":
         win += ["-lhid", "-lsetupapi"]   # pad_dualsense.c
+    if use_ra:
+        win += ["-lwinhttp", "-l:libwinpthread.a"]   # ra.c (rcheevos calls clock_gettime: static winpthread, no extra DLL)
     if a.plat == "posix" and a.no_d3d11:
         win = []   # the closest to a Linux build: only SDL3, the C runtime and pthreads (+ kernel32 for discord.c)
     if android:   # a shared library for SDL's Java activity (SDL_main); the C runtime and libm come with the NDK

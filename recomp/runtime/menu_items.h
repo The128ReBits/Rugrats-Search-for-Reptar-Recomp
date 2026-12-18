@@ -52,6 +52,11 @@ static void show_golf(int v, char *out, int n) {
     else snprintf(out, n, "%d%%", v);
 }
 static const int v_bool[] = { 0, 1 };
+#ifdef RA_ENABLED   /* ra.c: Windows builds with rcheevos */
+void ra_apply(void);
+void ra_status(char *out, int n);
+static void show_ra(int v, char *out, int n) { (void)v; ra_status(out, n); }
+#endif
 #ifdef MENU_WS_FILL
 static const int v_ws[] = { 0, 1, 2 };
 static const char *const ws_names[] = { "Off", "16:9", "Fill screen" };
@@ -253,6 +258,11 @@ static MenuItem menu_items[] = {
 #ifndef MENU_NO_DISCORD
     { "Discord status", MI_CHOICE, &opt.discord, v_bool, 2, off_on, NULL, NULL, "discord", "enabled", NULL,
       "Shows the game and the current level in your Discord profile (Discord desktop app must be running).", T_GAME },
+#endif
+#ifdef RA_ENABLED
+    { "RetroAchievements", MI_CHOICE, &opt.ra, v_bool, 2, NULL, NULL, show_ra, "retroachievements", "enabled", ra_apply,
+      "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out with the "
+      "launcher: Settings > Game/Input > RetroAchievements.", T_GAME },
 #endif
     { "Save slot", MI_CHOICE, &state_slot, v_slot, 4, NULL, NULL, show_slot, "game", "slot", NULL,
       "Slot for quick save / quick load. Keyboard: F6 next slot.", T_GAME },

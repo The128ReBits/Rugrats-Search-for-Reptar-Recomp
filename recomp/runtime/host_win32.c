@@ -1159,6 +1159,7 @@ static void show(void) {
     int cw = rc.right, ch = rc.bottom;
     if (cw <= 0 || ch <= 0) return;
     fps_count();
+    { void ra_idle(void); ra_idle(); }   /* ra.c: network replies while paused */
     {   /* debug: RUGRATS_FLIPLOG=1 logs each present (real ms, display flips so far, vblank) */
         static int fl = -1;
         if (fl < 0) fl = getenv("RUGRATS_FLIPLOG") != NULL;
@@ -2643,6 +2644,7 @@ int main(int argc, char **argv) {
     { void mods_tex_init(int); mods_tex_init(opt.tex_dump); }   /* texture packs (texpack.c) */
     bios_init();
     { void discord_start(void); discord_start(); }
+    { void ra_start(const char *); ra_start(ini_path); }   /* ra.c: RetroAchievements (casual), off unless enabled */
     rt_boot();
     return 0;
 }

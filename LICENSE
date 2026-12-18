@@ -20,7 +20,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-This licence covers only the source code and documentation in this repository.
+This licence covers only the source code and documentation in this repository,
+except third-party code under recomp/vendor/, which keeps its own licence and
+copyright (listed in recomp/vendor/README.md; currently rcheevos, MIT licence,
+Copyright (c) 2018 RetroAchievements.org, see recomp/vendor/rcheevos/LICENSE.txt).
 It grants no rights to Rugrats: Search for Reptar, its code, data, characters or
 trademarks, which belong to their respective owners. You need your own copy of
 the game disc to build and play.

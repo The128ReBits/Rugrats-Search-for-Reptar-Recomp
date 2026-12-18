@@ -5,6 +5,7 @@ Install without the window:                   python -I recomp/launcher.py --ins
 Desktop shortcut / uninstall:                 python -I recomp/launcher.py --shortcut | --uninstall [--purge]
 Check the settings table against the game:    python -I recomp/launcher.py --check
 Mods:                                         --list-mods | --add-mod <zip|folder> [--replace] | --validate-mod <folder>
+RetroAchievements (casual):                   --ra-login <user> (asks for the password) | --ra-logout | --ra-status
 Double-click start:                           Launcher.bat in the repo root
 
 Install = check the SHA1 of YOUR disc image, build Rugrats.exe from it (recomp/build.py) and put it in the
@@ -21,6 +22,9 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "tools"))
@@ -81,6 +85,72 @@ def ini_has(path, sec, key):
 def ini_set(path, sec, key, value):
     if not _k32.WritePrivateProfileStringW(sec, key, str(value), path):
         raise OSError(f"could not write {path}")
+
+
+def ini_del(path, sec, key):
+    """removes key from [sec] (no error if it is not there)"""
+    _k32.WritePrivateProfileStringW(sec, key, None, path)
+
+
+# ---- RetroAchievements login (casual mode only; the game: runtime/ra.c) ---------------------------------------------
+# The launcher logs in once and writes [retroachievements] user + token to rugrats.ini. The password is sent to
+# RetroAchievements only, over HTTPS, and never stored. RUGRATS_RA_HOST (tests) points it at a local mock server.
+RA_SEC = "retroachievements"
+
+
+def ra_host():
+    return os.environ.get("RUGRATS_RA_HOST", "https://retroachievements.org").rstrip("/")
+
+
+def ra_user_agent():
+    try:
+        v = sys.getwindowsversion()
+        osv = f"Windows NT {v.major}.{v.minor}.{v.build}"
+    except AttributeError:
+        osv = sys.platform
+    return f"RugratsRecomp/1.0 ({osv}; launcher)"
+
+
+def ra_login(user, password, timeout=20):
+    """-> (user name as RetroAchievements spells it, token). Raises RuntimeError with a message for the user."""
+    data = urllib.parse.urlencode({"r": "login2", "u": user, "p": password}).encode()
+    req = urllib.request.Request(ra_host() + "/dorequest.php", data=data, headers={
+        "User-Agent": ra_user_agent(), "Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read()
+    except urllib.error.HTTPError as e:   # a refused login comes back as 401 with a JSON reason
+        body = e.read()
+    except (urllib.error.URLError, OSError) as e:
+        raise RuntimeError(f"Could not reach RetroAchievements: {getattr(e, 'reason', e)}")
+    try:
+        j = json.loads(body)
+    except ValueError:
+        raise RuntimeError("RetroAchievements sent an unexpected reply. Try again later.")
+    if not j.get("Success") or not j.get("Token"):
+        raise RuntimeError(j.get("Error") or "Login failed.")
+    return j.get("User") or user, j["Token"]
+
+
+def ra_save_login(ini, user, token):
+    ini_set(ini, RA_SEC, "user", user)
+    ini_set(ini, RA_SEC, "token", token)
+    ini_del(ini, RA_SEC, "password")
+    ini_set(ini, RA_SEC, "enabled", 1)
+
+
+def ra_logout(ini):
+    ini_del(ini, RA_SEC, "token")
+    ini_del(ini, RA_SEC, "password")
+    ini_set(ini, RA_SEC, "enabled", 0)
+
+
+def ra_state(ini):
+    """-> (user or "", logged in, enabled)"""
+    if not ini or not os.path.exists(ini):
+        return "", False, False
+    user = ini_str(ini, RA_SEC, "user")
+    return user, bool(user and ini_str(ini, RA_SEC, "token")), ini_int(ini, RA_SEC, "enabled", 0) != 0
 
 
 INI_TEMPLATE = """[game]
@@ -1349,6 +1419,123 @@ def gui():
     bind_hint = "Choose the keyboard key and controller button for each PS1 button."
     bind_btn.bind("<Enter>", lambda e: hint.config(text=bind_hint))
     bind_btn.bind("<FocusIn>", lambda e: hint.config(text=bind_hint))
+    def ra_dialog():
+        ini = ini_file()
+        if not ini:
+            messagebox.showinfo(APP, "Install the game first.")
+            return
+        dlg = tk.Toplevel(root)
+        dlg.title("RetroAchievements")
+        dlg.configure(bg=C["bg"])
+        dlg.transient(root)
+        dlg.resizable(False, False)
+        ttk.Label(dlg, wraplength=500, justify="left", style="Muted.TLabel", text=(
+            "Earn the RetroAchievements set for Rugrats: Search for Reptar while you play. RetroAchievements allows "
+            "PC ports like this one in casual (softcore) mode only, so unlocks count as casual. You need a free "
+            "account from retroachievements.org.\n\nYour password is sent only to RetroAchievements and is not "
+            "saved: the game keeps a login token in rugrats.ini.")).grid(row=0, column=0, columnspan=2, sticky="w",
+                                                                         padx=16, pady=(14, 8))
+        state_lbl = ttk.Label(dlg, style="Section.TLabel", text="")
+        state_lbl.grid(row=1, column=0, columnspan=2, sticky="w", padx=16, pady=(4, 6))
+        user_var, pass_var = tk.StringVar(), tk.StringVar()
+        on_var = tk.IntVar()
+        ttk.Label(dlg, text="User name").grid(row=2, column=0, sticky="w", padx=16, pady=3)
+        user_ent = ttk.Entry(dlg, textvariable=user_var, width=30)
+        user_ent.grid(row=2, column=1, sticky="w", padx=16, pady=3)
+        ttk.Label(dlg, text="Password").grid(row=3, column=0, sticky="w", padx=16, pady=3)
+        pass_ent = ttk.Entry(dlg, textvariable=pass_var, width=30, show="\u2022")
+        pass_ent.grid(row=3, column=1, sticky="w", padx=16, pady=3)
+        on_chk = ttk.Checkbutton(dlg, text="Earn achievements while playing", variable=on_var)
+        on_chk.grid(row=4, column=0, columnspan=2, sticky="w", padx=16, pady=(8, 2))
+        msg = ttk.Label(dlg, style="Ok.TLabel", text="", wraplength=500, justify="left")
+        msg.grid(row=5, column=0, columnspan=2, sticky="w", padx=16, pady=(6, 0))
+        bar = ttk.Frame(dlg)
+        bar.grid(row=6, column=0, columnspan=2, sticky="ew", padx=12, pady=12)
+        login_btn = ttk.Button(bar, text="Log in", style="Go.TButton")
+        logout_btn = ttk.Button(bar, text="Log out")
+        working = {"on": False}
+
+        def show():
+            user, logged, enabled = ra_state(ini)
+            state_lbl.config(text=f"Logged in as {user}" if logged else "Not logged in")
+            if user and not user_var.get():
+                user_var.set(user)
+            on_var.set(1 if enabled and logged else 0)
+            on_chk.config(state="normal" if logged else "disabled")
+            logout_btn.config(state="normal" if logged else "disabled")
+            login_btn.config(state="disabled" if working["on"] else "normal")
+
+        def toggle():
+            try:
+                ini_set(ini, RA_SEC, "enabled", on_var.get())
+            except OSError as e:
+                messagebox.showerror(APP, str(e), parent=dlg)
+            msg.config(text="Achievements on." if on_var.get() else "Achievements off (you stay logged in).")
+
+        def finish(res):
+            working["on"] = False
+            if isinstance(res, Exception):
+                msg.config(text=str(res))
+            else:
+                try:
+                    ra_save_login(ini, *res)
+                except OSError as e:
+                    msg.config(text=str(e))
+                else:
+                    msg.config(text=f"Logged in as {res[0]}. Achievements are on; the game connects when it starts.")
+            if dlg.winfo_exists():
+                show()
+
+        def do_login(e=None):
+            u, pw = user_var.get().strip(), pass_var.get()
+            if working["on"]:
+                return
+            if not u or not pw:
+                msg.config(text="Enter your RetroAchievements user name and password.")
+                return
+            working["on"] = True
+            pass_var.set("")
+            msg.config(text="Logging in...")
+            show()
+
+            def work():
+                try:
+                    res = ra_login(u, pw)
+                except RuntimeError as ex:
+                    res = ex
+                root.after(0, lambda: finish(res))
+            threading.Thread(target=work, daemon=True).start()
+
+        def do_logout():
+            try:
+                ra_logout(ini)
+            except OSError as e:
+                messagebox.showerror(APP, str(e), parent=dlg)
+                return
+            msg.config(text="Logged out. The login token was removed from rugrats.ini.")
+            show()
+
+        on_chk.config(command=toggle)
+        login_btn.config(command=do_login)
+        logout_btn.config(command=do_logout)
+        pass_ent.bind("<Return>", do_login)
+        ttk.Button(bar, text="Close", command=dlg.destroy).pack(side="right", padx=4)
+        login_btn.pack(side="right", padx=4)
+        logout_btn.pack(side="left", padx=4)
+        show()
+        (pass_ent if user_var.get() else user_ent).focus_set()
+        dlg.grab_set()
+        t = os.environ.get("RUGRATS_LAUNCHER_RA_TEST")   # testing: "<user>:<password>" fills the form and logs in
+        if t and ":" in t:
+            user_var.set(t.split(":", 1)[0])
+            pass_var.set(t.split(":", 1)[1])
+            dlg.after(300, do_login)
+
+    ra_btn = ttk.Button(bind_page, text="RetroAchievements...", command=ra_dialog)
+    ra_btn.grid(row=bind_page.grid_size()[1], column=0, columnspan=2, sticky="w", padx=(18, 12), pady=(6, 4))
+    ra_hint = "Log in to RetroAchievements to earn achievements while you play (casual mode)."
+    ra_btn.bind("<Enter>", lambda e: hint.config(text=ra_hint))
+    ra_btn.bind("<FocusIn>", lambda e: hint.config(text=ra_hint))
     text_rows = []  # (row, StringVar)
     for row in TEXT_SETTINGS:
         page = pages[row[0]]
@@ -1699,6 +1886,8 @@ def gui():
         root.after(80, pump)
 
     refresh()
+    if os.environ.get("RUGRATS_LAUNCHER_RA_TEST") is not None:   # testing: open the RetroAchievements dialog
+        root.after(600, ra_dialog)
     tab = os.environ.get("RUGRATS_LAUNCHER_TAB")  # testing: open on a given tab (0 play, 1 settings, 2 mods, "1,3" = settings page 3)
     if tab:
         nb.select(int(tab.split(",")[0]))
@@ -1725,6 +1914,9 @@ def main():
     ap.add_argument("--list-mods", action="store_true", help="list the installed mods in load order")
     ap.add_argument("--add-mod", metavar="ZIP_OR_DIR", help="install a mod (add --replace to overwrite)")
     ap.add_argument("--replace", action="store_true")
+    ap.add_argument("--ra-login", metavar="USER", help="log in to RetroAchievements (asks for the password)")
+    ap.add_argument("--ra-logout", action="store_true", help="remove the RetroAchievements login token")
+    ap.add_argument("--ra-status", action="store_true", help="show the RetroAchievements login")
     a = ap.parse_args()
     if a.check:
         sys.exit(0 if check_table() else 1)
@@ -1748,6 +1940,25 @@ def main():
             print(f"{'ON ' if m['on'] else 'off'} {m['id']:24} {m['version']:8} {mod_summary(m)}")
         for w in mod_conflicts(mods):
             print("warning:", w)
+        return
+    if a.ra_login or a.ra_logout or a.ra_status:
+        d = a.dir or installed_dir()
+        ini = os.path.join(d, "rugrats.ini") if d else ""
+        if not ini or not os.path.exists(ini):
+            sys.exit("no installed game found")
+        if a.ra_login:
+            import getpass
+            pw = os.environ.get("RUGRATS_RA_PASSWORD") or getpass.getpass("RetroAchievements password: ")   # env: tests
+            try:
+                user, token = ra_login(a.ra_login, pw)
+            except RuntimeError as e:
+                sys.exit(f"login failed: {e}")
+            ra_save_login(ini, user, token)
+        elif a.ra_logout:
+            ra_logout(ini)
+        user, logged, enabled = ra_state(ini)
+        print(f"RetroAchievements: {'logged in as ' + user if logged else 'not logged in'}, "
+              f"achievements {'on' if enabled else 'off'}")
         return
     if a.uninstall or a.shortcut:
         d = a.dir or installed_dir()

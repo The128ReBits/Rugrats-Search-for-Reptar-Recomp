@@ -234,6 +234,7 @@ typedef struct {
     int tex_dump;        /* 1 = texture dump mode (texpack.c: textures_dump\ next to the exe; [textures] dump) */
     int skip_intro;      /* 1 = boot straight to the title: no legal screen, no THQ / Nickelodeon / n-Space movies */
     int discord;         /* 1 = Discord Rich Presence on (discord.c; needs discord_id) */
+    int ra;              /* 1 = RetroAchievements on, casual only (ra.c; ini [retroachievements] enabled, default 0) */
     char discord_id[32]; /* Discord application ID ([discord] client_id) */
     char discord_image[64]; /* optional art asset key of that application ([discord] image) */
     char disc[1024];

@@ -227,6 +227,7 @@ void config_load(void) {
     opt.skip_intro = ini_int("game", "skip_intro", 0) != 0;
     opt.tex_dump = ini_int("textures", "dump", 0) != 0;
     opt.discord = ini_int("discord", "enabled", 1) != 0;
+    opt.ra = ini_int("retroachievements", "enabled", 0) != 0;
     ini_str("discord", "client_id", "", opt.discord_id, sizeof opt.discord_id);
     ini_str("discord", "image", "", opt.discord_image, sizeof opt.discord_image);
     ini_str("game", "disc", "", opt.disc, sizeof opt.disc);

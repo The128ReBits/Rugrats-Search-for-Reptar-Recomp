@@ -1715,6 +1715,55 @@ F1 -> Game -> **Discord status** turns it on/off (Off clears the status at once;
 Debug: `RUGRATS_DISCORD_ID=<id>` overrides the ini; the log shows `discord: ...` lines (connected, status, errors such
 as "Invalid Client ID").
 
+## RetroAchievements (casual mode)
+
+The game can earn the existing [RetroAchievements](https://retroachievements.org/game/826) set for Rugrats: Search for
+Reptar. RetroAchievements allows recompilations in **casual (softcore) mode only**, so that is all this port does:
+hardcore is switched off, and `runtime/ra.c` refuses to send any request that asks for hardcore (or a leaderboard
+entry, which RA ranks in hardcore only). Windows build only for now; off unless you turn it on.
+
+Build: nothing to install. rcheevos (RetroAchievements' own C library, MIT licence) comes with this repo, unmodified,
+in `recomp/vendor/rcheevos` (version and update steps in `recomp/vendor/README.md`); `build.py` compiles it in (it
+prints `retroachievements: rcheevos found`). The exe still needs only Windows' own DLLs (WinHTTP for the network).
+
+Log in with the launcher: **Settings > Game/Input > RetroAchievements...** Enter your RetroAchievements user name
+and password and press **Log in**. The password goes only to RetroAchievements (HTTPS) and is never saved: the
+launcher writes your user name and a login token to `rugrats.ini` and turns achievements on. The same dialog has
+**Log out** (removes the token) and **Earn achievements while playing** (on / off, you stay logged in).
+Without the window: `python -I recomp/launcher.py --ra-login <user>` (asks for the password), `--ra-logout`,
+`--ra-status`.
+
+In game: **F1 > Game/Input > RetroAchievements** shows the state (`Off`, `On - logging in...`, `On - <name>, 3/24`
+= unlocked / total, `On - not logged in`, `On - login failed`, `On - offline`, `On - disc not known`) and turns it
+on or off right away (Off: achievements are not checked; the login stays).
+
+The ini keys, if you prefer to edit them:
+```ini
+[retroachievements]
+enabled=1
+user=YourRAName
+token=...        ; written by the launcher
+; password=...   ; also accepted once: the game logs in, writes token= and erases the password
+```
+
+How it works:
+- The game is identified by RA's own hash of your disc (`00b93b848effbecf9c519ffec3bdf0e3` for the USA disc this
+  port builds from = RA game 826).
+- RA reads the PS1's main RAM (0x000000-0x1FFFFF) and scratchpad (0x200000-0x2003FF), the same bytes the game uses.
+- Achievements are checked once per 60 Hz vblank, whatever the frame rate, so timed conditions keep PS1 timing.
+- Network calls run on a background thread; the game never waits on them. Offline unlocks are retried while the game
+  runs (not after you quit).
+- Save states keep achievement progress; a state made without it resets the progress.
+- Messages ("Achievement unlocked: ...", login errors) show at the top like quick-save messages; the log has
+  `ra:` and `rcheevos:` lines.
+
+Note: some enhancements change what the game does (Angelica in Egg Hunt, backyard friends, cut levels, mods with RAM
+codes). Achievements were made for the original game, so with those on some may unlock differently or not at all.
+
+Debug: `RUGRATS_RA=0/1` overrides `enabled`; `RUGRATS_RA_HOST=http://127.0.0.1:8765` sends every request (game and
+launcher) to a local test server instead of RetroAchievements; launcher tests: `RUGRATS_LAUNCHER_RA_TEST=<user>:<pw>`
+opens the dialog and logs in, `RUGRATS_RA_PASSWORD` answers `--ra-login`.
+
 ## Mods
 
 Cheats, RAM patches (GameShark codes too), replaced game files (whole files or BPS patches) and texture packs

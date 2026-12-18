@@ -169,6 +169,7 @@ static void all_devices(StateIO *s) {
     mdec_state(s);
     hooks_state(s);
     { void tex_state(StateIO *); tex_state(s); }    /* texpack.c: VRAM regions (checked against VRAM) */
+    { void ra_state(StateIO *); ra_state(s); }       /* ra.c: achievement progress */
     { void mods_state(StateIO *); mods_state(s); }   /* last: may add a warning to state_msg */
     host_state(s);    /* tests only: scripted-input clock */
 }

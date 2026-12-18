@@ -136,6 +136,7 @@ static void vblank(void) {
     irq_raise(IRQ_VBLANK);
     bios_vblank();
     hooks_vblank();
+    { void ra_vblank(void); ra_vblank(); }   /* ra.c: achievements, once per 60 Hz vblank */
 }
 
 /* Presentation runs on its own clock (opt.fps per second) so the game can be shown faster than
