@@ -31,6 +31,10 @@ void sched_update(void);
 extern FILE *rt_log;
 void rt_logf(const char *fmt, ...);
 void rt_fatal(const char *fmt, ...);
+/* rt_fatal with its own exit code: RT_EXIT_* below are the ones a launcher explains (recomplauncher.json exit_codes) */
+void rt_fatal_code(int code, const char *fmt, ...);
+#define RT_EXIT_NO_DISC 10     /* no disc image set ([game] disc in rugrats.ini) */
+#define RT_EXIT_DISC_OPEN 11   /* the disc image set there can't be opened */
 
 /* devices */
 void gpu_init(void);

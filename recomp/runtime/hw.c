@@ -20,16 +20,25 @@ void rt_logf(const char *fmt, ...) {
     fflush(rt_log);
 }
 
-void rt_fatal(const char *fmt, ...) {
+static void fatal_v(int code, const char *fmt, va_list ap) {
     char buf[1024];
-    va_list ap;
-    va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
     rt_logf("FATAL: %s\n", buf);
     rt_logf("regs: pc? ra=%08x sp=%08x a0=%08x a1=%08x v0=%08x\n", cpu.r[31], cpu.r[29], cpu.r[4], cpu.r[5], cpu.r[2]);
     fprintf(stderr, "FATAL: %s\n", buf);
-    exit(1);
+    exit(code);
+}
+
+void rt_fatal(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fatal_v(1, fmt, ap);
+}
+
+void rt_fatal_code(int code, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fatal_v(code, fmt, ap);
 }
 
 /* ---- scheduler ------------------------------------------------------ */

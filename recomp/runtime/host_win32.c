@@ -2075,7 +2075,7 @@ static void menu_save(void) {
         const MenuItem *it = &menu_items[i];
         if (!it->key) continue;
         char buf[16];
-        snprintf(buf, sizeof buf, "%d", *it->val);
+        snprintf(buf, sizeof buf, "%d", it->val == &want_fs && fs_ini >= 0 && *it->val ? fs_ini : *it->val);
         WritePrivateProfileStringA(it->sec, it->key, buf, ini_path);
     }
 }
@@ -2764,10 +2764,9 @@ static void smp_start(const char *dir) {
 }
 
 int main(int argc, char **argv) {
-    char dir[1024], logp[1100];
+    char dir[1024];
     exe_dir(dir, sizeof dir);
-    snprintf(logp, sizeof logp, "%s\\rugrats.log", dir);
-    rt_log = fopen(logp, "w");
+    rt_log = log_open(dir, "\\");
     smp_start(dir);
     load_config();
     mods_init(dir, ini_path);
@@ -2790,8 +2789,9 @@ int main(int argc, char **argv) {
     }
     if (argc > 1) snprintf(opt.disc, sizeof opt.disc, "%s", argv[1]);
     if (!opt.disc[0]) {
-        MessageBoxA(NULL, "Set disc= in rugrats.ini to your Rugrats (USA) .bin file.", "Rugrats", MB_ICONERROR);
-        return 1;
+        if (!getenv("RECOMPLAUNCHER"))   /* RecompLauncher shows its own message for the exit code */
+            MessageBoxA(NULL, "Set disc= in rugrats.ini to your Rugrats (USA) .bin file.", "Rugrats", MB_ICONERROR);
+        return RT_EXIT_NO_DISC;
     }
     host_init();
     gpu_init();

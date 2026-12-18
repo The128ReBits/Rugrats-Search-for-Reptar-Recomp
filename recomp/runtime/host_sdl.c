@@ -2184,9 +2184,7 @@ int main(int argc, char **argv) {
     size_t bl = strlen(base_dir);
     if (bl > 1 && (base_dir[bl - 1] == '/' || base_dir[bl - 1] == '\\')) base_dir[bl - 1] = 0;
     plat_set_app_dir(base_dir);   /* texture dump folder etc. (Android has no exe folder) */
-    char logp[1100];
-    snprintf(logp, sizeof logp, "%s" SEP "rugrats.log", base_dir);
-    rt_log = fopen(logp, "w");
+    rt_log = log_open(base_dir, SEP);
     load_config();
     mods_init(base_dir, ini_path);
     config_env();
@@ -2216,7 +2214,7 @@ int main(int argc, char **argv) {
 #else
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", "Set disc= in rugrats.ini to your Rugrats (USA) .bin file.", NULL);
 #endif
-        return 1;
+        return RT_EXIT_NO_DISC;
     }
     host_init();
     gpu_init();

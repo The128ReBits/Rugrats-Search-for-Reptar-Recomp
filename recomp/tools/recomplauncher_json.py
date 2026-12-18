@@ -92,7 +92,11 @@ def manifest():
         "saves": [GAME + "/saves"],
         "folders": {"game": [{"path": GAME}], "mods": [{"path": GAME + "/mods"}], "logs": [{"path": GAME}]},
         "actions": [{"id": "mods", "label": "Open Mods Folder", "open": "mods"}],
-        "exit_codes": {"2": "The game hasn't been built yet. Press Set Up Again on its page."},
+        # 2: launcher.py play(); 10 / 11: RT_EXIT_* in runtime/hw.h
+        "exit_codes": {"2": "The game hasn't been built yet. Press Set Up Again on its page.",
+                       "10": "The game doesn't know where your disc image is. Press Set Up Again on its page.",
+                       "11": "The game couldn't open its copy of your disc image. Press Set Up Again on its page "
+                             "and pick your .bin again."},
         "system": {"windows": {"version": "10", "graphics": {"d3d11": "10_0"}}},
     }
 

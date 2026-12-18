@@ -2,6 +2,7 @@
    RUGRATS_* option overrides, and the 15/24-bit -> 32-bit frame conversion. No OS calls in here. */
 #pragma once
 #include <stddef.h>
+#include <stdio.h>
 #include <stdint.h>
 
 /* rugrats.ini, read once by ini_open (the file is not kept open). Same rules as Windows' GetPrivateProfile*:
@@ -19,8 +20,14 @@ int ini_set(const char *path, const char *sec, const char *key, const char *val)
 
 /* every opt.* field rugrats.ini sets (ini_open first); the host reads its own keys (bindings, slot, fps counter) */
 void config_load(void);
-/* RUGRATS_* environment overrides of opt.* (debug and tests) */
+/* RUGRATS_* environment overrides of opt.* (debug and tests), and RECOMPLAUNCHER_MODE=bigpicture (RecompLauncher's
+   controller mode): fullscreen for this run. fs_ini is then 0 (the ini's value, which a menu that saves every row
+   writes back instead of the forced 1); -1 when nothing was forced. */
 void config_env(void);
+extern int fs_ini;
+
+/* opens <dir><sep>rugrats.log for writing; the last two runs' logs are kept as rugrats.1.log and rugrats.2.log */
+FILE *log_open(const char *dir, const char *sep);
 
 /* the PS1 display area as 0x00RRGGBB into *fb (grown as needed): internal resolution for 15-bit frames, native for
    24-bit movie frames, a native-size black frame when the display is off */

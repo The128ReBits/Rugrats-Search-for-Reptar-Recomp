@@ -218,7 +218,7 @@ void cd_init(const char *path) {
     c.vol_ll = c.vol_rr = 0x80;
     c.ie = 0x1F; /* the BIOS leaves all CD interrupts enabled after boot */
     disc = fopen(path, "rb");
-    if (!disc) rt_fatal("cannot open disc image %s", path);
+    if (!disc) rt_fatal_code(RT_EXIT_DISC_OPEN, "cannot open disc image %s", path);
     fseek(disc, 0, SEEK_END);
     disc_sectors = (uint32_t)(ftell(disc) / 2352);
     rt_logf("disc: %s, %u sectors\n", path, disc_sectors);

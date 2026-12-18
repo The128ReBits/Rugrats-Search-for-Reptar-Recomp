@@ -920,7 +920,7 @@ def uninstall(d, purge=False, log=print):
     """Remove what install() and the game put in d. purge=False keeps rugrats.ini and saves/ (a reinstall into the
     same folder picks them up). Only known names are deleted; anything else in the folder is left alone."""
     d = os.path.abspath(d)
-    files = ["Rugrats.exe", "rugrats.log", os.path.join("disc", "rugrats.bin")] + (["rugrats.ini"] if purge else [])
+    files = ["Rugrats.exe", "rugrats.log", "rugrats.1.log", "rugrats.2.log", os.path.join("disc", "rugrats.bin")] + (["rugrats.ini"] if purge else [])
     trees = ["_build"] + (["saves"] if purge else [])
     for name in files:
         p = os.path.join(d, name)

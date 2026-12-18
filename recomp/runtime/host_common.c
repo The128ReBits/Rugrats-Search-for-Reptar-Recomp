@@ -264,8 +264,25 @@ void config_load(void) {
     if (opt.scale < 1) opt.scale = 1;
 }
 
+int fs_ini = -1;
+
+FILE *log_open(const char *dir, const char *sep) {
+    char p[3][1100];
+    for (int i = 0; i < 3; i++)
+        snprintf(p[i], sizeof p[i], i ? "%s%srugrats.%d.log" : "%s%srugrats.log", dir, sep, i);
+    remove(p[2]);
+    rename(p[1], p[2]);
+    rename(p[0], p[1]);
+    return fopen(p[0], "w");
+}
+
 void config_env(void) {
     const char *e;
+    if ((e = getenv("RECOMPLAUNCHER_MODE")) && !strcmp(e, "bigpicture") && !opt.fullscreen) {
+        fs_ini = 0;
+        opt.fullscreen = 1;
+        rt_logf("fullscreen: RecompLauncher Big Picture mode (the ini keeps fullscreen=0)\n");
+    }
     if ((e = getenv("RUGRATS_FPS"))) opt.fps = atoi(e);
     if ((e = getenv("RUGRATS_OC"))) opt.overclock = atoi(e);
     if ((e = getenv("RUGRATS_STEP"))) opt.fixed_timestep = atoi(e);
