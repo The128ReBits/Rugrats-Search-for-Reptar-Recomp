@@ -2352,6 +2352,108 @@ static int fp_vm_hidden(uint32_t o) {
     return !vm_draw && vm_obj && o == vm_obj && fp_run && mem_r32(RCAM_PLAYER + 0x1f0) == o;
 }
 /* after the player's draw: the corner pose */
+/* Flashlight beam from the corner flashlight (Let There Be Light, user 2026-12-18: in first person the light should
+   come from the end of the flashlight you hold). The beam is the game's light effect, entry type 1 (byte +0x30) of
+   the effect list at 0x800E6EF0 (8 x 0x5c bytes, drawn by 80091590): 80090e70(a0, entry) draws a cone model (12 verts,
+   13 additive gouraud triangles, tables at 0x800BB17C..) between entry+0x14/18/1c (int32 x,y,z: Tommy's hand, the
+   bright end) and entry+4/8/0xc (the far end, ahead of him). In first person the hand is under the eye, so the light
+   came from below the view (its projected centre off the bottom right of the screen). Here, while the corner
+   flashlight is shown, the hand end is put at its lens for the draw (then put back): fp_vm_draw keeps the lens centre
+   (the model's +z end: vertices within 24 of the largest z, averaged) in camera space (fp_beam_cam), slid along its
+   line of sight to fp_beam_z() (300) in front of the eye, because the corner model is drawn big and far away; the
+   hook rebuilds it in the world from this frame's eye and view, so the order of the two draws doesn't matter. Closer
+   than ~150 the cone is near-clipped. The far end stays where the game aims it. Third person, First Person Limbs
+   Shown (no corner flashlight) and other levels are untouched. RUGRATS_FPBEAM=0 = off, RUGRATS_FPBEAMZ=<z> (debug),
+   RUGRATS_FPHELDLOG=1 logs. */
+static double fp_beam_cam[3];
+static double fp_beam_far[3];   /* the beam's far end (world), from its last draw */
+static uint32_t fp_beam_far_seen;
+static int fp_beam_fwd(void) {   /* RUGRATS_FPBEAMFWD=0: the far end stays where the game aims it (ahead of the body) */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_FPBEAMFWD"); on = !e || atoi(e); }
+    return on;
+}
+static double fp_beam_dc(void) {   /* where the beam and the flashlight point: this far straight ahead (RUGRATS_FPBEAMDC) */
+    static double d = -1;
+    if (d < 0) { const char *e = getenv("RUGRATS_FPBEAMDC"); d = e ? atof(e) : 1500; }
+    return d;
+}
+static int fp_beam_aim(void) {   /* RUGRATS_FPBEAMAIM=0: the corner flashlight keeps the toys' fixed pose */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_FPBEAMAIM"); on = !e || atoi(e); }
+    return on;
+}
+static double fp_beam_z(void) {   /* start depth in front of the eye (RUGRATS_FPBEAMZ, debug) */
+    static double z = -1;
+    if (z < 0) { const char *e = getenv("RUGRATS_FPBEAMZ"); z = e ? atof(e) : 300; }
+    return z;
+}
+static uint32_t fp_beam_seen;   /* hooks_frame of the last corner flashlight draw */
+static void fp_beam_lens(uint32_t model, const double C[9], const double M[9]) {
+    static uint32_t lm; static double lens[3];
+    if (model != lm) {
+        lm = model; lens[0] = lens[1] = lens[2] = 0;
+        const uint32_t nv = mem_r32(model + 0x10) & 0xFFFFu, vo = mem_r32(model + 0x14);
+        if (nv < 1 || nv > 2000 || (vo >> 24) != 0x80) return;
+        int zmax = -32768, n = 0;   /* the lens is the +z end */
+        for (uint32_t i = 0; i < nv; i++) { const int z = (int16_t)mem_r16(vo + 8u * i + 4u); if (z > zmax) zmax = z; }
+        for (uint32_t i = 0; i < nv; i++) {
+            if ((int16_t)mem_r16(vo + 8u * i + 4u) < zmax - 24) continue;
+            for (int a = 0; a < 3; a++) lens[a] += (int16_t)mem_r16(vo + 8u * i + 2u * (uint32_t)a);
+            n++;
+        }
+        for (int a = 0; a < 3; a++) lens[a] /= n;
+    }
+    double w[3];   /* world offset from the model's origin: (C^T L) v, and +4 holds its transpose M */
+    for (int a = 0; a < 3; a++) w[a] = M[a] * lens[0] + M[3 + a] * lens[1] + M[6 + a] * lens[2];
+    for (int a = 0; a < 3; a++) w[a] += vm_pos[a] - fp_eye[a];
+    for (int k = 0; k < 3; k++) fp_beam_cam[k] = C[3 * k] * w[0] + C[3 * k + 1] * w[1] + C[3 * k + 2] * w[2];
+    /* the corner model is drawn big and far (z = H * radius / 80), so its lens is nearly at the beam's far end: slide
+       it along its own line of sight to fp_beam_z() in front of the eye, where it shows at the same screen spot */
+    if (fp_beam_cam[2] > 1) { const double k = fp_beam_z() / fp_beam_cam[2]; for (int a = 0; a < 3; a++) fp_beam_cam[a] *= k; }
+    fp_beam_seen = hooks_frame();
+}
+void f_80090e70(void);
+int rt_hook_80090e70(void) {
+    static int on = -1, in;
+    if (on < 0) { const char *e = getenv("RUGRATS_FPBEAM"); on = !e || atoi(e); }
+    if (!on || in || !fp_run || !vm_obj || hooks_frame() - fp_beam_seen > 4u || mem_r32(0x800C5678u) != 12) return 0;
+    const uint32_t e = cpu.r[5];
+    const double cp = cos(fp_pitch);
+    const double tg[3] = { fp_eye[0] + cp * cos(fp_yaw) * 4096, fp_eye[1] - sin(fp_pitch) * 4096, fp_eye[2] + cp * sin(fp_yaw) * 4096 };
+    double C[9];
+    cam_rows(fp_eye, tg, C);
+    uint32_t old[3], oldf[3];
+    double len = 0, lens[3];
+    for (int a = 0; a < 3; a++) {
+        old[a] = mem_r32(e + 0x14 + 4u * a); oldf[a] = mem_r32(e + 4 + 4u * a);
+        const double d = (double)(int32_t)oldf[a] - (int32_t)old[a];
+        len += d * d;
+        lens[a] = fp_eye[a] + fp_beam_cam[0] * C[a] + fp_beam_cam[1] * C[3 + a] + fp_beam_cam[2] * C[6 + a];
+        mem_w32(e + 0x14 + 4u * a, (uint32_t)(int32_t)lround(lens[a]));
+    }
+    len = sqrt(len);
+    /* the far end: as far from the lens as the game puts it, toward the point fp_beam_dc() straight ahead of the eye
+       (the middle of the view, pitch too) */
+    double dir[3] = { -fp_beam_cam[0], -fp_beam_cam[1], fp_beam_dc() - fp_beam_cam[2] }, n = 0;
+    for (int k = 0; k < 3; k++) n += dir[k] * dir[k];
+    n = sqrt(n);
+    for (int a = 0; a < 3; a++) {
+        fp_beam_far[a] = fp_beam_fwd() ? lens[a] + (dir[0] * C[a] + dir[1] * C[3 + a] + dir[2] * C[6 + a]) / n * len : (int32_t)oldf[a];
+        mem_w32(e + 4 + 4u * a, (uint32_t)(int32_t)lround(fp_beam_far[a]));
+    }
+    fp_beam_far_seen = hooks_frame();
+    static int lg = -1;
+    if (lg < 0) lg = getenv("RUGRATS_FPHELDLOG") != NULL;
+    double ox, oy, H, ww; gte_proj_params(&ox, &oy, &H, &ww);
+    if (lg) rt_logf("fpbeam f%u screen %.0f,%.0f hand %d %d %d -> %d %d %d far %d %d %d\n", hooks_frame(),
+                    H * ww * fp_beam_cam[0] / fp_beam_cam[2], H * fp_beam_cam[1] / fp_beam_cam[2], (int32_t)old[0], (int32_t)old[1], (int32_t)old[2],
+                    (int32_t)mem_r32(e + 0x14), (int32_t)mem_r32(e + 0x18), (int32_t)mem_r32(e + 0x1c),
+                    (int32_t)mem_r32(e + 4), (int32_t)mem_r32(e + 8), (int32_t)mem_r32(e + 12));
+    in = 1; f_80090e70(); in = 0;
+    for (int a = 0; a < 3; a++) { mem_w32(e + 0x14 + 4u * a, old[a]); mem_w32(e + 4 + 4u * a, oldf[a]); }
+    return 1;
+}
 static void fp_vm_draw(uint32_t a1, uint32_t a2) {
     const uint32_t o = vm_obj;
     if (!o || !fp_run || mem_r32(RCAM_PLAYER + 0x1f0) != o || vm_draw) return;
@@ -2398,7 +2500,18 @@ static void fp_vm_draw(uint32_t a1, uint32_t a2) {
     const double cx = sx * z / (H * ww), cy = sy * z / H;   /* camera space */
     for (int a = 0; a < 3; a++) vm_pos[a] = fp_eye[a] + cx * C[a] + cy * C[3 + a] + z * C[6 + a];
     /* camera-space orientation L = tilt about the view's x axis * spin about its y axis; world M = C^T L */
-    const double sp = (spin0 - 20 * w) * (3.141592653589793 / 180), tl = (vtilt + 25 * w) * (3.141592653589793 / 180);
+    double sp = (spin0 - 20 * w) * (3.141592653589793 / 180), tl = (vtilt + 25 * w) * (3.141592653589793 / 180);
+    if (fn == 0 && fp_beam_aim() && hooks_frame() - fp_beam_far_seen <= 4u) {
+        /* the flashlight (user 2026-12-18: the light came out at an angle): point its lens (+z, sp / tl turn it to
+           (sin sp, -sin tl cos sp, cos tl cos sp) in camera space) along the beam. The beam starts on the lens's line
+           of sight at fp_beam_z(); scaled about the eye by z / fp_beam_z() it starts at this corner model's lens, so
+           aiming at its far end scaled the same way lines the two up on screen. */
+        double f[3], d[3];
+        for (int a = 0; a < 3; a++) d[a] = fp_beam_far[a] - fp_eye[a];
+        for (int k = 0; k < 3; k++) f[k] = (C[3 * k] * d[0] + C[3 * k + 1] * d[1] + C[3 * k + 2] * d[2]) * (z / fp_beam_z());
+        d[0] = f[0] - cx; d[1] = f[1] - cy; d[2] = f[2] - z;
+        if (d[2] > 0) { sp = atan2(d[0], sqrt(d[1] * d[1] + d[2] * d[2])); tl = atan2(-d[1], d[2]); }
+    }
     const double Ry[9] = { cos(sp), 0, sin(sp), 0, 1, 0, -sin(sp), 0, cos(sp) };
     const double Rx[9] = { 1, 0, 0, 0, cos(tl), -sin(tl), 0, sin(tl), cos(tl) };
     double L[9], M[9];
@@ -2418,6 +2531,7 @@ static void fp_vm_draw(uint32_t a1, uint32_t a2) {
         quat_m(q, M);
     }
     memcpy(vm_rot, M, sizeof vm_rot);
+    if (fn == 0) fp_beam_lens(model, C, M);   /* the flashlight: where its lens is, for the light beam */
     vm_put(o, vm_pos, M);
     mem_w32(o + 0x60, mem_r32(0x800C3F24u) - 1u);   /* not drawn yet this frame */
     uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
