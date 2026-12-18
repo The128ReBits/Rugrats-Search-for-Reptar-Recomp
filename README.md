@@ -67,7 +67,7 @@ Without the window: `python -I recomp/launcher.py --install <disc> [--dir DIR] [
 
 The game is also in [RecompLauncher](https://recomplauncher.com/game/rugrats-search-for-reptar-recomp). There you pick
 your disc image (`.bin` or `.cue`) once: the launcher checks it, builds the game from it with the same release zip
-(`RugratsLauncher.exe --prepare`, no window), and Play starts the game directly. The settings are on the game's page
+(`RecompLauncher.cmd --prepare`, no window), and Play starts the game directly. The settings are on the game's page
 there, and saves are backed up. Everything lives in the game's own folder (`recompdata\game`: `Rugrats.exe`,
 `rugrats.ini`, `saves\`, `mods\`, a copy of your disc so a new release can be built again without asking for it).
 `recomplauncher.json` in the release zip tells the launcher all this.

@@ -24,7 +24,8 @@ would have to be rewritten and the repo may already be copied). These rules are 
 ## What may be public
 
 `README.md`, `PUBLISHING.md`, `LICENSE`, `Launcher.bat` (starts `recomp/launcher.py`), `recomplauncher.json`
-(RecompLauncher setup file, written by `recomp/tools/recomplauncher_json.py`: paths and settings only), `.gitignore`,
+(RecompLauncher setup file, written by `recomp/tools/recomplauncher_json.py`: paths and settings only),
+`RecompLauncher.cmd` (what that file runs: starts `recomp/launcher.py` with the bundled Python), `.gitignore`,
 `.gitattributes`, and `recomp/` source files (`.c .h .py
 .lua .md .txt .hlsl .java .html`; shader source we wrote, never compiled shaders: `.spv` files are build output; `.java` is the
 Android installer app in `recomp/android/`; `.html` is the pose editor `recomp/tools/posekit.html`, which loads three.js

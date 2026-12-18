@@ -7,6 +7,7 @@ Check the settings table against the game:    python -I recomp/launcher.py --che
 Mods:                                         --list-mods | --add-mod <zip|folder> [--replace] | --validate-mod <folder>
 RetroAchievements (casual):                   --ra-login <user> (asks for the password) | --ra-logout | --ra-status
 RecompLauncher setup step (no window):        --prepare [--game=<disc>] --dir=<folder>   (see recomplauncher.json)
+RecompLauncher Play:                          --play --dir=<folder> [game args]   (starts <folder>/Rugrats.exe)
 Double-click start:                           Launcher.bat in the repo root
 
 Install = check the SHA1 of YOUR disc image, build Rugrats.exe from it (recomp/build.py) and put it in the
@@ -683,6 +684,18 @@ def prepare(game, dest):
         f.write(key + "\n")
     say(1, "Built")
     return 0
+
+
+def play(argv):
+    """RecompLauncher's Play: start the built Rugrats.exe in --dir=<folder>, pass the other arguments on, wait and
+    return its exit code. 2 = nothing built there (recomplauncher.json exit_codes)."""
+    d = next((x[6:] for x in argv if x.startswith("--dir=")), "")
+    exe = os.path.join(os.path.abspath(d), "Rugrats.exe") if d else ""
+    if not exe or not os.path.isfile(exe):
+        print("The game has not been built yet (no Rugrats.exe in the --dir folder).", flush=True)
+        return 2
+    rest = [x for x in argv if x != "--play" and not x.startswith("--dir=")]
+    return subprocess.call([exe] + rest, cwd=os.path.dirname(exe))
 
 
 def installed_dir():
@@ -2238,6 +2251,8 @@ def gui():
 
 
 def main():
+    if sys.argv[1:2] == ["--play"]:   # before argparse: the player's own launch options are passed on as they are
+        sys.exit(play(sys.argv[2:]))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--install", metavar="DISC", help="install without the window")
     ap.add_argument("--dir", help="install folder")

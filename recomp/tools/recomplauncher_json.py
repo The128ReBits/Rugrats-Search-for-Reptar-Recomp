@@ -5,9 +5,11 @@ usage: python -I recomp/tools/recomplauncher_json.py           write it
        python -I recomp/tools/recomplauncher_json.py --check   exit 1 if the file in the repo is out of date
 
 How it plays from RecompLauncher (the guide: https://recomplauncher.com/sdk-files/recomplauncher-agent.md):
-  setup step  RugratsLauncher.exe --prepare --game=<disc> --dir={data}/game  (launcher.py prepare(): SHA1 check, build,
+  setup step  RecompLauncher.cmd --prepare --game=<disc> --dir={data}/game  (launcher.py prepare(): SHA1 check, build,
               copies the disc to {data}/game/disc so it can rebuild after an update without asking again)
-  Play        RugratsLauncher.exe --play --dir={data}/game  (starts the built Rugrats.exe, no launcher window)
+  Play        RecompLauncher.cmd --play --dir={data}/game  (launcher.py play(): starts the built Rugrats.exe)
+  RecompLauncher.cmd only runs the bundled python/python.exe (console build, so the output reaches the launcher):
+  RugratsLauncher.exe stays byte for byte the exe already checked on VirusTotal.
 Everything the game writes (rugrats.ini, saves/, mods/, rugrats.log) is next to the built Rugrats.exe, so in
 {data}/game: nothing under the release's own files, nothing outside the game's folder.
 make_bundle.py runs --check, and the file goes into the release zip next to RugratsLauncher.exe.
@@ -78,13 +80,13 @@ def manifest():
             "dumps": [{"name": "USA", "size": launcher.DISC_BYTES, "crc32": "f7bbe7de"}],
         }],
         "prepare": {
-            "program": ["RugratsLauncher.exe"],
+            "program": ["RecompLauncher.cmd"],
             "args": ["--prepare", "--game={input:game}", "--dir=" + GAME],
             "label": "Building the game from your disc (a few minutes)",
             "done": [GAME + "/Rugrats.exe", GAME + "/disc/rugrats.bin", GAME + "/" + launcher.RL_MARK],
             "keeps_copy": True,
         },
-        "start": {"program": ["RugratsLauncher.exe"], "args": ["--play", "--dir=" + GAME]},
+        "start": {"program": ["RecompLauncher.cmd"], "args": ["--play", "--dir=" + GAME]},
         "config": [{"id": "main", "format": "ini", "file": [{"path": GAME + "/rugrats.ini"}]}],
         "settings": settings(),
         "saves": [GAME + "/saves"],
@@ -103,7 +105,8 @@ def main():
     t = text()
     if "--check" in sys.argv:
         try:
-            old = open(OUT, encoding="utf-8").read()
+            with open(OUT, encoding="utf-8") as f:
+                old = f.read()
         except OSError:
             old = ""
         if old != t:

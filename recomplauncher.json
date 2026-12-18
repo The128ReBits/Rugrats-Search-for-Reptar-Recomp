@@ -33,7 +33,7 @@
   ],
   "prepare": {
     "program": [
-      "RugratsLauncher.exe"
+      "RecompLauncher.cmd"
     ],
     "args": [
       "--prepare",
@@ -50,7 +50,7 @@
   },
   "start": {
     "program": [
-      "RugratsLauncher.exe"
+      "RecompLauncher.cmd"
     ],
     "args": [
       "--play",

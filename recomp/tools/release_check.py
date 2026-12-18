@@ -26,7 +26,8 @@ ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=Tr
 
 # Only these files may exist in the repo. Everything else is refused.
 ROOT_FILES = {".gitignore", ".gitattributes", "README.md", "PUBLISHING.md", "LICENSE", "Launcher.bat",
-              "recomplauncher.json"}   # RecompLauncher setup file, made by tools/recomplauncher_json.py
+              "recomplauncher.json", "RecompLauncher.cmd"}   # RecompLauncher: setup file (tools/recomplauncher_json.py)
+                                                             # and what it runs (setup step, Play)
 SOURCE_EXT = {".c", ".h", ".py", ".lua", ".md", ".txt", ".hlsl", ".java", ".html"}   # .hlsl: runtime/gpu_sdl.hlsl (compiled by build.py);
 # .java: recomp/android/ (the Android installer app, packed by tools/make_installer.py); .html: tools/posekit.html (pose editor)
 MOD_INI = re.compile(r"recomp/mods/[A-Za-z0-9_.\-]{1,63}/mod\.ini")  # example mods (our own text, MODDING.md)

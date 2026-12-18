@@ -6,6 +6,7 @@ Result (default dist/RugratsRecomp/ and dist/RugratsRecomp-Windows-x64.zip next 
 system and processor in the zip's name are how RecompLauncher picks the download):
   RugratsLauncher.exe  double-click start (no console; built here from recomp/tools/launcher_stub.c + a drawn icon)
   recomplauncher.json  RecompLauncher's setup file (repo root; recomp/tools/recomplauncher_json.py, checked here)
+  RecompLauncher.cmd   what that file runs: setup step and Play through the bundled console Python (tested here)
   Launcher.bat    the same as a batch file; both use python\\ and toolchain\\ below, so the PC needs nothing installed
   recomp/ ...     the same source files git would publish (every file goes through release_check first)
   python/         copy of the Python this script runs with (python.org build with tcl/tk), trimmed
@@ -305,13 +306,15 @@ def build_launcher_exe(out):
     r = subprocess.run([exe, "--check"], capture_output=True, text=True, env=dict(env, RUGRATS_STUB_WAIT="1"))
     if r.returncode:
         sys.exit(f"RugratsLauncher.exe --check failed (exit {r.returncode})")
-    # RecompLauncher's two modes: the setup step's output must come through the stub; Play with nothing built = 2
-    r = subprocess.run([exe, "--prepare"], capture_output=True, text=True, env=dict(env, RECOMPLAUNCHER="1"))
+    # RecompLauncher.cmd (repo root): the setup step's output must come through; Play with nothing built = 2
+    cmd = os.path.join(out, "RecompLauncher.cmd")
+    cenv = dict(env, RECOMPLAUNCHER="1", COMSPEC=os.environ.get("COMSPEC", r"C:\Windows\System32\cmd.exe"))
+    r = subprocess.run([cmd, "--prepare"], capture_output=True, text=True, env=cenv)
     if r.returncode != 1 or "--prepare needs --dir" not in r.stdout + r.stderr:
-        sys.exit(f"RugratsLauncher.exe --prepare: no output through the stub (exit {r.returncode})")
-    r = subprocess.run([exe, "--play", "--dir=" + os.path.join(tmp, "none")], env=dict(env, RECOMPLAUNCHER="1"))
+        sys.exit(f"RecompLauncher.cmd --prepare: no output came through (exit {r.returncode})")
+    r = subprocess.run([cmd, "--play", "--dir=" + os.path.join(tmp, "none")], capture_output=True, env=cenv)
     if r.returncode != 2:
-        sys.exit(f"RugratsLauncher.exe --play without a game: exit {r.returncode}, wanted 2")
+        sys.exit(f"RecompLauncher.cmd --play without a game: exit {r.returncode}, wanted 2")
     shutil.rmtree(tmp)
     step("launcher: RugratsLauncher.exe built and started the bundled launcher (--check ok)")
 
