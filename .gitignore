@@ -67,5 +67,7 @@ __pycache__/
 *.aab
 # Example mods are plain text we wrote (no game data): only their mod.ini.
 !/recomp/mods/*/mod.ini
+# RecompLauncher's setup file (repo root, written by recomp/tools/recomplauncher_json.py): paths and settings only.
+!/recomplauncher.json
 # Third-party libraries unpacked for local builds (SDL3 dev package): not ours, never published.
 /recomp/thirdparty/

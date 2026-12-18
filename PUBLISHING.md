@@ -23,7 +23,8 @@ would have to be rewritten and the repo may already be copied). These rules are 
 
 ## What may be public
 
-`README.md`, `PUBLISHING.md`, `LICENSE`, `Launcher.bat` (starts `recomp/launcher.py`), `.gitignore`,
+`README.md`, `PUBLISHING.md`, `LICENSE`, `Launcher.bat` (starts `recomp/launcher.py`), `recomplauncher.json`
+(RecompLauncher setup file, written by `recomp/tools/recomplauncher_json.py`: paths and settings only), `.gitignore`,
 `.gitattributes`, and `recomp/` source files (`.c .h .py
 .lua .md .txt .hlsl .java .html`; shader source we wrote, never compiled shaders: `.spv` files are build output; `.java` is the
 Android installer app in `recomp/android/`; `.html` is the pose editor `recomp/tools/posekit.html`, which loads three.js
@@ -65,7 +66,7 @@ message of that commit).
 ## Before a release
 
 - Run the manual check; `git status` must show nothing unexpected.
-- Release assets: source only, plus the **setup bundle** `dist/RugratsRecomp.zip` made by
+- Release assets: source only, plus the **setup bundle** `dist/RugratsRecomp-Windows-x64.zip` made by
   `python -I recomp/tools/make_bundle.py` and by nothing else. It holds `RugratsLauncher.exe` (our own start stub,
   compiled by the script from `recomp/tools/launcher_stub.c`, icon drawn in code: the only exe of ours that may ship),
   our source (the same files git publishes, each

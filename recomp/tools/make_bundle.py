@@ -2,8 +2,10 @@
 
 usage: python -I recomp/tools/make_bundle.py [--out DIR] [--no-zip]
 
-Result (default dist/RugratsRecomp/ and dist/RugratsRecomp.zip next to the repo's recomp/ folder):
+Result (default dist/RugratsRecomp/ and dist/RugratsRecomp-Windows-x64.zip next to the repo's recomp/ folder; the
+system and processor in the zip's name are how RecompLauncher picks the download):
   RugratsLauncher.exe  double-click start (no console; built here from recomp/tools/launcher_stub.c + a drawn icon)
+  recomplauncher.json  RecompLauncher's setup file (repo root; recomp/tools/recomplauncher_json.py, checked here)
   Launcher.bat    the same as a batch file; both use python\\ and toolchain\\ below, so the PC needs nothing installed
   recomp/ ...     the same source files git would publish (every file goes through release_check first)
   python/         copy of the Python this script runs with (python.org build with tcl/tk), trimmed
@@ -303,6 +305,13 @@ def build_launcher_exe(out):
     r = subprocess.run([exe, "--check"], capture_output=True, text=True, env=dict(env, RUGRATS_STUB_WAIT="1"))
     if r.returncode:
         sys.exit(f"RugratsLauncher.exe --check failed (exit {r.returncode})")
+    # RecompLauncher's two modes: the setup step's output must come through the stub; Play with nothing built = 2
+    r = subprocess.run([exe, "--prepare"], capture_output=True, text=True, env=dict(env, RECOMPLAUNCHER="1"))
+    if r.returncode != 1 or "--prepare needs --dir" not in r.stdout + r.stderr:
+        sys.exit(f"RugratsLauncher.exe --prepare: no output through the stub (exit {r.returncode})")
+    r = subprocess.run([exe, "--play", "--dir=" + os.path.join(tmp, "none")], env=dict(env, RECOMPLAUNCHER="1"))
+    if r.returncode != 2:
+        sys.exit(f"RugratsLauncher.exe --play without a game: exit {r.returncode}, wanted 2")
     shutil.rmtree(tmp)
     step("launcher: RugratsLauncher.exe built and started the bundled launcher (--check ok)")
 
@@ -353,6 +362,9 @@ def main():
     ap.add_argument("--no-zip", action="store_true")
     a = ap.parse_args()
     out = os.path.abspath(a.out)
+    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "recomplauncher_json.py"), "--check"])
+    if r.returncode:
+        sys.exit("refused: recomplauncher.json does not match the settings table")
     if os.path.exists(out):
         if not os.path.isfile(os.path.join(out, "Launcher.bat")):
             sys.exit(f"{out} exists and is not an earlier bundle; pick another --out")
@@ -369,7 +381,7 @@ def main():
     size = sum(os.path.getsize(os.path.join(d, n)) for d, _, ns in os.walk(out) for n in ns)
     step(f"bundle: {out} ({size / 2**20:.0f} MB)")
     if not a.no_zip:
-        z = shutil.make_archive(out, "zip", os.path.dirname(out), os.path.basename(out))
+        z = shutil.make_archive(out + "-Windows-x64", "zip", os.path.dirname(out), os.path.basename(out))
         step(f"zip: {z} ({os.path.getsize(z) / 2**20:.0f} MB)")
 
 
