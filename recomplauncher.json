@@ -6,14 +6,15 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your disc image of Rugrats: Search for Reptar (USA), SLUS-00650: the .bin (or its .cue).",
-      "help": "Only this release works (Redump, single-track .bin). Other regions, CHD, PBP and ISO don't.",
+      "label": "Your disc image of Rugrats: Search for Reptar (USA), SLUS-00650: the .bin (or its .cue), or a .chd.",
+      "help": "Only this release works (Redump, single-track .bin, or a CHD made from it). Other regions, PBP and ISO don't.",
       "formats": [
         {
           "type": "file",
           "extensions": [
             "bin",
-            "cue"
+            "cue",
+            "chd"
           ]
         }
       ],

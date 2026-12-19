@@ -10,10 +10,11 @@ of time, which is compiled into a native x86 Windows program. A runtime recreate
 ## How to play
 
 1. **You need:** your own disc image of *Rugrats: Search for Reptar* (USA, SLUS-00650) as `.bin` + `.cue`, and
-   Windows 10 or 11. Other regions and CHD/PBP/ISO files don't work.
+   Windows 10 or 11. A `.chd` made from that `.bin` works too (it is unpacked into the install folder, about 600 MB).
+   Other regions and PBP/ISO files don't work.
 2. Download `RugratsRecomp-…-Windows-x64.zip` from the [releases](../../releases), extract the whole zip into a folder,
    and double-click **`RugratsLauncher.exe`**.
-3. Pick your `.bin` or `.cue` (it can stay where it is), press **Check disc and install**, then **Play**. F1 in game opens the options.
+3. Pick your `.bin`, `.cue` or `.chd` (it can stay where it is), press **Check disc and install**, then **Play**. F1 in game opens the options.
 
 Or install it from [RecompLauncher](#recomplauncher), which does all of this for you.
 
@@ -129,8 +130,11 @@ the game itself (code, data, characters, trademarks) belongs to its owners and i
 Third-party code in `recomp/vendor/` keeps its own licence: [rcheevos](https://github.com/RetroAchievements/rcheevos)
 (MIT, Copyright (c) 2018 RetroAchievements.org, [licence](recomp/vendor/rcheevos/LICENSE.txt)),
 [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (Recomp Achievements License 1.0, Copyright (c)
-2026 Ripalda, [licence](recomp/vendor/rl_achievements/LICENSE.txt)) and [cJSON](https://github.com/DaveGamble/cJSON)
-(MIT, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors, [licence](recomp/vendor/cjson/LICENSE.txt)).
+2026 Ripalda, [licence](recomp/vendor/rl_achievements/LICENSE.txt)), [cJSON](https://github.com/DaveGamble/cJSON)
+(MIT, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors, [licence](recomp/vendor/cjson/LICENSE.txt)) and
+[libchdr](https://github.com/rtissera/libchdr) (BSD 3-clause, Copyright Romain Tisserand,
+[licence](recomp/vendor/libchdr/LICENSE.txt); with the LZMA SDK (public domain), miniz (MIT), Zstandard (BSD) and
+dr_flac (public domain / MIT-0), each licence in its files).
 
 ## Credits
 

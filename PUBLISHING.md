@@ -44,8 +44,11 @@ the README "Licence" section and `LICENSE`'s exception sentence; only source we 
 Now: `rcheevos` (MIT, Copyright (c) 2018 RetroAchievements.org; a pinned commit), `rl_achievements` (Recomp Achievements
 License 1.0, Copyright (c) 2026 Ripalda: free for any game and usable under an open-source game's own licence; it is not
 MIT and gives no permission for launchers or front-ends, so the RecompLauncher-facing code stays in the game, never in
-`launcher.py`), `cjson` (MIT, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors). Vendored files go through the
-same checks as ours.
+`launcher.py`), `cjson` (MIT, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors), `libchdr` (BSD 3-clause,
+Copyright Romain Tisserand, tag v0.3.0; with the LZMA SDK (public domain, `deps/lzma-25.01/LICENSE.txt`), miniz (MIT),
+Zstandard (dual BSD / GPLv2: we use it under BSD) and dr_flac (public domain / MIT-0), their licences in their own
+files). Vendored files go through the same checks as ours; `release_check.py` lets three single-file libraries of
+libchdr be bigger than 256 KB and carry their own decoding tables (`VENDOR_BIG`).
 
 ## Safety nets (all three must stay in place)
 

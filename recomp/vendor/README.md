@@ -52,3 +52,27 @@ its own HTTP (`rl_ra_set_http`), so `rl_ra_http.c` is linked but not used. Compi
 | Upstream | https://github.com/DaveGamble/cJSON |
 | Version | commit `6d9f2443ab071f86e5d9b43025a40929ec41c46c` (master, 2026-09-16; after tag `v1.7.19`, with its nesting-limit fixes). The copy the Recomp Achievements library ships, checked byte for byte against upstream |
 | Changes | none. Kept: `cJSON.c`, `cJSON.h` |
+
+## libchdr
+
+| | |
+|---|---|
+| What | Reader for CHD, MAME's compressed disc format. Used only by `recomp/tools/chd2bin.c`, which the launcher compiles and runs when the player picks a `.chd`: it unpacks the disc into the install folder's `disc/rugrats.bin`, which is then checked (SHA1) like any `.bin`. The game itself never reads a CHD |
+| Licence | BSD 3-clause, `libchdr/LICENSE.txt` (upstream, verbatim). Bundled with it, each under its own licence: LZMA SDK 25.01 (public domain, `deps/lzma-25.01/LICENSE.txt`, upstream `LICENSE` renamed only), miniz 3.1.1 (MIT, text at the top of `miniz.c`), Zstandard 1.5.7 decoder (dual BSD / GPLv2, text in `zstddeclib.c`; we use it under BSD), dr_flac (public domain or MIT-0, text at the end of `dr_flac.h`) |
+| Copyright | Copyright Romain Tisserand (libchdr); Igor Pavlov (LZMA SDK); Rich Geldreich, RAD Game Tools and Valve Software (miniz); Meta Platforms, Inc. and affiliates (Zstandard); David Reid (dr_flac) |
+| Upstream | https://github.com/rtissera/libchdr |
+| Version | tag `v0.3.0` (commit `93d8c239ff0d4e8d7722985992649fce12d2463b`, 2026-04-24; the first tagged release) |
+| Changes | none. Kept: `LICENSE.txt`, `unity.c`, `include/` (libchdr + dr_flac), `src/*.c` / `*.h`, `deps/lzma-25.01/include` + `src` (+ its `LICENSE` as `LICENSE.txt`), `deps/miniz-3.1.1/miniz.c` / `.h`, `deps/zstd-1.5.7/zstd.h` / `zstd_errors.h` / `zstddeclib.c`. Left out: `src/link.T`, the LZMA assembler (`Asm/`), build files, tests, docs, contrib, README / CHANGELOG |
+
+The launcher (`build_chd2bin()`) compiles `tools/chd2bin.c` + `libchdr/unity.c` (all of libchdr in one file) with the
+installer's clang: `-I libchdr/include -DWANT_RAW_DATA_SECTOR=1 -DWANT_SUBCODE=1 -DVERIFY_BLOCK_CRC=1` (+ `-municode`
+on Windows), about 4 s. `release_check.py` (`VENDOR_BIG`) lets `miniz.c`, `zstddeclib.c` and `dr_flac.h` be over
+256 KB and lets those three and `libchdr_cdrom.c` / `libchdr_chd.c` carry their CRC / ECC / codec tables; a new version
+with other paths needs that table updated.
+
+Update to a new release:
+```
+git clone --branch <tag> https://github.com/rtissera/libchdr <scratch folder>
+```
+then replace `libchdr/` with the files listed under "Changes" (the `deps/` folders carry version numbers: fix
+`VENDOR_BIG` and this table), check that `unity.c` still includes what we keep, and test with CHDs made by chdman.

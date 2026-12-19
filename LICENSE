@@ -26,7 +26,10 @@ copyright (listed in recomp/vendor/README.md; currently rcheevos, MIT licence,
 Copyright (c) 2018 RetroAchievements.org, see recomp/vendor/rcheevos/LICENSE.txt;
 rl_achievements, Recomp Achievements License 1.0, Copyright (c) 2026 Ripalda, see
 recomp/vendor/rl_achievements/LICENSE.txt; cJSON, MIT licence, Copyright (c)
-2009-2017 Dave Gamble and cJSON contributors, see recomp/vendor/cjson/LICENSE.txt).
+2009-2017 Dave Gamble and cJSON contributors, see recomp/vendor/cjson/LICENSE.txt;
+libchdr, BSD 3-clause licence, Copyright Romain Tisserand, see
+recomp/vendor/libchdr/LICENSE.txt, with the LZMA SDK, miniz, Zstandard and dr_flac
+under their own licences, given in their files).
 It grants no rights to Rugrats: Search for Reptar, its code, data, characters or
 trademarks, which belong to their respective owners. You need your own copy of
 the game disc to build and play.

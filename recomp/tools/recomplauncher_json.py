@@ -75,9 +75,9 @@ def manifest():
         "inputs": [{
             "id": "game",
             "role": "game",
-            "label": "Your disc image of Rugrats: Search for Reptar (USA), SLUS-00650: the .bin (or its .cue).",
-            "help": "Only this release works (Redump, single-track .bin). Other regions, CHD, PBP and ISO don't.",
-            "formats": [{"type": "file", "extensions": ["bin", "cue"]}],
+            "label": "Your disc image of Rugrats: Search for Reptar (USA), SLUS-00650: the .bin (or its .cue), or a .chd.",
+            "help": "Only this release works (Redump, single-track .bin, or a CHD made from it). Other regions, PBP and ISO don't.",
+            "formats": [{"type": "file", "extensions": ["bin", "cue", "chd"]}],
             "check": {"ids": ["SLUS-00650"]},
             # Redump disc 6228 (http://redump.org/disc/6228/), same SHA1 as psxdisc.EXPECTED_SHA1
             "dumps": [{"name": "USA", "size": launcher.DISC_BYTES, "crc32": "f7bbe7de"}],

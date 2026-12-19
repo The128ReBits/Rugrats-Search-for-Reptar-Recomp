@@ -1,7 +1,7 @@
 """Installer, launcher and settings editor for the Rugrats: Search for Reptar native port.
 
 Run it with no arguments for the window:      python -I recomp/launcher.py
-Install without the window:                   python -I recomp/launcher.py --install <disc.bin|.cue> [--dir DIR] [--cc clang] [--copy-disc]
+Install without the window:                   python -I recomp/launcher.py --install <disc.bin|.cue|.chd> [--dir DIR] [--cc clang] [--copy-disc]
 Shortcut / Steam / uninstall:                 python -I recomp/launcher.py --shortcut [--shortcut-at X.lnk] | --steam | --uninstall [--purge]
 Check the settings table against the game:    python -I recomp/launcher.py --check
 Mods:                                         --list-mods | --add-mod <zip|folder> [--replace] | --validate-mod <folder>
@@ -475,6 +475,76 @@ class InstallError(Exception):
     pass
 
 
+def is_chd(path):
+    return path.lower().endswith(".chd")
+
+
+def build_chd2bin(ccp, out_dir):
+    """Compile recomp/tools/chd2bin.c (+ vendor/libchdr) with the installer's clang. Returns the exe path."""
+    lib = os.path.join(HERE, "vendor", "libchdr")
+    exe = os.path.join(out_dir, "chd2bin.exe" if os.name == "nt" else "chd2bin")
+    os.makedirs(out_dir, exist_ok=True)
+    cmd = [ccp, "-O2", "-w", "-I", os.path.join(lib, "include"), "-DWANT_RAW_DATA_SECTOR=1", "-DWANT_SUBCODE=1",
+           "-DVERIFY_BLOCK_CRC=1", os.path.join(HERE, "tools", "chd2bin.c"), os.path.join(lib, "unity.c"),
+           "-o", exe, "-s"] + (["-municode"] if os.name == "nt" else [])
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       creationflags=NO_WINDOW if os.name == "nt" else 0)
+    if r.returncode or not os.path.isfile(exe):
+        raise InstallError("Couldn't build the CHD unpacker with " + ccp + ":\n\n" + (r.stderr or r.stdout)[-1500:])
+    return exe
+
+
+def unpack_chd(chd, dest, ccp, log=print, progress=None):
+    """Unpack the player's .chd into dest/disc/rugrats.bin and check its SHA1; returns that path. The .chd is only
+    read. The unpacked copy goes to rugrats.bin.part first, so an older good copy stays until the new one checks out;
+    a .part that fails is our own file and is removed (the player's .chd is kept)."""
+    target = os.path.join(dest, "disc", "rugrats.bin")
+    part = target + ".part"
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    free = shutil.disk_usage(os.path.dirname(target)).free
+    if free < DISC_BYTES + (64 << 20):
+        raise InstallError(f"Not enough free space in {dest} to unpack the CHD: it needs about "
+                           f"{DISC_BYTES / 1e6:,.0f} MB, {free / 1e6:,.0f} MB are free.")
+    log("Building the CHD unpacker...")
+    tool = build_chd2bin(ccp, os.path.join(dest, "_build", "chd"))
+    log("Unpacking the CHD into the install folder (about 600 MB)...")
+    p = subprocess.Popen([tool, chd, part], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         errors="replace", creationflags=NO_WINDOW if os.name == "nt" else 0)
+    err = ""
+    for line in p.stdout:
+        if line.startswith("progress "):
+            if progress:
+                try:
+                    progress(0.5 * float(line.split()[1]))
+                except ValueError:
+                    pass
+        elif line.strip():
+            err = line.strip()
+    rc = p.wait()
+    shutil.rmtree(os.path.dirname(tool), ignore_errors=True)
+    try:
+        os.rmdir(os.path.join(dest, "_build"))   # only when empty (install() builds there next)
+    except OSError:
+        pass
+    if rc:
+        if os.path.exists(part):
+            os.remove(part)
+        reason = (err[7:] if err.startswith("error: ") else err or f"exit code {rc}").replace("this CHD is", "it is")
+        if rc == 3:
+            raise InstallError(f"This CHD can't be used: {reason}.\n\nThe supported disc is one data track: make the "
+                               "CHD from the Redump .cue of Rugrats: Search for Reptar (USA), or pick the .bin / .cue.")
+        raise InstallError(f"Couldn't unpack the CHD: {reason}.")
+    log("Checking the unpacked disc image (SHA1)...")
+    try:
+        verify_disc(part, (lambda f: progress(0.5 + 0.5 * f)) if progress else None)
+    except InstallError as e:
+        os.remove(part)
+        raise InstallError("Your CHD unpacks to a disc image that is not the supported one (the unpacked copy was "
+                           "removed; your .chd is untouched).\n\n" + str(e))
+    os.replace(part, target)
+    return target
+
+
 def resolve_disc(path):
     """A .cue points at its .bin; anything else is taken as the image itself."""
     path = os.path.abspath(path)
@@ -516,9 +586,10 @@ def verify_disc(path, progress=None):
             hint = f"\nIts size is {size:,} bytes; the supported image is {DISC_BYTES:,} bytes."
         raise InstallError(
             "This is not the supported disc image.\n\n"
-            "Needed: Rugrats: Search for Reptar (USA), SLUS-00650, as a single-track .bin (2352-byte sectors).\n"
+            "Needed: Rugrats: Search for Reptar (USA), SLUS-00650, as a single-track .bin (2352-byte sectors), "
+            "or a CHD made from it.\n"
             f"SHA1 wanted: {EXPECTED_SHA1}\nSHA1 of your file: {got}{hint}\n\n"
-            "Other regions, other revisions, and compressed or converted images (CHD, PBP, ISO, ECM) won't work.")
+            "Other regions, other revisions, and converted images (PBP, ISO, ECM) won't work.")
     return got
 
 
@@ -572,7 +643,8 @@ def disc_for_ini(disc):
 
 
 def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, remember=True, on_line=None):
-    """Verify the disc, build the game from it, put Rugrats.exe + rugrats.ini in dest. Returns the exe path."""
+    """Verify the disc, build the game from it, put Rugrats.exe + rugrats.ini in dest. Returns the exe path.
+    A .chd is unpacked into dest/disc/rugrats.bin first (copy_disc is then implied: the game reads the .bin)."""
     disc = resolve_disc(disc)
     dest = os.path.abspath(dest)
     try:
@@ -580,18 +652,23 @@ def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, rememb
     except UnicodeEncodeError:
         raise InstallError("The install folder's path has characters the game can't read:\n" + dest +
                            "\n\nPick a folder whose path uses plain letters.")
-    if not copy_disc:
+    chd = is_chd(disc)
+    if not copy_disc and not chd:
         disc_for_ini(disc)  # fail before the long steps, not after
-    log(f"Disc image: {disc}")
-    log("Checking the disc image (SHA1)...")
-    verify_disc(disc, progress)
-    log("Disc image is the right version.")
     ccp = find_cc(cc)
     if not ccp:
         raise InstallError("No C compiler (clang) found.\n\nGet llvm-mingw (x86_64, ucrt) from\n" + TOOLCHAIN_URL +
                            "\nunpack it, and point 'Compiler' at its bin\\clang.exe.")
-    log(f"Compiler: {ccp}")
+    log(f"Disc image: {disc}")
     os.makedirs(dest, exist_ok=True)
+    if chd:
+        disc = unpack_chd(disc, dest, ccp, log, progress)
+        copy_disc = True
+    else:
+        log("Checking the disc image (SHA1)...")
+        verify_disc(disc, progress)
+    log("Disc image is the right version.")
+    log(f"Compiler: {ccp}")
     tmp = os.path.join(dest, "_build")
     log("Building the game from your disc (takes a moment)...")
     cmd = [console_python(), "-I", os.path.join(HERE, "build.py"), disc, "--out", tmp, "--cc", ccp]
@@ -686,7 +763,8 @@ def prepare(game, dest):
         return 0
     disc = game or kept
     if not os.path.isfile(disc):
-        return wrong("Your disc image is needed to build the game: pick your Rugrats: Search for Reptar (USA) .bin or .cue.")
+        return wrong("Your disc image is needed to build the game: pick your Rugrats: Search for Reptar (USA) "
+                     ".bin, .cue or .chd.")
     say(0, "Checking your disc image")
     lines = [0]
 
@@ -697,13 +775,22 @@ def prepare(game, dest):
 
     try:
         disc = resolve_disc(disc)
-        verify_disc(disc, lambda f: say(0.15 * f, "Checking your disc image"))
+        if is_chd(disc):
+            ccp = find_cc()
+            if not ccp:
+                print("No C compiler (clang) found next to the launcher.", flush=True)
+                return 1
+            disc = unpack_chd(disc, dest, ccp, log=lambda s: print(s, flush=True),
+                              progress=lambda f: say(0.15 * f, "Unpacking and checking your CHD"))
+        else:
+            verify_disc(disc, lambda f: say(0.15 * f, "Checking your disc image"))
     except InstallError as e:
         if not game:
             print(e, flush=True)
             return 1
         return wrong(str(e), "This isn't the supported disc image: Rugrats: Search for Reptar (USA), SLUS-00650, "
-                             "as its single-track .bin (or the .cue beside it). Other versions, CHD, PBP and ISO don't work.")
+                             "as its single-track .bin (or the .cue beside it) or a CHD made from it. Other versions, "
+                             "PBP and ISO don't work.")
     if os.path.exists(mark):   # from here on a cut-short build must not look finished
         os.remove(mark)
     say(0.18, "Translating the game's code to C")
@@ -1550,7 +1637,7 @@ def gui():
 
     def pick_disc():
         p = filedialog.askopenfilename(title="Your Rugrats: Search for Reptar (USA) disc image",
-                                       filetypes=[("PS1 disc image", "*.bin *.cue"), ("All files", "*.*")])
+                                       filetypes=[("PS1 disc image", "*.bin *.cue *.chd"), ("All files", "*.*")])
         if p:
             disc_var.set(os.path.normpath(p))
 
@@ -1564,14 +1651,14 @@ def gui():
         if p:
             cc_var.set(os.path.normpath(p))
 
-    for r, (label, var, cmd) in enumerate([("Disc image (.bin / .cue)", disc_var, pick_disc),
+    for r, (label, var, cmd) in enumerate([("Disc image (.bin / .cue / .chd)", disc_var, pick_disc),
                                            ("Install folder", dest_var, pick_dest),
                                            ("Compiler (clang)", cc_var, pick_cc)], start=1):
         ttk.Label(inst_tab, text=label).grid(row=r, column=0, sticky="w", **pad)
         ttk.Entry(inst_tab, textvariable=var).grid(row=r, column=1, sticky="ew", pady=6)
         ttk.Button(inst_tab, text="Browse...", command=cmd).grid(row=r, column=2, **pad)
     ttk.Checkbutton(inst_tab, variable=copy_var,
-                    text="Copy the disc image into the install folder (about 600 MB; otherwise it must stay where it is)"
+                    text="Copy the disc image into the install folder (about 600 MB; otherwise it must stay where it is; a .chd is always unpacked there)"
                     ).grid(row=4, column=0, columnspan=3, sticky="w", **pad)
     inst_btn = ttk.Button(inst_tab, text="Check disc and install", style="Go.TButton")
     inst_btn.grid(row=5, column=0, columnspan=3, pady=8)
@@ -2106,6 +2193,9 @@ def gui():
             return False
         try:
             p = resolve_disc(p)
+            if is_chd(p):
+                raise InstallError("Pick the .bin or .cue here. To use a .chd, use it in "
+                                   "Install / update: it is unpacked into the install folder.")
             root.config(cursor="watch")
             root.update()
             verify_disc(p)

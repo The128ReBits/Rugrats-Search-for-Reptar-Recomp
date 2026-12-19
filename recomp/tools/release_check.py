@@ -42,6 +42,18 @@ NUM_ROW = re.compile(rb"^\s*(-?(0x)?[0-9a-fA-F]+[uU]?,\s*){8,}")  # a row of a n
 BLOB = re.compile(rb"[A-Za-z0-9+/=]{200,}")                  # base64 / hex dumps
 # Hardware constant tables we wrote from the psx-spx documentation (allowed by name, with a row limit).
 TABLE_OK = {"recomp/runtime/spu.c": 70, "recomp/runtime/mdec.c": 12}
+# Vendored libchdr (recomp/vendor/libchdr, upstream files unmodified): single-file libraries bigger than 256 KB and the
+# CRC / ECC / codec tables of their decoders (path: (max bytes, max table rows)), with some room for a version bump.
+VENDOR_BIG = {
+    "recomp/vendor/libchdr/deps/miniz-3.1.1/miniz.c": (512 * 1024, 60),
+    "recomp/vendor/libchdr/deps/zstd-1.5.7/zstddeclib.c": (1280 * 1024, 80),
+    "recomp/vendor/libchdr/include/dr_libs/dr_flac.h": (768 * 1024, 70),
+    "recomp/vendor/libchdr/src/libchdr_cdrom.c": (MAX_BYTES, 50),
+    "recomp/vendor/libchdr/src/libchdr_chd.c": (MAX_BYTES, 50),
+}
+for _p, (_n, _rows) in VENDOR_BIG.items():
+    SIZE_OK[_p] = _n
+    TABLE_OK[_p] = _rows
 NOREPLY = re.compile(r"[^@\s<>]+@users\.noreply\.github\.com", re.I)   # the only identity e-mail allowed
 EMAIL = re.compile(rb"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 GENERIC_PRIVATE = [rb"[A-Z]:[\\/]+Users[\\/]+[A-Za-z]", rb"/home/[a-z]", rb"AppData[\\/]+Local[\\/]+Temp"]
