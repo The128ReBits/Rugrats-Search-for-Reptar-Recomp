@@ -202,6 +202,9 @@ typedef struct {
     int hub_world;       /* Hub World Enhancements (F1 Enhancements, ini [game] hub_world, default 1). 1 = the house
                             (db 1) gets the family room and the garage behind its two closed doors, taken from
                             Chuckie's Glasses (db 10) at load time; hubrooms.c. 0 = original. */
+    int seasonal;        /* Seasonal Decorations (F1 Enhancements, ini [game] seasonal, default 1). 1 = a Christmas tree with
+                            presents in the house's living room (our own models, seasonal.c; added by hubrooms.c when the
+                            house loads, with or without Hub World Enhancements). 0 = none. RUGRATS_SEASONAL overrides it. */
     int cookie_fixes;    /* Cookie Race Fixes (F1 Enhancements, ini [game] cookie_fixes, default 1). 1 = Fixed: Cookie
                             Race's (db 13) bathroom as in the house (textured toilet, sink cabinet, ...); crbath.c.
                             0 = original. RUGRATS_CRBATH overrides it. */

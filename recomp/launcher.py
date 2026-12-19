@@ -356,6 +356,9 @@ SETTINGS = [
      "and Chuckie and Susie kick a ball back and forth on the lawn; "
      "an alphabet block is back on the living room floor. "
      "Applies when the house loads."),
+    ("Enhancements", "Seasonal Decorations", "game", "seasonal", 1, BOOL, OFF_ON,
+     "On: a Christmas tree with a few presents underneath stands in the house's living room (our own models, "
+     "drawn by the game like its other furniture). Applies when the house loads."),
     ("Enhancements", "Egg Hunt Fixes", "game", "egg_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, and "
      "the toys that can be picked up in the house (and the alphabet block) can be picked up too. "

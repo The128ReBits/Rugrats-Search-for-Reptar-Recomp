@@ -1249,6 +1249,17 @@ each face around it and the side looks split into pieces. With the option on, ea
 indices for the same corners, mapped to the nearest LTBL shade (daytime blue x 0.54), and the 8 flat seat faces the
 matching shade; off writes the vanilla words back. Debug: `RUGRATS_COUCH=0/1` overrides this part.
 
+Seasonal Decorations (Enhancements page, ini `[game] seasonal`: 1 On = default, 0 Off; `RUGRATS_SEASONAL`,
+2026-12-18): a Christmas tree (tree skirt, trunk, four tiers of branches, ornaments, a star on top) with six wrapped
+presents underneath on the living room floor, against the wall (twice its first size: about six times Tommy's height, the star just under the ceiling; the house's toy guitar, which starts on that spot, is moved aside). The models are the port's own (`runtime/seasonal.c` builds them in
+code: untextured flat-shaded polygons in the game's model record format, shading baked in; no game data), added to
+the house's model bank as objects 24 / 25 (static-prop records the house never uses) with one spawn record each, by
+`runtime/hubrooms.c` when the house loads: on top of the merged house with Hub World Enhancements on, else on top of
+the disc's own spawn list and model bank. The game gives the two objects its usual round blocker (about 1130 units),
+so Tommy walks around the tree and presents. Applies the next time the house loads (a quick save made in the house
+before keeps its house as it was until you enter and leave a level). Debug: `RUGRATS_SEASPOS=x,y,z,yaw` (place /
+turn them), `RUGRATS_SEASONLY=0` tree only / `1` presents only.
+
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game
 has these rooms only in Chuckie's Glasses (db 10), built in the same house coordinates; when the house loads, the

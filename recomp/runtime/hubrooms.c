@@ -65,6 +65,7 @@ extern const unsigned char game_exe[];
 
 #define HUB_LBA   442000u          /* first virtual sector (icecream.c uses 440000..441023) */
 #define HUB_NSECT 2048u
+#define SEAS_LBA  (HUB_LBA + 1536u) /* Seasonal Decorations' two files (seas_build) */
 #define FILE_TAB  0x800B2C40u
 #define POOL_TAB  0x800B7F20u      /* per-db object memory size, u32 */
 #define POOL_MORE 12288u
@@ -1171,7 +1172,7 @@ static int build(void) {
     {
         uint32_t at = HUB_LBA;
         for (int i = 0; i < F_N; i++) { vf[i].lba = at; vf[i].nsect = (vf[i].n + 2047) / 2048; at += (vf[i].nsect + 15) & ~15u; }
-        if (at > HUB_LBA + HUB_NSECT) { rt_logf("hubworld: files too big\n"); goto out; }
+        if (at > SEAS_LBA) { rt_logf("hubworld: files too big\n"); goto out; }
     }
     {   /* debug: RUGRATS_HUBDUMP=<dir> writes the merged files (game data: never share them) */
         const char *e = getenv("RUGRATS_HUBDUMP");
@@ -1215,6 +1216,119 @@ void hubrooms_state(StateIO *s) {
     uint32_t heap_ext_on = !st_loading(s) && mem_r32(GP + 0xba4) == HUB_EXT + HUB_EXT_SIZE - 4;
     ST(s, heap_ext_on);
     if (heap_ext_on) ST_N(s, "heap_ext", ram + (HUB_EXT & 0x7FFFFF), HUB_EXT_SIZE);
+}
+
+/* ---- Seasonal Decorations (seasonal.c, 2026-12-18) ------------------------------------------------------------
+   With the option on, the house's spawn list and model bank are served once more from SEAS_LBA, each with the
+   decorations added: on top of the merged files above when Hub World Enhancements is on (mode 1), else on top of the
+   disc's own DB01LP / DB01MOD (mode 2; the level, collision and sheet stay the disc's). One spawn record per model:
+   kind 1, object, x, y, z, rotation quaternion +24..+39 (x, y, z, w, 4.12). Both models share the tree's origin.
+   RUGRATS_SEASPOS=x,y,z,yaw (degrees about y) moves / turns them (tests; applies when the house loads). */
+uint8_t *seasonal_model(int which, uint32_t *len);
+int seasonal_on(void);
+static const uint16_t seas_obj[2] = { 24, 25 }, seas_bank[2] = { 631, 607 };   /* tree, presents (seasonal.c) */
+static double seas_pos[4] = { 1600, 1024, 15915, 150.6 };   /* by the wall (x 0; the skirt reaches 1520); was 2595 */   /* yaw: the models' front (+z) toward the save's camera */
+/* The toy guitar (object 396) spawns at 1790,952,16996, inside the tree's blocker: moved to the open floor behind the tree, to its right (seen from the doorway). */
+#define GUITAR_OBJ 396
+#define GUITAR_X   1790
+#define GUITAR_Z   16996
+#define GUITAR_NX  3000
+#define GUITAR_NZ  19800
+static VFile sv[2];            /* 0 = DB01LP, 1 = DB01MOD with the decorations */
+static int sstate;             /* 0 not built, 1 / 2 built for that mode, -1 / -2 failed for that mode */
+static int seas_build(int full) {
+    const int fi[2] = { F_LP, F_MOD };
+    uint8_t *base[2] = { 0 }, sub[2][4];
+    uint32_t bn[2];
+    uint8_t *mdl[2] = { 0 };
+    uint32_t ml[2];
+    int ok = 0;
+    for (int i = 0; i < 2; i++) { free(sv[i].d); sv[i].d = NULL; }
+    {
+        const char *e = getenv("RUGRATS_SEASPOS");
+        double p[4];
+        if (e && sscanf(e, "%lf,%lf,%lf,%lf", &p[0], &p[1], &p[2], &p[3]) == 4) memcpy(seas_pos, p, sizeof p);
+    }
+    for (int i = 0; i < 2; i++) {
+        if (full) {
+            if (!vf[fi[i]].d) goto out;
+            bn[i] = vf[fi[i]].n; base[i] = malloc(bn[i]);
+            if (!base[i]) goto out;
+            memcpy(base[i], vf[fi[i]].d, bn[i]); memcpy(sub[i], vf[fi[i]].sub, 4);
+        } else if (!(base[i] = disc_file(hub_id[fi[i]], &bn[i], sub[i]))) goto out;
+    }
+    for (int k = 0; k < 2; k++) if (!(mdl[k] = seasonal_model(k, &ml[k]))) goto out;
+    {   /* spawn records */
+        const uint32_t n = rd32(base[0]);
+        if (4 + 96 * n != bn[0]) { rt_logf("seasonal: spawn list not as expected\n"); goto out; }
+        uint8_t *lp = malloc(bn[0] + 2 * 96);
+        if (!lp) goto out;
+        memcpy(lp, base[0], bn[0]);
+        int moved = 0;
+        for (uint32_t i = 0; i < n; i++) {   /* the toy guitar starts where the tree stands: to its right */
+            uint8_t *r = lp + 4 + 96 * i;
+            if (rd32(r) == 1 && rd32(r + 4) == GUITAR_OBJ && (int32_t)rd32(r + 8) == GUITAR_X && (int32_t)rd32(r + 16) == GUITAR_Z) {
+                wr32(r + 8, (uint32_t)GUITAR_NX); wr32(r + 16, (uint32_t)GUITAR_NZ); moved++;
+            }
+        }
+        if (moved != 1) rt_logf("seasonal: toy guitar found %d times (expected 1)\n", moved);
+        const double h = seas_pos[3] / 57.29578 / 2;
+        const char *only = getenv("RUGRATS_SEASONLY");   /* debug: 0 = tree only, 1 = presents only */
+        int ns = 0;
+        for (int k = 0; k < 2; k++) {
+            if (only && atoi(only) != k) continue;
+            uint8_t *r = lp + bn[0] + 96 * ns++;
+            memset(r, 0, 96);
+            const int32_t v[5] = { 1, seas_obj[k], (int32_t)lround(seas_pos[0]), (int32_t)lround(seas_pos[1]), (int32_t)lround(seas_pos[2]) };
+            memcpy(r, v, 20);
+            wr32(r + 28, (uint32_t)(int32_t)lround(sin(h) * 4096));
+            wr32(r + 36, (uint32_t)(int32_t)lround(cos(h) * 4096));
+        }
+        wr32(lp, n + ns);
+        sv[0].d = lp; sv[0].n = bn[0] + ns * 96u;
+    }
+    {   /* models: append the records, entries sorted by id (the game binary-searches them) */
+        const uint8_t *M = base[1];
+        if (bn[1] < 8 || rd32(M) != 0xc0de0001u) { rt_logf("seasonal: model bank not as expected\n"); goto out; }
+        const uint32_t n = rd32(M + 4), b0 = 8 + 4 * n;
+        uint32_t xo, xl;
+        if (b0 > bn[1]) goto out;
+        for (int k = 0; k < 2; k++) if (bank_rec(M, bn[1], seas_bank[k], &xo, &xl)) { rt_logf("seasonal: bank id %u taken\n", seas_bank[k]); goto out; }
+        const uint32_t rl = bn[1] - b0, tot = 8 + 4 * (n + 2) + rl + ml[0] + ml[1];
+        uint8_t *md = malloc(tot);
+        uint32_t *ents = malloc(4 * (n + 2));
+        if (!md || !ents) { free(md); free(ents); goto out; }
+        for (uint32_t i = 0; i < n; i++) ents[i] = rd32(M + 8 + 4 * i);
+        ents[n] = (uint32_t)seas_bank[0] << 21 | rl;
+        ents[n + 1] = (uint32_t)seas_bank[1] << 21 | (rl + ml[0]);
+        for (uint32_t a = 1; a < n + 2; a++)
+            for (uint32_t b = a; b > 0 && (ents[b - 1] >> 21) > (ents[b] >> 21); b--) { const uint32_t t = ents[b]; ents[b] = ents[b - 1]; ents[b - 1] = t; }
+        wr32(md, 0xc0de0001u); wr32(md + 4, n + 2);
+        memcpy(md + 8, ents, 4 * (n + 2));
+        memcpy(md + 8 + 4 * (n + 2), M + b0, rl);
+        memcpy(md + 8 + 4 * (n + 2) + rl, mdl[0], ml[0]);
+        memcpy(md + 8 + 4 * (n + 2) + rl + ml[0], mdl[1], ml[1]);
+        free(ents);
+        sv[1].d = md; sv[1].n = tot;
+    }
+    {
+        uint32_t at = SEAS_LBA;
+        for (int i = 0; i < 2; i++) { sv[i].lba = at; sv[i].nsect = (sv[i].n + 2047) / 2048; memcpy(sv[i].sub, sub[i], 4); at += (sv[i].nsect + 15) & ~15u; }
+        if (at > HUB_LBA + HUB_NSECT) { rt_logf("seasonal: files too big\n"); goto out; }
+    }
+    rt_logf("seasonal: decorations on the %s house: tree + presents at %.0f,%.0f,%.0f turned %.1f\n",
+            full ? "merged" : "original", seas_pos[0], seas_pos[1], seas_pos[2], seas_pos[3]);
+    ok = 1;
+out:
+    for (int i = 0; i < 2; i++) { free(base[i]); free(mdl[i]); }
+    if (!ok) { for (int i = 0; i < 2; i++) { free(sv[i].d); sv[i].d = NULL; } rt_logf("seasonal: decorations not added\n"); }
+    return ok;
+}
+static int seas_ready(int mode) {   /* 1 = sv[] holds the files for this mode (built now if needed) */
+    if (sstate == mode) return 1;
+    if (sstate == -mode) return 0;
+    sstate = seas_build(mode == 1) ? mode : -mode;
+    return sstate == mode;
 }
 
 /* ---- applying ------------------------------------------------------------------------------------------------ */
@@ -1362,12 +1476,14 @@ static void apply(void) {
     int on = want();
     if (on && state == 0) state = build() ? 1 : -1;
     if (state < 0) on = 0;
+    int se = seasonal_on() && seas_ready(on ? 1 : 2);   /* Seasonal Decorations (see seas_build) */
     for (int i = 0; i < F_N; i++) {
         const uint32_t a = FILE_TAB + hub_id[i] * 8u, l = mem_r32(a), n = mem_r32(a + 4);
         if (l < HUB_LBA || l >= HUB_LBA + HUB_NSECT) { orig[i][0] = l; orig[i][1] = n; orig_ok[i] = 1; }   /* the table's own (or a mod's) */
         if (!orig_ok[i]) { exe_entry(hub_id[i], &orig[i][0], &orig[i][1]); orig_ok[i] = 1; }
-        mem_w32(a, on ? vf[i].lba : orig[i][0]);
-        mem_w32(a + 4, on ? vf[i].n : orig[i][1]);
+        const VFile *s2 = se && i == F_LP ? &sv[0] : se && i == F_MOD ? &sv[1] : NULL;
+        mem_w32(a, s2 ? s2->lba : on ? vf[i].lba : orig[i][0]);
+        mem_w32(a + 4, s2 ? s2->n : on ? vf[i].n : orig[i][1]);
     }
     for (int db = 16; db <= 31; db++) {               /* return spots (see RET_TAB) */
         const int set = on && ((db == CHEST_DB && chest == 1) || (db >= 23 && golfmoved == 1));
@@ -1381,10 +1497,13 @@ static void apply(void) {
     }
     uint32_t pool;
     memcpy(&pool, game_exe + 0x800 + (POOL_TAB + 4 - 0x80010000u), 4);
-    mem_w32(POOL_TAB + 4, on ? pool + POOL_MORE : pool);
-    if (on) hub_heap_ext();
+    mem_w32(POOL_TAB + 4, on || se ? pool + POOL_MORE : pool);
+    if (on || se) hub_heap_ext();
     static int last = -1;
-    if (on != last) { rt_logf("hubworld: %s\n", on ? "family room + garage on" : "off (original house)"); last = on; }
+    if ((on | se << 1) != last) {
+        rt_logf("hubworld: %s%s\n", on ? "family room + garage on" : "off (original house)", se ? ", seasonal decorations on" : "");
+        last = on | se << 1;
+    }
 }
 /* the game's file readers (a0 = file id) */
 void hubrooms_file(uint32_t id) {
@@ -1398,11 +1517,21 @@ static int bcd(int v) { return ((v / 10) << 4) | (v % 10); }
 int hub_sector(uint32_t lba, uint8_t *out) {
     if (lba < HUB_LBA || lba >= HUB_LBA + HUB_NSECT) return 0;
     if (lg < 0) lg = getenv("RUGRATS_HUBLOG") != NULL;
-    if (state == 0) state = build() ? 1 : -1;   /* a quick load straight into the hub */
-    if (state < 0) return 0;
-    for (int i = 0; i < F_N; i++) {
-        const VFile *f = &vf[i];
-        if (lba < f->lba || lba >= f->lba + f->nsect) continue;
+    if (lba >= SEAS_LBA) {   /* Seasonal Decorations' files (a quick load straight into the hub: the mode the
+                                state's file table was set up for = whether its level entry is the merged one) */
+        if (sstate <= 0) {
+            const uint32_t l = mem_r32(FILE_TAB + hub_id[F_LEVEL] * 8u);
+            const int full = l >= HUB_LBA && l < SEAS_LBA;
+            if (full && state == 0) state = build() ? 1 : -1;
+            if (!seas_ready(full && state > 0 ? 1 : 2)) return 0;
+        }
+    } else {
+        if (state == 0) state = build() ? 1 : -1;   /* a quick load straight into the hub */
+        if (state < 0) return 0;
+    }
+    for (int i = 0; i < F_N + 2; i++) {
+        const VFile *f = i < F_N ? &vf[i] : &sv[i - F_N];
+        if (!f->d || lba < f->lba || lba >= f->lba + f->nsect) continue;
         uint32_t k = lba - f->lba, a = lba + 150;
         memset(out, 0, 2352);
         out[0] = 0; memset(out + 1, 0xFF, 10);

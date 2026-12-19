@@ -232,6 +232,9 @@ static MenuItem menu_items[] = {
       "Level; Grandpa naps, DiDi washes up, Stu types, Angelica eats cookies, twins fill a bucket, Chuckie and "
       "Susie kick a ball; replay finished bonus stages; alphabet block back. Applies on house load. Off: original.",
       T_ENH },
+    { "Seasonal Decorations", MI_CHOICE, &opt.seasonal, v_bool, 2, off_on, NULL, NULL, "game", "seasonal", NULL,
+      "On: a Christmas tree with presents underneath stands in the house's living room. Applies when the house "
+      "loads (enter and leave a level). Off: no decorations.", T_ENH },
     { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
       "Fixed: the bulbs over the bathroom mirror get their texture (no green squares) and the living-room toys "
       "and alphabet block can be picked up as in the house. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
