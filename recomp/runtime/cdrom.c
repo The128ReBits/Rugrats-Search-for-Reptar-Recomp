@@ -127,6 +127,29 @@ static void db22_start(uint32_t lba, uint8_t *out) {
     if (!memcmp(p, old, 28)) memcpy(p, neu, 28);
 }
 
+/* Golf bag in Let There Be Light (2026-12-18, user): Hub World Enhancements moves the hub's golf bag into the front
+   door closet, but db 12 keeps its own bag (object 964, the night copy) in the front room corner by the closet, and
+   there the closet door is shut. With the option on, DB12LP.BIN record 186 (kind 1, object 964 at 27939,-568,-9604)
+   is rewritten to kind 5 as its sector is read: the spawn loop 800454dc skips kind 5 records (-> 80045e3c), so
+   the bag is not spawned. Only when the record still holds the disc's bytes. Also called by crbath.c for its own
+   copy of DB12LP.BIN ("Let There Be Light" stair banister; same record layout). RUGRATS_LTBLGOLF=0/1 overrides. */
+int hubrooms_on(void);   /* hubrooms.c: Hub World Enhancements */
+#define LTBL_GOLF_OFF 17860u                   /* record 186: 4 + 96 * 186 */
+void ltbl_golf_fix(uint8_t *d, uint32_t off, uint32_t n) {   /* d = n bytes of DB12LP.BIN from file offset off */
+    static const int32_t old[5] = { 1, 964, 27939, -568, -9604 };
+    static int env = -2;
+    if (off > LTBL_GOLF_OFF || off + n < LTBL_GOLF_OFF + 20) return;
+    if (env == -2) { const char *e = getenv("RUGRATS_LTBLGOLF"); env = e ? atoi(e) != 0 : -1; }
+    if (!(env >= 0 ? env : hubrooms_on())) return;
+    uint8_t *p = d + (LTBL_GOLF_OFF - off);
+    if (memcmp(p, old, 20)) return;
+    const int32_t kind = 5;
+    memcpy(p, &kind, 4);
+}
+static void ltbl_golf(uint32_t lba, uint8_t *out) {
+    if (lba >= 120904u && lba < 120904u + 14u) ltbl_golf_fix(out + 24, (lba - 120904u) * 2048u, 2048u);   /* DB12LP.BIN */
+}
+
 /* db 0, the "Animation Testing Database" (hooks.c db0_restore, 2026-12-07, user): its texture sheet slot (file id 499)
    holds the menus' DB00A.RAW, a 512 x 256 sheet (256 KB), but the level loader uploads every sheet as 576 x 256, so
    the rows sheared into stripes and the last 28 rows (LEVEL00's palettes) were never loaded. LEVEL00.BIN's own room
@@ -209,6 +232,7 @@ int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
     if (fread(out, 1, 2352, disc) != 2352) return 0;
     bath_ceiling(lba, out);
     db22_start(lba, out);
+    ltbl_golf(lba, out);
     return 1;
 }
 

@@ -772,6 +772,7 @@ int crbath_sector(uint32_t lba, uint8_t *out) {
         memcpy(out + 20, out + 16, 4);
         uint32_t off = k * 2048, m = f->n - off < 2048 ? f->n - off : 2048;
         memcpy(out + 24, f->d + off, m);
+        if (S->db == 12 && i == F_LP) { void ltbl_golf_fix(uint8_t *, uint32_t, uint32_t); ltbl_golf_fix(out + 24, off, m); }   /* cdrom.c: golf bag (Hub World) */
         return 1;
     }
     return 0;
