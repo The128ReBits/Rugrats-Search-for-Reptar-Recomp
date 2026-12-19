@@ -1448,6 +1448,29 @@
       }
     },
     {
+      "id": "game_seasonal",
+      "label": "Seasonal Decorations",
+      "help": "On: a Christmas tree with a few presents underneath stands in the house's living room (our own models, drawn by the game like its other furniture). Applies when the house loads.",
+      "group": "Enhancements",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/seasonal": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "game/seasonal": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/seasonal": "1"
+      }
+    },
+    {
       "id": "game_egg_fixes",
       "label": "Egg Hunt Fixes",
       "help": "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, and the toys that can be picked up in the house (and the alphabet block) can be picked up too. Applies when Egg Hunt starts. Original: as on the disc.",
