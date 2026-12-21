@@ -88,6 +88,7 @@ static const Hook HOOKS[] = {
     { 0x8008864cu, "spawn particle from descriptor a0 (feather rate match, RUGRATS_PARTLOG)" },
     { 0x80057214u, "set animation speed obj+0xe4 (clamp): Walk After Shooting option resets the walk to 1x after a shot" },
     { 0x800631d8u, "player Triangle target finder (debug log RUGRATS_ENTLOG)" },
+    { 0x8004f4a0u, "hinged door Triangle handler (door, player): Hub World Enhancements' baby gate shuts / opens both ways" },
     { 0x8004f78cu, "level entrance Triangle handler (obj, player): obj+108 = db (debug log RUGRATS_ENTLOG)" },
     { 0x800781f8u, "queue 'leave level for db a1' message: After Last Piece option drops the go-to-final-level (db 7) one" },
     { 0x80033818u, "room draw (room, cam, rect): db 12 draws the hub's kitchen doorway arch after room 27 (Let There Be Light Fixes)" },

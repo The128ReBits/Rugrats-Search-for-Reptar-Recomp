@@ -1410,6 +1410,13 @@ are on the shared character page every level loads. Both stand on Chuckie's quie
 cutscene (`CINEPAK3.BIN`, stream 0, packets 151..250). Debug: prefixes `CHUCKIE` / `SUSIE` as above
 (`RUGRATS_CHUCKIELOG=1` also logs each kick).
 
+Baby gate (same option, 2026-12-20; hooks.c `gate_*`, `rt_hook_8004f4a0`): the playpen gate in the living room is one of
+the game's hinged doors that was never finished. The house places it already open, so Triangle swung it a second time,
+at 1/16 of a door's speed, through its own fence, and it never counted as done. Now it starts open as before, Triangle
+shuts it and opens it again at door speed with the doors' sounds, away from the player (outward from inside the pen,
+inward from outside), from anywhere along the gate. Shut it blocks the way. A cutscene gets it back open. Works with
+older save states. `RUGRATS_GATELOG=1` logs it.
+
 Bonus stage replay (same option; hubrooms.c `bonus[]` + hooks.c `bonus_frame`): the game sends you to a bonus stage instead of
 the house after a count of first-time level clears (2nd -> No More Cookies, 3rd -> Mirrorland, 5th -> Touchdown Tommy,
 7th -> Gold Rush) and never again. Touchdown Tommy's chocolate milk bottle (object 259; its model is the stage's

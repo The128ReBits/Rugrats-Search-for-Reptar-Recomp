@@ -3886,6 +3886,7 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) egg_toys_frame();   /* Egg Hunt Toys */
     if (!lbl_inside) { void eggrival_frame(void); eggrival_frame(); }   /* Angelica in Egg Hunt (eggrival.c) */
     if (!lbl_inside) { void hooks_hubblock_frame(void); hooks_hubblock_frame(); }   /* Hub World Enhancements: alphabet block */
+    if (!lbl_inside) { void hooks_gate_frame(void); hooks_gate_frame(); }   /* Hub World Enhancements: baby gate */
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
     if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */
     if (!lbl_inside) { void posefile_frame(void); posefile_frame(); }   /* Pose Kit preview (posefile.c), after the posed parents */
@@ -5514,11 +5515,14 @@ static int entlog_on(void) { if (entlog < 0) entlog = getenv("RUGRATS_ENTLOG") !
 void f_800631d8(void);
 int rt_hook_800631d8(void) {
     static int inside;
-    if (inside || !entlog_on()) return 0;
+    if (inside) return 0;
     uint32_t p = cpu.r[4], ra = cpu.r[31], before = mem_r32(p + 244);
+    void hooks_gate_reach(uint32_t p);
     inside = 1;
     f_800631d8();
     inside = 0;
+    hooks_gate_reach(p);   /* Hub World Enhancements: the baby gate's far half */
+    if (!entlog_on()) return 1;
     uint32_t t = mem_r32(p + 244);
     rt_logf("ent: finder ra %08x player %08x target %08x -> %08x (cand %08x n %d) model %d\n", ra, p, before, t,
             mem_r32(p + 256), mem_r8(p + 255), t ? mem_r16(t + 150) : -1);
@@ -5851,6 +5855,94 @@ void hooks_hubblock_frame(void) {
         if (getenv("RUGRATS_HUBBLOCKLOG")) rt_logf("hubblock: obj %08x shown, room %d flags %08x\n", obj, mem_r8(obj + 59), mem_r32(obj));
     }
     memcpy(cpu.r, save, sizeof cpu.r);
+}
+/* ---- Baby gate (part of Hub World Enhancements, 2026-12-20, user) --------------------------------------------------
+   The playpen gate in the living room (object 431, spawn id 453) is an ordinary hinged door (init 8004860c, Triangle
+   handler obj+0x54 = 8004f4a0, step obj+0x44 = 8004f868 every 1/30 s) that was never finished: the hub places it
+   already open (base yaw 1308 = 115 degrees), so Triangle swung it another 110 degrees into its own fence, at speed 32
+   (doors: 512 / 1024), where a step is 1 unit and the "past the target" end test is never met: stuck for good.
+   Here it gets a real shut position (base yaw 0 = the gap in the pen, as in the unused house db 22) and starts open at
+   1308, so the room looks as before. Triangle shuts it, or opens it away from Tommy: outward (1308) from inside the
+   pen, inward (GATE_IN, clear of the fence beside the hinge) from outside. The game's own step does the rest; it waits
+   while someone stands in the way. Fields: +0xa8 angle, +0xae shut, +0xb0 speed, +0xb6 open, +0xba target, +0xc0 base
+   yaw, +0xcc timer, +0xd0 1 = door sounds, +0x3c bit 1 = open. Also repairs states saved with the old gate.
+   A streamed cutscene gets it back in the disc's pose. Option off: back to the disc's values. RUGRATS_GATELOG=1 logs. */
+#define GATE_OPEN 1308
+#define GATE_IN   (-1024)
+#define GATE_Z    18532
+static int gate_is(uint32_t o) {
+    return o && mem_r16(o + 150) == 431 && mem_r32(o + 0x54) == 0x8004f4a0u && (int32_t)mem_r32(o + 24) == 4843 &&
+           (int32_t)mem_r32(o + 32) == GATE_Z;
+}
+static int gate_fixed(uint32_t o) { return mem_r32(o + 0xc0) == 0; }   /* the disc's gate has 1308 here */
+static void gate_pose(uint32_t o, int fix) {   /* standing open where the disc has it, no swing running */
+    const uint32_t tmr = mem_r32(o + 0xcc);
+    if (tmr) gcall(0x80072bf0u, f_80072bac, tmr, 0, 0, 0);
+    mem_w32(o + 0xcc, 0);
+    mem_w32(o + 0xc0, fix ? 0 : GATE_OPEN);
+    mem_w16(o + 0xa8, fix ? GATE_OPEN : 0);
+    mem_w16(o + 0xb0, fix ? 512 : 32);
+    mem_w16(o + 0xb6, fix ? GATE_OPEN : 1250);
+    mem_w16(o + 0xba, 0);
+    mem_w8(o + 0xd0, fix ? 1 : 0);
+    mem_w16(o + 0x24, GATE_OPEN);
+    mem_w32(o + 0x3c, fix ? mem_r32(o + 0x3c) | 2u : mem_r32(o + 0x3c) & ~2u);
+    if (getenv("RUGRATS_GATELOG")) rt_logf("gate: obj %08x %s\n", o, fix ? "open, can be shut" : "as on the disc");
+}
+static void gate_check(int cutscene) {
+    if (mem_r32(0x800C5678u) != 1) return;
+    uint32_t save[32];
+    memcpy(save, cpu.r, sizeof save);
+    const uint32_t o = gcall(0x80078be4u, f_800461f4, 453, 0, 0, 0);
+    if (gate_is(o)) {
+        const int fix = hubrooms_on();
+        if (gate_fixed(o) != fix) gate_pose(o, fix);
+        else if (cutscene && fix && (mem_r32(o + 0xcc) || (int16_t)mem_r16(o + 0xa8) != GATE_OPEN)) gate_pose(o, 1);
+    }
+    memcpy(cpu.r, save, sizeof cpu.r);
+}
+void hooks_gate_frame(void) { if (!hooks_cutscene_running()) gate_check(0); }
+void hooks_gate_cut(void) { gate_check(1); }
+/* The Triangle finder 800631d8 measures reach and facing to an object's origin, for a door its hinge. The gate is longer
+   (2151) than the doors, so its latch half could not be used. When the finder found nothing: the gate counts if the
+   player stands within GATE_REACH of any point along it and faces that point (within 60 degrees). Same result fields. */
+#define GATE_REACH 900
+void hooks_gate_reach(uint32_t p) {
+    if (p != 0x800E2B48u || mem_r32(p + 244) || mem_r32(p + 248) || mem_r32(0x800C5678u) != 1 || !hubrooms_on() ||
+        mem_r8(cpu.r[28] + 0x484)) return;
+    uint32_t save[32];
+    memcpy(save, cpu.r, sizeof save);
+    const uint32_t o = gcall(0x80078be4u, f_800461f4, 453, 0, 0, 0);
+    memcpy(cpu.r, save, sizeof cpu.r);
+    if (!gate_is(o) || !gate_fixed(o)) return;
+    const double a = (int16_t)mem_r16(o + 0x24) * 6.283185307 / 4096, dx = cos(a), dz = -sin(a);
+    const double px = (int32_t)mem_r32(p + 24) - (int32_t)mem_r32(o + 24), pz = (int32_t)mem_r32(p + 32) - (int32_t)mem_r32(o + 32);
+    double t = px * dx + pz * dz;
+    t = t < 0 ? 0 : t > 2151 ? 2151 : t;
+    const double vx = t * dx - px, vz = t * dz - pz, d = sqrt(vx * vx + vz * vz);
+    const double fx = (int16_t)mem_r16(p + 8) / 4096.0, fz = (int16_t)mem_r16(p + 20) / 4096.0;
+    if (abs((int32_t)mem_r32(p + 28) - 779) > 400 || d > GATE_REACH || vx * fx + vz * fz < 0.5 * d) return;
+    mem_w32(p + 244, o);
+    mem_w8(p + 252, 0);
+}
+void f_8006f26c(void);
+int rt_hook_8004f4a0(void) {   /* Triangle on a hinged door (door, player) */
+    const uint32_t o = cpu.r[4], pl = cpu.r[5];
+    if (mem_r32(0x800C5678u) != 1 || !gate_is(o) || !gate_fixed(o)) return 0;
+    if (mem_r32(o + 0xcc)) { cpu.r[2] = 1; return 1; }                 /* still swinging */
+    const int open = (mem_r32(o + 0x3c) & 2u) != 0;
+    const int to = (int32_t)mem_r32(pl + 32) > GATE_Z ? GATE_OPEN : GATE_IN;
+    if (!open) mem_w16(o + 0xb6, (uint16_t)to);
+    mem_w16(o + 0xba, open ? 0 : (uint16_t)to);
+    uint32_t save[32];
+    memcpy(save, cpu.r, sizeof save);
+    gcall(0x8004f690u, f_8006f26c, open ? 0xf : 0xe, 0, 0, 0);          /* the doors' own sounds */
+    const uint32_t tmr = gcall(0x8004f6b4u, f_80072b48, o, 0x88, 0, 0);
+    memcpy(cpu.r, save, sizeof cpu.r);
+    mem_w32(o + 0xcc, tmr);
+    if (getenv("RUGRATS_GATELOG")) rt_logf("gate: %s to %d\n", open ? "shutting" : "opening", open ? 0 : to);
+    cpu.r[2] = (uint32_t)-1;
+    return 1;
 }
 /* ---- Sleeping Grandpa (part of Hub World Enhancements, 2026-11-26, user) -------------------------------------------
    The opening cinematic (OPEN.BIN, before the title) shows Grandpa asleep in the living room's green armchair. He is
@@ -6314,6 +6406,7 @@ int rt_hook_8007412c(void) {
     if (inside) return 0;
     { void eggrival_release(void); eggrival_release(); }     /* Angelica in Egg Hunt: the ending gets her as the game left her */
     { void hooks_grandpa_cut(void); hooks_grandpa_cut(); }   /* Hub World Enhancements: Grandpa's eyes open again */
+    { void hooks_gate_cut(void); hooks_gate_cut(); }         /* Hub World Enhancements: baby gate as on the disc */
     { void hubrooms_golf_cut(void); hubrooms_golf_cut(); }   /* Hub World Enhancements: golf bag on the bedside table */
     uint32_t gp = cpu.r[28];
     uint32_t cnt0 = mem_r16(gp + 3508);

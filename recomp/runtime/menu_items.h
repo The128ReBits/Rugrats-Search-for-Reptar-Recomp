@@ -228,9 +228,9 @@ static MenuItem menu_items[] = {
       "no beige bathroom ceiling patch; kitchen drawer has a top; flowers on the ground; family portrait in "
       "the front room; garage door opener; thrown toys land on the floor, not in it. Original: as on the disc.", T_ENH },
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
-      "On: explore the family room, garage and front door closet (golf bag inside); toy chest opens the Training "
+      "On: family room, garage and front door closet (golf bag); toy chest opens the Training "
       "Level; Grandpa naps, DiDi washes up, Stu types, Angelica eats cookies, twins fill a bucket, Chuckie and "
-      "Susie kick a ball; replay finished bonus stages; alphabet block back. Applies on house load. Off: original.",
+      "Susie kick a ball; replay bonus stages; alphabet block back; playpen gate works. Applies on house load. Off: original.",
       T_ENH },
     { "Seasonal Decorations", MI_CHOICE, &opt.seasonal, v_bool, 2, off_on, NULL, NULL, "game", "seasonal", NULL,
       "On: a Christmas tree with presents underneath stands in the house's living room. Applies when the house "
