@@ -201,7 +201,7 @@ OT ps_h(P i) {
    sample); the comments there explain the rules ---- */
 #define SAME(oi, id) ((id) != 0u && ((oi) == (id) || (cf2.z != 0u && (oi) == ((id) | 0x1000u))))
 float OZK(P i) { return ((i.a.z >> 16) & 0xFFFu) >= 4091u ? asfloat(cf2.w) : asfloat(cfg.w); }
-uint OZID(P i) { uint id = (i.a.z >> 16) & 0x1FFFu;
+uint OZID(P i) { if ((i.a.z & 0x8000u) != 0u) return 4089u; uint id = (i.a.z >> 16) & 0x1FFFu;
   return id | (cf2.z != 0u && id != 0u && (i.a.z & 0x20000000u) != 0u ? 0x1000u : 0u); }
 bool lowhid(float iz, uint id, float o) {
   if ((id & 0xFFFu) != 4092u || o <= 0) return false;
@@ -216,7 +216,7 @@ bool ohid(P i, float o) {
   if (lowhid(iz, id, o)) return true;
   if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&
       (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||
-       (oi != 0u && (i.a.z & 0x80000000u) != 0u))) {
+       (oi != 0u && oi != 4089u && (i.a.z & 0x80000000u) != 0u))) {
     float kf = iz * (asfloat(cfg.z) + ex.w);
     if (SAME(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) return true;
   }

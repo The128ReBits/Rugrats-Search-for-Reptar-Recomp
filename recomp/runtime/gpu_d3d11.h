@@ -33,7 +33,8 @@ enum {
     HWF_DEPTH = 3, HWF_TEX = 4, HWF_RAW = 8, HWF_SEMI = 16, /* semi mode at bits 5-6 */
     HWF_DITHER = 128, HWF_MASK = 256, HWF_RECT = 512, HWF_FLIPX = 1024, HWF_FLIPY = 2048,
     HWF_FILL = 1 << 12, HWF_BLIT = 2 << 12,
-    HWF_FULL = 1 << 14   /* shaded colour kept at full precision (no 5-bit truncation; opt.dither 2) */
+    HWF_FULL = 1 << 14,  /* shaded colour kept at full precision (no 5-bit truncation; opt.dither 2) */
+    HWF_BACK = 1 << 15   /* TW face that stores model id OID_BACKID in oz (gpu.c back_store; shader OZID) */
 };
 
 int hw_begin(int s);               /* create / resize the hi-res target at s x; 0 = not available */

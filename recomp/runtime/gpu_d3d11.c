@@ -96,7 +96,8 @@ static const char hw_src[] =
     "#define SAME(oi, id) ((id) != 0u && ((oi) == (id) || (cf2.z != 0u && (oi) == ((id) | 0x1000u))))\n"
     /* posed parents (hooks.c, model ids 4093..4095): stored with their own small gap (cf2.w = gpu_posed_k) */
     "float OZK(P i) { return ((i.a.z >> 16) & 0xFFFu) >= 4091u ? asfloat(cf2.w) : asfloat(cfg.w); }\n"
-    "uint OZID(P i) { uint id = (i.a.z >> 16) & 0x1FFFu;\n"
+    /* back-facing faces (gpu.c back_store, flag HWF_BACK): the reserved id 4089 (OID_BACKID), only for room over object */
+    "uint OZID(P i) { if ((i.a.z & 0x8000u) != 0u) return 4089u; uint id = (i.a.z >> 16) & 0x1FFFu;\n"
     "  return id | (cf2.z != 0u && id != 0u && (i.a.z & 0x20000000u) != 0u ? 0x1000u : 0u); }\n"
     /* MSAA: the oz readers shade once per pixel and test oz for every sample, writing the passing samples as
        SV_Coverage (ANDed with the raster coverage by the hardware). They used to run per sample (SV_SampleIndex),
@@ -118,7 +119,7 @@ static const char hw_src[] =
     "  if (lowhid(iz, id, o)) return true;\n"
     "  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&\n"
     "      (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||\n"
-    "       (oi != 0u && (i.a.z & 0x80000000u) != 0u))) {\n"
+    "       (oi != 0u && oi != 4089u && (i.a.z & 0x80000000u) != 0u))) {\n"
     "    float kf = iz * (asfloat(cfg.z) + ex.w);\n"
     "    if (SAME(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) return true;\n"
     "  }\n"
@@ -145,7 +146,7 @@ static const char hw_src[] =
     "  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&\n"
     "      (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||\n"
     /* glass drawn at the end of the list (bit 31, OID_GLASS, gpu.c glass_q): behind ANY stored model pixel */
-    "       (oi != 0u && (i.a.z & 0x80000000u) != 0u))) {\n"
+    "       (oi != 0u && oi != 4089u && (i.a.z & 0x80000000u) != 0u))) {\n"
     /* floor-like still prop faces (bit 30, OID_FLOOR): only when also past the floor gap (ex.w = gpu_floor_k) */
     "    float kf = iz * (asfloat(cfg.z) + ex.w);\n"
     "    if (SAME(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) discard;\n"

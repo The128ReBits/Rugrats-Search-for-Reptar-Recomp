@@ -211,6 +211,21 @@ int gpu_room_obj_span(void) {
    the house stairs looked behind the handrail and left its pixels (flicker through the wall). They use their NEAR
    candidates here (Vtx.izn, D3D11 HwVert.zn). RUGRATS_ROOMOBJWNT: 2 = near (default), 1 = far (before 2026-11-10),
    0 = they do not take part (paint and clear the object depth: the armchair skirt lost its triangle again). */
+/* Back-facing object faces keep room pieces off too (2026-12-18, user: Mirrorland, stick camera right: the end of the
+   lower wall shelf blinked in at the right screen edge). Many props are drawn without face culling, and some of
+   their faces are wound backwards (the shelf's top, seen from above). Such a face stored no object depth (see
+   objsort above: back faces store nothing), so the back-wall tile the game sorted after it (room pieces go by their
+   farthest corner; the shelf top runs into the wall, its far end deeper than the tile) painted over the shelf's end
+   wherever that tile came after it in the list. Now an opaque back-facing face of a model stores its depth with the
+   reserved id OID_BACKID: room over object leaves its nearer pixels alone (true depth), and since that id matches no
+   model, no object face is hidden by it (the "behind any model pixel" bit OID_GLASS skips it too: first version
+   hid Stu's crate top behind Tommy's inner leg faces, a dark patch at his foot, save stu_hands_s3_2009).
+   Part of objsort. RUGRATS_BACKSTORE=0 = old. */
+static int back_store(void) {
+    static int r = -1;
+    if (r < 0) r = getenv("RUGRATS_BACKSTORE") ? atoi(getenv("RUGRATS_BACKSTORE")) != 0 : 1;
+    return r && gpu_room_obj();
+}
 int gpu_room_obj_wnt(void) {
     static int r = -1;
     if (r < 0) r = getenv("RUGRATS_ROOMOBJWNT") ? atoi(getenv("RUGRATS_ROOMOBJWNT")) : 2;
@@ -1361,7 +1376,7 @@ static void tri_t(const St *st, const Tgt *T, int band, int nb, Vtx a, Vtx b, Vt
                     const unsigned oi = oz_id(ozrow[x]);
                     if (myid && (oi == myid || (oi == (myid | OID_ACTOR) && gpu_propsort()))) continue;   /* own model (a still
                                                                                    prop stores its pixels with OID_ACTOR) */
-                    if (oi && ((unsigned)a.oid & OID_GLASS)) continue;   /* glass drawn last: behind any model (glass_q) */
+                    if (oi && oi != OID_BACKID && ((unsigned)a.oid & OID_GLASS)) continue;   /* glass drawn last: behind any model (glass_q); not back faces (back_store) */
                     if ((oi & OID_ACTOR) && ((unsigned)a.oid & OID_STATIC)) {   /* still prop behind a character / another still prop */
                         if (!((unsigned)a.oid & OID_FLOOR)) continue;
                         const float kf = (float)fz * (gpu_depth_k() + gpu_floor_k());   /* floor-like: only well behind */
@@ -1370,7 +1385,7 @@ static void tri_t(const St *st, const Tgt *T, int band, int nb, Vtx a, Vtx b, Vt
                 }
                 if (dm == DM_TW) {
                     const unsigned st_bit = myid && ((unsigned)a.oid & OID_STATIC) && gpu_propsort() ? OID_ACTOR : 0;
-                    float zs = oz_pack(objsort_store_id((float)fz, myid), myid | st_bit);
+                    float zs = oz_pack(objsort_store_id((float)fz, myid), ((unsigned)a.oid & OID_BACK) ? OID_BACKID : myid | st_bit);
                     if (zs > ozrow[x]) ozrow[x] = zs;
                 }
             }
@@ -1806,6 +1821,7 @@ static void hw_tri(const St *st, Vtx a, Vtx b, Vtx c, int textured, int gouraud,
     int dith = st->dither && (gouraud || (textured && !raw));
     uint32_t fl = hw_flags(st, textured, raw, semi_on, dith, depth), tp = hw_tpage(st, tpx, tpy);
     if (a.dm == DM_TEST || a.dm == DM_TW) fl |= (uint32_t)(a.oid & (OID_MASK | OID_STATIC | OID_FLOOR | OID_GLASS)) << 16;   /* model id + "behind characters" bit 29 + floor-like bit 30 + glass bit 31 (objsort, ps_to / ps_ow) */
+    if (a.dm == DM_TW && ((unsigned)a.oid & OID_BACK)) fl |= HWF_BACK;   /* back_store: oz gets OID_BACKID */
     if (a.dm == DM_WRITE || a.dm == DM_WNT) {   /* zl for the shader's zlim(): 512 steps per octave from 1/64, rounded up */
         int q = a.zl > 0 ? (int)ceil((log2((double)a.zl) + 6.0) * 512.0) : 0;
         fl |= (uint32_t)(q < 0 ? 0 : q > 8191 ? 8191 : q) << 16;
@@ -3208,6 +3224,11 @@ static void exec_poly(uint32_t *f) {
                 for (k = 0; k < nv; k++) v[k].oid = id;
                 if (id && (int64_t)(v[1].x - v[0].x) * (v[2].y - v[0].y) - (int64_t)(v[1].y - v[0].y) * (v[2].x - v[0].x) > 0)
                     dm = DM_TW;
+                else if (id && back_store()) {   /* see back_store */
+                    dm = DM_TW;
+                    for (k = 0; k < nv; k++) v[k].oid |= (int)OID_BACK;
+                    if (gpu_cmdlog) rt_logf("   backstore: back-facing, stores room-only depth\n");
+                }
             }
             /* Object corner off its own tag (2026-11-20, user: Reptar 2010, a window box hidden under a wall-grey prop
                face until the camera moved): a prop face's corner took 0.413 from the pixel table (another object
@@ -3317,14 +3338,15 @@ static void exec_poly(uint32_t *f) {
         for (int k = 0; k < nv; k++) v[k].oid |= (int)OID_GLASS;
         glass_cur = 1;
         if (gpu_cmdlog) rt_logf("   glass: hi-res held back (glass_q)\n");
-    } else if (glass_n && dm != DM_WRITE && dm != DM_TW && (dm != DM_WNT || glass_wnt_on())) {
+    } else if (glass_n && dm != DM_WRITE && (dm != DM_TW || ((unsigned)v[0].oid & OID_BACK)) && (dm != DM_WNT || glass_wnt_on())) {
+        /* (back_store faces as before: glass does not test their stored id) */
         /* the glass only moves past pieces whose depth hides it where they are in front: room pieces that test and
            write depth (depth buffer) and objsort faces (oz). Anything else (pieces without usable depth next to the
            lens, write-notest room pieces, objects without a model id, 2D) keeps the game's order: held glass it
            overlaps first (a crate corner at the lens was painted over; engine-room glass ~19000 away showed as a
            light-blue slab on the db 5 corridor wall next to the door frame, a write-notest piece at ~13000, in some
            frames: 2026-11-12, RUGRATS_GLASSWNT=0 = old) */
-        glass_flush_over(v, nv, dm);
+        glass_flush_over(v, nv, dm == DM_TW ? DM_TEST : dm);
     }
     if (opt.subpixel && dm && dm != DM_HUD && dm != DM_HTEST) {   /* corner on an unsure shared pixel: own kind's position */
         const int c = (dm == DM_TEST || dm == DM_TW) ? 1 : 0;

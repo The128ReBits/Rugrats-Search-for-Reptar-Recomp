@@ -460,7 +460,11 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   corner + room gap), since only polygons whose depth ranges overlap can tie in the sort. Where a room pixel
   paints, the object depth gets a room mark (model id 0, blend MAX with the room depth; with the span rule also
   MIN with the polygon's near limit) instead of a clear; `RUGRATS_ROOMOBJGAP` = extra gap in camera units
-  (default 0). Unsure depths stay out of this rule (2026-11-10, a handrail by the house stairs flickered through
+  (default 0). Back-facing object faces (props drawn without face culling; some faces are wound backwards, e.g. a
+  Mirrorland wall shelf's top) take part too (`RUGRATS_BACKSTORE=0` = off): they store their depth with the reserved
+  model id 4089, which hides no object face, so a back-wall tile sorted after the shelf no longer paints over its
+  end (it blinked in at the right screen edge while the stick camera turned). GP0 log: `backstore`; D3D11 / SDL_GPU
+  flag bit 15 (`HWF_BACK`). Unsure depths stay out of this rule (2026-11-10, a handrail by the house stairs flickered through
   the wall while the stick camera turned): room pieces with a corner that has two room depths (write-notest) store
   the far one but use their near candidates for this rule (`RUGRATS_ROOMOBJWNT=2` default, `1` = far as before,
   `0` = they paint and clear the object depth); the game's 2D split midpoints also get the near average of their

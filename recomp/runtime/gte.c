@@ -375,7 +375,7 @@ static void rtp(int i, int last) {
         uint32_t h = (uint32_t)TR[0] * 73856093u ^ (uint32_t)TR[1] * 19349663u ^ (uint32_t)TR[2] * 83492791u;
         for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) h = h * 31u + (uint32_t)(uint16_t)RT[a][b];
         h = 1 + (h ^ h >> 16) % 4090u;
-        if (h == OID_FLASH) h = 1;   /* reserved (hooks.c flash_sort) */
+        if (h == OID_FLASH || h == OID_BACKID) h = 1;   /* reserved (hooks.c flash_sort, gpu.c back_store) */
         subpx_cur_oid = (gte_oid_fixed ? gte_oid_fixed : h) | gte_oid_bits;   /* fixed: one id for
                                                                                    every bone of a posed parent (hooks.c, 4092..4095) or Stu's crate (4091); hashed ids stay below */
     }

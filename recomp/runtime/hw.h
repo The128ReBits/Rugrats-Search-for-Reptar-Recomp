@@ -78,6 +78,9 @@ void gpu_glass_flush(void);                            /* draws the held-back gl
 int gpu_propsort(void);                                /* still props hide each other's faces behind them (gpu.c) */
 extern unsigned gte_oid_bits;                          /* OID_ACTOR / OID_STATIC of the object being drawn (hooks.c) */
 #define OID_FLASH 4090u                                /* reserved model id: Tommy holding the flashlight (hooks.c flash_sort) */
+#define OID_BACKID 4089u                               /* reserved model id stored by back-facing objsort faces (gpu.c
+                                                          back_store): matches no model, so it only keeps room pieces off */
+#define OID_BACK 0x10000u                              /* polygon oid only: back-facing face that stores OID_BACKID */
 extern unsigned gte_oid_fixed;                         /* != 0: model id for every point of the object being drawn (hooks.c, posed parents) */
 int subpx_oid(uint32_t sxy);                           /* model id of the object point(s) on that pixel, 0 = none / mixed */
 extern uint16_t vram[512 * 1024];
