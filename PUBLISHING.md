@@ -74,6 +74,8 @@ message of that commit).
 ## Before a release
 
 - Run the manual check; `git status` must show nothing unexpected.
+- Built files carry local paths too (`__FILE__`, debug info). `make_installer.py` scans every file it packs with
+  `release_check.package_personal()` and refuses the APK when one is found; never publish an APK that skipped it.
 - Release assets: source only, plus the **setup bundle** `dist/RugratsRecomp-Windows-x64.zip` made by
   `python -I recomp/tools/make_bundle.py` and by nothing else. It holds `RugratsLauncher.exe` (our own start stub,
   compiled by the script from `recomp/tools/launcher_stub.c`, icon drawn in code: the only exe of ours that may ship),

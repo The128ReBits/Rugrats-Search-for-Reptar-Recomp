@@ -71,7 +71,7 @@ downloads them) compile `gen/` (-O1) and the runtime (-O2) on every core -> `fil
 run-as`; Android then shows a test-build warning. Both APKs use the same package and key, so either replaces the
 other and keeps the app folder (disc, saves, ini). After an app update the installer builds the game again
 before starting it (`libmain.so` older than the APK), so new runtime code reaches the phone. Times on a Pixel 7 Pro: copy 1.8 s, recompile 3 s, compile 25 s,
-link 0.2 s. The APK is 84 MB: libraries in `lib/` are stored uncompressed (Android's 16 KB page check), so clang's two
+link 0.2 s. The APK is 76 MB: libraries in `lib/` are stored uncompressed (Android's 16 KB page check), so clang's two
 big ones (`libLLVM.so`, `libclang-cpp.so`, ~200 MB) go deflated into `assets/llvm.zip` instead (~62 MB); a build unpacks
 them to `files/llvm` (~2 s) and removes them afterwards. One build at a time: reopening the app mid-build shows that
 build. A copy or build runs `android/BuildService.java`, a foreground service, so it keeps going while another app
@@ -79,6 +79,11 @@ is in front (Android would freeze the app otherwise); compiling in the backgroun
 permission is asked for: the service needs only install-time permissions, and without the notification permission
 Android lists it under the quick settings' active apps instead of showing a progress notification. A build that
 ends in the background does not jump in front: the game starts when you come back to the app.
+
+Local paths: compilers write source paths into programs, so build SDL3 for Android with
+`-DCMAKE_C_FLAGS` / `-DCMAKE_CXX_FLAGS` holding `-ffile-prefix-map=<SDL3 source folder>=SDL3`. `make_installer.py`
+strips `libSDL3.so` (debug info) and refuses an APK with personal strings or local paths in any packed file
+(`release_check.package_personal()`, zips inside it included).
 
 Saves (`Android/data/recomp.rugrats/files`: `saves/card1.mcd`, `saves/rugrats_slotN.state`, `rugrats.ini`) survive an
 update (same package and key). Both APKs set `hasFragileUserData`, so Android 10+'s uninstall dialog offers to keep the

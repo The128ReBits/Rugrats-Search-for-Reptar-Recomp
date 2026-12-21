@@ -77,6 +77,42 @@ def private_patterns():
     return [re.compile(x, re.I) for x in pats]
 
 
+def package_personal(path, foreign=None):
+    """Personal strings / this PC's folders inside a finished package (zip, APK, tar), zips within it included: compilers put
+    source paths into programs (__FILE__, debug info), which the source checks above never see. Returns the reasons.
+    foreign: compiled pattern of names that are unchanged third-party files: any `C:\\Users\\...` example in them is fine,
+    our private strings and this PC's folders are not."""
+    import io
+    import tarfile
+    import zipfile
+    pats = [p for p in private_patterns() if p.pattern not in GENERIC_PRIVATE]
+    users = re.compile(rb"[A-Z]:[\\/]+Users[\\/]+(?!bob\b)[A-Za-z]", re.I)   # "bob": the example in SDL_filesystem.h
+    pats += [re.compile(re.escape(d.replace("\\", "/").encode()).replace(b"/", rb"[\\/]+"), re.I)
+             for d in (os.path.expanduser("~"), ROOT) if len(d) > 3]
+    bad = []
+
+    def scan(name, data):
+        for what, text in (("name", name.encode()), ("content", data)):
+            for p in pats + ([] if foreign and foreign.match(name) else [users]):
+                m = p.search(text)
+                if m:
+                    bad.append(f"  {name} ({what}): " + m.group(0).decode(errors="replace"))
+        if data[:4] == b"PK\3\4":
+            scan_zip(io.BytesIO(data), name + "!")
+
+    def scan_zip(f, pre):
+        with zipfile.ZipFile(f) as z:
+            for i in z.infolist():
+                scan(pre + i.filename, z.read(i))
+    if tarfile.is_tarfile(path):
+        with tarfile.open(path) as t:
+            for m in t:
+                scan(m.name, t.extractfile(m).read() if m.isfile() else m.linkname.encode())
+    else:
+        scan_zip(path, "")
+    return bad
+
+
 def check_file(path, data, priv):
     bad = []
     top = "/" not in path

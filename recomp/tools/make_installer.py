@@ -40,6 +40,7 @@ ROOT = os.path.dirname(RECOMP)
 TP = os.path.join(RECOMP, "thirdparty")
 sys.path.insert(0, RECOMP)
 sys.path.insert(0, HERE)
+import release_check  # noqa: E402
 import build  # noqa: E402  (newest, find_ndk, find_dxc, build_shaders, run, APK_PACKAGE, ANDROID_API, ANDROID_TARGET)
 
 TERMUX = "https://packages.termux.dev/apt/termux-main/"
@@ -215,7 +216,6 @@ def main():
         os.makedirs(d)
 
     # native: Termux clang/lld + libraries, SDL3, the recompiler
-    shutil.copy(os.path.join(sdl, "lib", "libSDL3.so"), libs)
     for dst, src in LIBS.items():
         b = open(os.path.join(clang, src), "rb").read()
         for o, n in RENAME.items():
@@ -224,6 +224,10 @@ def main():
     ndk = build.find_ndk("")
     host = {"nt": "windows-x86_64", "posix": "linux-x86_64" if sys.platform != "darwin" else "darwin-x86_64"}[os.name]
     ncc = os.path.join(ndk, "toolchains", "llvm", "prebuilt", host, "bin", "clang" + exe)
+    # stripped: SDL's debug info holds this PC's folder names (its __FILE__ strings need -ffile-prefix-map when SDL is
+    # built, see recomp/README.md "Android"); release_check.package_personal() refuses the APK if any are left
+    build.run([os.path.join(os.path.dirname(ncc), "llvm-strip" + exe), "--strip-unneeded", "-o",
+               os.path.join(libs, "libSDL3.so"), os.path.join(sdl, "lib", "libSDL3.so")])
     build.run([ncc, f"--target=aarch64-linux-android{build.ANDROID_API}", "-std=c11", "-O2", "-Wall", "-Wextra", "-fPIE", "-pie",
                "-s", "-Wl,-z,max-page-size=16384", "-o", os.path.join(libs, "librecomp_exe.so"), os.path.join(HERE, "recomp.c")])
 
@@ -327,6 +331,10 @@ def main():
         bad = [n for n in z.namelist() if n.endswith("libmain.so") or "recomp_" in n.replace("librecomp_exe", "")]
     if bad:
         sys.exit(f"refused: game code in the APK: {bad}")
+    bad = release_check.package_personal(raw)
+    if bad:
+        sys.exit("refused: personal strings / local paths in the APK:\n" + "\n".join(bad))
+    print("package check ok (no personal strings or local paths)")
     aligned = os.path.join(work, "aligned.apk")
     build.run([os.path.join(bt, "zipalign" + exe), "-f", "-P", "16", "4", raw, aligned])
     apk = os.path.join(out, "RugratsInstaller.apk")
