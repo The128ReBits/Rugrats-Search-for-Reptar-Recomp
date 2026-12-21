@@ -103,6 +103,18 @@ right half = camera). Off: the sticks are drawn at their rest places. Bright = o
 
 ## Linux
 
+**The download for players**: `python -I recomp/tools/make_linux.py` (on Windows) writes
+`dist/RugratsRecomp-Linux-x64.tar.xz` and `.AppImage` (the same files; `tools/squashfs.py` packs them, no other program
+needed). Both carry a Linux version of `recomplauncher.json`. The app in them (`recomp/linux/installer.c` + `installer_ui.h`) checks the disc,
+translates it with `tools/recomp.c`, compiles with the carried Zig (`zig cc`, glibc 2.31 or newer) and starts the game. The
+game folder is `~/.local/share/RugratsRecomp/game` (`$RECOMPLAUNCHER_DATA/game` under RecompLauncher). Without a window:
+`RugratsRecomp --prepare --game=<disc> --dir=<folder>` and `--play --dir=<folder>`. The script needs, in
+`recomp/thirdparty/`: the pinned Zig for Linux (`dl-zig/`) and Windows (`zig-win/`), SDL 3.4 built for Linux
+(`sdl3-linux/`), the SDL source (`sdl3-src/`, its licence) Noto Sans (`font-noto/`, the window's letters) and
+the pinned AppImage runtime (`dl-appimage/`).
+
+**Development build**:
+
 `python -I recomp/build.py <disc.bin> --target linux --out build_linux` cross-compiles an x86_64 Linux build on
 Windows: `build_linux/rugrats` (+ `rugrats.ini`; set `disc=` to the disc's Linux path, or pass it as the first
 argument). Same as Android: `--host sdl --plat posix --sdlgpu` (SDL_GPU on Vulkan, SPIR-V shaders), compiled with
@@ -116,7 +128,7 @@ Debian 13, Ubuntu 25.04, Fedora 42, Arch, SteamOS) plus a Vulkan driver. It link
 `SDL_LoadPNG`/`SDL_SavePNG` for texture packs) and looks them up at run time. With SDL < 3.4 `host_sdl.c` uses the
 CPU renderer (logged). Files live next to the program, as on Windows. Not yet: Discord status (Windows pipe only),
 DualSense extras (`pad_dualsense.c`, Windows; SDL still drives the pad), running `build.py` on Linux itself, a
-test on a Linux machine.
+test on a real graphics card (only a virtual machine so far).
 
 ## High frame rate
 

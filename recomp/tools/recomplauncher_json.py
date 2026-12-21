@@ -13,6 +13,9 @@ How it plays from RecompLauncher (the guide: https://recomplauncher.com/sdk-file
 Everything the game writes (rugrats.ini, saves/, mods/, rugrats.log) is next to the built Rugrats.exe, so in
 {data}/game: nothing under the release's own files, nothing outside the game's folder.
 make_bundle.py runs --check, and the file goes into the release zip next to RugratsLauncher.exe.
+
+The Linux download carries its own version, linux_text(), which make_linux.py puts in the package (a release file's
+recomplauncher.json counts for that download only). Its programs are RugratsRecomp --prepare / --play, which behave alike.
 """
 import json
 import os
@@ -106,8 +109,18 @@ def manifest():
     }
 
 
-def text():
-    return json.dumps(manifest(), indent=2, ensure_ascii=False) + "\n"
+def text(m=None):
+    return json.dumps(m or manifest(), indent=2, ensure_ascii=False) + "\n"
+
+
+def linux_text():
+    m = manifest()
+    # the first name is the AppImage's (the launcher unpacks it and starts its AppRun), the second the .tar.xz's program
+    m["prepare"]["program"] = m["start"]["program"] = ["RugratsRecomp-Linux-x64.AppImage", "RugratsRecomp"]
+    m["prepare"]["done"][0] = GAME + "/rugrats"
+    m["system"] = {"linux": {"glibc": "2.31", "graphics": {"vulkan": "1.0"}}}
+    m["settings"] = [s for s in m["settings"] if s["id"] != "discord_enabled"]   # Windows only so far
+    return text(m).replace("GPU (D3D11)", "GPU (Vulkan)")
 
 
 def main():
