@@ -1,6 +1,10 @@
 """Make the ready-to-run release folder: our source + a private Python + the C compiler. No game data.
 
-usage: python -I recomp/tools/make_bundle.py [--out DIR] [--no-zip] [--new-launcher]
+usage: python -I recomp/tools/make_bundle.py [--out DIR] [--no-zip] [--new-launcher] [--templeos]
+
+--templeos makes the TempleOS Edition instead (default dist/RugratsRecomp-TempleOS-Edition/ + .zip): the same, plus
+recomp/templeos/ and its edition.txt, which switches on the launcher's TempleOS button. The normal bundle has neither.
+Its zip's name must not say Windows-x64: RecompLauncher would take it for the normal download.
 
 Result (default dist/RugratsRecomp/ and dist/RugratsRecomp-Windows-x64.zip next to the repo's recomp/ folder; the
 system and processor in the zip's name are how RecompLauncher picks the download):
@@ -55,16 +59,19 @@ def step(s):
     print(s, flush=True)
 
 
-def source_files():
-    """Our own files, exactly as the allow-list .gitignore would publish them."""
+TOS = "recomp/templeos/"
+
+
+def source_files(templeos=False):
+    """Our own files, exactly as the allow-list .gitignore would publish them (TempleOS only for its own edition)."""
     out = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=ROOT, capture_output=True,
                          check=True).stdout.decode("utf-8").split("\0")
-    return sorted(p for p in out if p and os.path.isfile(os.path.join(ROOT, p)))
+    return sorted(p for p in out if p and (templeos or not p.startswith(TOS)) and os.path.isfile(os.path.join(ROOT, p)))
 
 
-def copy_source(dst):
+def copy_source(dst, templeos=False):
     priv = release_check.private_patterns()
-    files, bad = source_files(), []
+    files, bad = source_files(templeos), []
     for rel in files:
         data = open(os.path.join(ROOT, rel), "rb").read()
         for why in release_check.check_file(rel, data, priv):
@@ -75,6 +82,9 @@ def copy_source(dst):
         t = os.path.join(dst, rel)
         os.makedirs(os.path.dirname(t), exist_ok=True)
         shutil.copyfile(os.path.join(ROOT, rel), t)
+    if templeos:
+        with open(os.path.join(dst, *TOS.split("/"), "edition.txt"), "x", newline="\n") as f:
+            f.write("This file switches on the launcher's TempleOS button (tools/make_bundle.py --templeos).\n")
     step(f"source: {len(files)} files (release check ok)")
 
 
@@ -382,12 +392,13 @@ def refuse_game_data(out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", default=os.path.join(ROOT, "dist", "RugratsRecomp"))
+    ap.add_argument("--out", default="")
+    ap.add_argument("--templeos", action="store_true", help="make the TempleOS Edition")
     ap.add_argument("--no-zip", action="store_true")
     ap.add_argument("--new-launcher", action="store_true",
                     help="accept a RugratsLauncher.exe whose hash differs from LAUNCHER_SHA256 (needs new AV reports)")
     a = ap.parse_args()
-    out = os.path.abspath(a.out)
+    out = os.path.abspath(a.out or os.path.join(ROOT, "dist", "RugratsRecomp" + ("-TempleOS-Edition" if a.templeos else "")))
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "recomplauncher_json.py"), "--check"])
     if r.returncode:
         sys.exit("refused: recomplauncher.json does not match the settings table")
@@ -396,7 +407,7 @@ def main():
             sys.exit(f"{out} exists and is not an earlier bundle; pick another --out")
         shutil.rmtree(out)
     os.makedirs(out)
-    copy_source(out)
+    copy_source(out, a.templeos)
     copy_python(os.path.join(out, "python"))
     copy_toolchain(os.path.join(out, "toolchain"), os.path.join(ROOT, "dist", "cache", "llvm-mingw"))
     test_compile(out)
@@ -405,10 +416,12 @@ def main():
     write_licenses(out)
     drop_caches(out)
     refuse_game_data(out)
+    if a.templeos != os.path.isdir(os.path.join(out, *TOS.split("/"))):
+        sys.exit("refused: recomp/templeos belongs in the TempleOS Edition and nowhere else")
     size = sum(os.path.getsize(os.path.join(d, n)) for d, _, ns in os.walk(out) for n in ns)
     step(f"bundle: {out} ({size / 2**20:.0f} MB)")
     if not a.no_zip:
-        z = shutil.make_archive(out + "-Windows-x64", "zip", os.path.dirname(out), os.path.basename(out))
+        z = shutil.make_archive(out + ("" if a.templeos else "-Windows-x64"), "zip", os.path.dirname(out), os.path.basename(out))
         step(f"zip: {z} ({os.path.getsize(z) / 2**20:.0f} MB)")
 
 

@@ -6,7 +6,7 @@ Shortcut / Steam / uninstall:                 python -I recomp/launcher.py --sho
 Check the settings table against the game:    python -I recomp/launcher.py --check
 Mods:                                         --list-mods | --add-mod <zip|folder> [--replace] | --validate-mod <folder>
 RetroAchievements (casual):                   --ra-login <user> (asks for the password) | --ra-logout | --ra-status
-TempleOS version (experimental, VMware):       --templeos [--dir DIR]   (builds it when needed, then starts it)
+TempleOS Edition download only (VMware):       --templeos [--dir DIR]   (builds it when needed, then starts it)
 RecompLauncher setup step (no window):        --prepare [--game=<disc>] --dir=<folder>   (see recomplauncher.json)
 RecompLauncher Play:                          --play --dir=<folder> [game args]   (starts <folder>/Rugrats.exe)
 Double-click start:                           Launcher.bat in the repo root
@@ -32,8 +32,12 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "tools"))
 from psxdisc import EXPECTED_SHA1  # noqa: E402
-sys.path.insert(0, os.path.join(HERE, "templeos"))
-import tos_play  # noqa: E402
+# The TempleOS Edition is a download of its own (make_bundle.py --templeos writes this file into it). Without the file,
+# in the normal download and in a source checkout, the launcher shows nothing of it.
+TOS_EDITION = os.path.isfile(os.path.join(HERE, "templeos", "edition.txt"))
+if TOS_EDITION:
+    sys.path.insert(0, os.path.join(HERE, "templeos"))
+    import tos_play  # noqa: E402
 
 APP = "Rugrats: Search for Reptar"
 DISC_BYTES = 608424768
@@ -895,6 +899,9 @@ def tos_uninstall(d, purge, log):
     t = tos_folder(d)
     if not os.path.isdir(t):
         return
+    if not TOS_EDITION:   # made by the TempleOS Edition's launcher, which knows what is in there
+        log(f"Left alone: {t} (the TempleOS Edition's own launcher removes it)")
+        return
     if tos_running(d):
         raise InstallError("TempleOS is still running: shut its virtual machine down first.")
     ours = re.compile(r"rugrats\.iso(\.part)?|TempleOS(-\d+)?\.(ISO|ISO\.part|vmx|vmx\.part|vmxf|vmsd|nvram|scoreboard)|nvram|built\.txt|vmware(-\d+)?\.log"
@@ -1679,7 +1686,7 @@ def gui():
         pass
     root = tk.Tk()
     root.withdraw()
-    root.title(APP + " - Launcher")
+    root.title(APP + (" - TempleOS Edition" if TOS_EDITION else "") + " - Launcher")
     root.minsize(720, 700)
     apply_theme(root, ttk)
     pad = {"padx": 12, "pady": 6}
@@ -1713,11 +1720,13 @@ def gui():
     steam_btn.pack(side="left", padx=4)
     unin_btn = ttk.Button(row, text="Uninstall")
     unin_btn.pack(side="left", padx=4)
-    row2 = ttk.Frame(play_tab)
-    row2.pack(pady=(0, 4))
-    tos_btn = ttk.Button(row2, text="Play in TempleOS")
-    tos_btn.pack(side="left", padx=4)
-    ttk.Label(row2, text="experimental, needs VMware Workstation", style="Muted.TLabel").pack(side="left", padx=4)
+    tos_btns = []
+    if TOS_EDITION:
+        row2 = ttk.Frame(play_tab)
+        row2.pack(pady=(0, 4))
+        tos_btns.append(ttk.Button(row2, text="Play in TempleOS"))
+        tos_btns[0].pack(side="left", padx=4)
+        ttk.Label(row2, text="experimental, needs VMware Workstation", style="Muted.TLabel").pack(side="left", padx=4)
     ttk.Label(play_tab, text="In game:  F1 options   |   F5 / F7 quick save / load   |   F11 fullscreen   |   Esc quit",
               style="Muted.TLabel").pack(side="bottom", pady=(8, 4))
 
@@ -2276,7 +2285,7 @@ def gui():
             text = "Not installed yet. Pick your own disc image of the game below, then press Install."
         status.config(text=text)
         play_btn.config(text="Play" if ok else "Install", state="normal")
-        for b in (folder_btn, lnk_btn, steam_btn, unin_btn, tos_btn):
+        for b in [folder_btn, lnk_btn, steam_btn, unin_btn] + tos_btns:
             b.config(state="normal" if ok else "disabled")
         save_btn.config(state="normal" if ok else "disabled")
         inst_btn.config(text="Check disc and reinstall / update" if ok else "Check disc and install", state="normal")
@@ -2444,7 +2453,7 @@ def gui():
                      "from templeos.org.\n\nThe commands are typed for you: leave the keyboard and mouse alone until the game shows up."):
             return
         busy["on"] = True
-        for b in (play_btn, tos_btn, inst_btn):
+        for b in [play_btn, inst_btn] + tos_btns:
             b.config(state="disabled")
         cc = cc_var.get().strip()
 
@@ -2458,7 +2467,8 @@ def gui():
                 q.put(("fail", f"{type(e).__name__}: {e}"))
         threading.Thread(target=work, daemon=True).start()
 
-    tos_btn.config(command=play_templeos)
+    for b in tos_btns:
+        b.config(command=play_templeos)
 
     def pump():
         try:
@@ -2519,7 +2529,8 @@ def main():
     ap.add_argument("--shortcut", action="store_true", help="make a desktop shortcut to the installed game")
     ap.add_argument("--shortcut-at", metavar="LNK", help="with --shortcut: put it here instead of the desktop")
     ap.add_argument("--steam", action="store_true", help="add the installed game to Steam (close Steam first)")
-    ap.add_argument("--templeos", action="store_true", help="build (when needed) and start the TempleOS version in VMware")
+    if TOS_EDITION:
+        ap.add_argument("--templeos", action="store_true", help="build (when needed) and start the TempleOS version in VMware")
     ap.add_argument("--check", action="store_true", help="compare the settings table with host_win32.c")
     ap.add_argument("--validate-mod", metavar="DIR", help="check a mod folder the way the game reads it")
     ap.add_argument("--list-mods", action="store_true", help="list the installed mods in load order")
@@ -2577,7 +2588,7 @@ def main():
         print(f"RetroAchievements: {'logged in as ' + user if logged else 'not logged in'}, "
               f"achievements {'on' if enabled else 'off'}")
         return
-    if a.templeos:
+    if TOS_EDITION and a.templeos:
         d = os.path.abspath(a.dir) if a.dir else installed_dir()
         if not d or not os.path.isfile(os.path.join(d, "Rugrats.exe")):
             sys.exit("no installed game found")

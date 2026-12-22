@@ -92,6 +92,9 @@ message of that commit).
   passed through the release check), an unchanged copy of Python and of the llvm-mingw compiler with their licence
   texts, and no game data: the user's own disc is still needed. Never build the bundle by hand, never add files to
   it, and never commit `dist/`. Never attach `Rugrats.exe`, game files, saves or screenshots of the game.
+- The **TempleOS Edition** `dist/RugratsRecomp-TempleOS-Edition.zip` is made by the same script with `--templeos` and by
+  nothing else; the same rules apply. The normal bundle must not hold `recomp/templeos/` (the script checks), and this
+  zip's name must not say `Windows-x64` (RecompLauncher would pick it).
 - The Linux downloads `dist/RugratsRecomp-Linux-x64.tar.xz` and `.AppImage` are made by
   `python -I recomp/tools/make_linux.py` and by nothing else (the AppImage is packed from the checked .tar.xz); never publish one it refused, never add files to it. It reads the finished package back and refuses pieces of the
   game's EXE, generated game code, game file types, personal strings and missing licence texts. A built Linux game

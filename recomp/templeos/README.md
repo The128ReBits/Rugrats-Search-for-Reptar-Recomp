@@ -1,4 +1,4 @@
-# Rugrats in TempleOS (experimental)
+# TempleOS Edition (experimental)
 
 The recompiled game running inside [TempleOS](https://templeos.org), Terry A. Davis's public domain operating system, in
 a VMware virtual machine: 640x480 in 16 colours, about 30 frames per second, with sound and working saves.
@@ -11,7 +11,10 @@ Never share the finished `rugrats.iso`: it holds the game.
 You need Windows, [VMware Workstation Pro](https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion)
 (free, 17 or newer) and about 2 GB of free disk space.
 
-1. Install the game with the launcher as usual.
+This is a download of its own, `RugratsRecomp-TempleOS-Edition.zip`: only its launcher has the TempleOS button (switched on
+by `edition.txt` in this folder, which `recomp/tools/make_bundle.py --templeos` writes and which is not in the repo).
+
+1. Install the game with that launcher as usual. A game installed with the normal launcher is found and used.
 2. Press **Play in TempleOS**. The first time it builds the TempleOS version and downloads TempleOS (17 MB) from
    templeos.org.
 3. A VMware window opens and everything is typed for you. Leave keyboard and mouse alone until the game shows up
