@@ -1019,6 +1019,21 @@ static int build(void) {
             wr32(r + 36, 4096);
             put(&lp, r, 96); cnt++; added++;
         }
+        {   /* the two kitchen chairs Egg Hunt (db 18) has and the hub lacks (2026-12-22, user), at Egg Hunt's spots: the
+               third dining chair (object 210, bank 371, same bytes in the hub's bank) and the chair by the
+               back wall (object 220, bank 376, taken from db 10 below). Collision comes with the objects: the level's
+               collision file only has the floor there. */
+            static const int32_t chair[2][6] = { { 210, 15001, -2, 14451, 1400, 3848 }, { 220, 15542, -186, 6623, 0, 4096 } };
+            for (int k = 0; k < 2; k++) {
+                uint8_t r[96];
+                memset(r, 0, sizeof r);
+                const int32_t v[5] = { 1, chair[k][0], chair[k][1], chair[k][2], chair[k][3] };
+                memcpy(r, v, 20);
+                wr32(r + 28, (uint32_t)chair[k][4]);
+                wr32(r + 36, (uint32_t)chair[k][5]);
+                put(&lp, r, 96); cnt++; added++;
+            }
+        }
         {   /* Angelica's cookie box under the backyard tree (see tree_box) */
             tree_box_cfg();
             uint8_t r[96];
@@ -1044,7 +1059,7 @@ static int build(void) {
 
     /* ---- models ---- */
     {
-        static const uint32_t take[] = { 464, 482, 483 };   /* see the header comment */
+        static const uint32_t take[] = { 464, 482, 483, 376 };   /* see the header comment; 376 = kitchen chair (object 220) */
         const uint8_t *M = h[F_MOD];
         const uint32_t n = rd32(M + 4), base = 8 + 4 * n;
         NEED(rd32(M) == 0xc0de0001u && base <= hn[F_MOD]);

@@ -361,7 +361,7 @@ SETTINGS = [
      "Grandpa naps in his armchair, DiDi washes up, Stu types at the basement computer, Angelica sits under the "
      "backyard tree eating from her box of cookies, Phil and Lil sit in the sandbox scooping sand into the bucket "
      "and Chuckie and Susie kick a ball back and forth on the lawn; "
-     "an alphabet block is back on the living room floor, and the playpen gate there opens and shuts. "
+     "an alphabet block is back on the living room floor, the kitchen has Egg Hunt's third dining chair and high chair, and the playpen gate there opens and shuts. "
      "Applies when the house loads."),
     ("Enhancements", "Seasonal Decorations", "game", "seasonal", 1, BOOL, OFF_ON,
      "On: a Christmas tree with a few presents underneath stands in the house's living room (our own models, "

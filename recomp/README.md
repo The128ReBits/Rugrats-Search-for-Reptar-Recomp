@@ -1354,6 +1354,10 @@ the game's `80075304(13, 1)` once per visit; a streamed cutscene puts the open f
 made in the house by an older build) the shut frame is read from the disc's `GREYES.TIM` and written to VRAM directly. Debug: `RUGRATS_GRANDPALOG=1`; `RUGRATS_OBJLIST=<vblank>[,...]` (one value < 100 = every n*100
 vblanks) logs every object in the room lists and the id table cutscenes use.
 
+Kitchen chairs (same option, `hubrooms.c`): Egg Hunt places two chairs the house lacks, the third dining chair (object 210 at
+15001,-2,14451) and the high chair (object 220 at 15542,-186,6623). Both are added to the house's spawn list at the same spots; the
+high chair's model (bank 376) is not in the house's model file and comes from Chuckie's Glasses. They are solid. Applies when the house loads.
+
 DiDi at the sink, Stu at the computer (same option; hub_actors.h "Posed parents", `hooks_didi_frame`): DiDi (character
 id 0x10) and Stu (0xf) are parked out of sight by the front door like Grandpa. In house gameplay DiDi stands at the
 kitchen sink washing up and Stu sits on a basement crate typing at the computer: both use their standing idle (111
