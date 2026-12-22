@@ -1768,6 +1768,17 @@ static void sq_set(const uint32_t *f) {
         }
     }
 }
+/* Rugrats in Paris projects its 2D with the GTE too, so the dark veil behind a menu comes squeezed to the 4:3 middle:
+   a flat, see-through rectangle exactly there and over the whole height is drawn from side to side */
+static void veil_widen(uint32_t *f) {
+    if (!opt.widescreen || (f[0] >> 24 & 0xFE) != 0x2A) return;
+    int64_t ws_hud_num(void), ws_hud_den(void);
+    const int x0 = sext11(f[1]), x1 = sext11(f[2]), y0 = sext11(f[1] >> 16), y1 = sext11(f[3] >> 16);
+    if (sext11(f[3]) != x0 || sext11(f[4]) != x1 || sext11(f[2] >> 16) != y0 || sext11(f[4] >> 16) != y1) return;
+    const int l = g.dx1 - g.offx, r = g.dx2 + 1 - g.offx, w = (int)((r - l) * ws_hud_den() / ws_hud_num());
+    if (y0 + g.offy > g.dy1 || y1 + g.offy < g.dy2 || abs(x0 - (l + r - w) / 2) > 2 || abs(x1 - (l + r + w) / 2) > 2) return;
+    for (int i = 1; i < 5; i++) f[i] = (f[i] & 0xFFFF0000u) | (uint32_t)((i & 1 ? l : r) & 0xFFFF);
+}
 static float sq_x(const St *st, float x) {
     if (!sq_on) return x;
     int64_t ws_hud_num(void), ws_hud_den(void);
@@ -3736,6 +3747,7 @@ static void exec(uint32_t *f, int n) {
     }
     if (glass_n && op >= 0x40 && op < 0x80) gpu_glass_flush();   /* glass before a squeezed sprite/line (Stretch 2D) */
     sq_set(f);
+    veil_widen(f);
     if (op >= 0x20 && op < 0x40) { exec_poly(f); glass_cur = 0; lens_post(); sq_on = 0; return; }
     if (glass_n && (op == 0x02 || op >= 0x40 && op < 0xE0)) gpu_glass_flush();   /* line / sprite / fill / VRAM transfer: glass first */
     if (op >= 0x40 && op < 0x60) {
