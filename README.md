@@ -174,9 +174,8 @@ dr_flac (public domain / MIT-0), each licence in its files).
   debugging; none of its code is included.
 - Pull requests: [The128ReBits](https://github.com/The128ReBits) (every disc in its own language, HD texture packs,
   ambient occlusion, steadier pacing) and [Xarishark](https://github.com/Xarishark) (Discord status in RecompLauncher).
-- Bug reports, ideas and feedback on GitHub: [flamespeedy](https://github.com/flamespeedy) (including the idea for the
-  still ceiling fan in Let There Be Light), [IdentFan101](https://github.com/IdentFan101),
-  [Illiynion](https://github.com/Illiynion) and [Masonarial1](https://github.com/Masonarial1).
+- Bug reports, ideas and feedback on GitHub: [flamespeedy](https://github.com/flamespeedy),
+  [IdentFan101](https://github.com/IdentFan101), [Illiynion](https://github.com/Illiynion) and [Masonarial1](https://github.com/Masonarial1).
 - RetroAchievements support is Powered by RetroAchievements ([retroachievements.org](https://retroachievements.org/)):
   their [rcheevos](https://github.com/RetroAchievements/rcheevos) library (MIT), included unmodified in `recomp/vendor/`.
 - [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (Ripalda): RecompLauncher's achievements and
