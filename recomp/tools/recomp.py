@@ -48,6 +48,8 @@ HOOKS = {
     0x8008b0b4: "n-Space logo movie wrapper (skip_intro at boot)",
     0x80018c38: "level/menu run loop (a0 = mode; returns the next database number); bench logging",
     0x8006ee14: "called by the main loop right after 80018c38 returns (s4 = next database); RUGRATS_LEVEL override",
+    0x8006ede8: "music restart at the end of a hint text / the death scene (Cutscene Music: not the old track during a crossfade)",
+    0x8006efcc: "level music crossfade to sequence a1 (Cutscene Music: back to the track still fading out)",
     0x8002953c: "gameplay camera update (cam, player): right-stick camera puts the game's own eye back",
     0x80076784: "vector length (a0 = vec): from the player mover (ra 8005c25c) a near-full analog stick counts as full (walk anim state)",
     0x8001acc0: "pad decoder (libpad buffers 0x800CDBB0 -> input slots): Analog Movement shows the left stick as a DualShock",

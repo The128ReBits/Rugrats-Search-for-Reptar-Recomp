@@ -1727,6 +1727,13 @@ the level music plays under the cutscene's own XA music for the whole cutscene. 
 (ra `80074318`) a sequence with a pending play/resume counts as playing, so the game's own stop runs. Original is
 unchanged behaviour.
 
+The same option covers two faults in the level music's 5 s crossfade (`8006efcc`, started by zones with flag 0x80),
+reported in issue 45. (1) A hint text restarts the music when it closes (`8006ede8`), but takes the last track whose
+fade had finished. At the sewer exit in 7 Voyages of Cynthia one zone starts the garden music and shows a hint, so
+closing the text stopped the garden music and left silence until a zone with other music was entered. Fixed: during a
+crossfade the new track plays on. (2) Going back within the 5 s asked for the track still fading out, which was
+ignored, so the wrong track stayed. Fixed: the old fade is ended first, then the game crossfades as always.
+
 Reptar Bar Sound (Audio page, ini `[audio] bar_roar`: 1 Chime + roar = original, 0 Chime only, 2 Off;
 `RUGRATS_BARROAR`): picking up a Reptar bar plays sound id 0x1c through `8006f26c`, called only from `800517a8`
 (bar collected, then the HUD counter update): program 15, one sample (at SPU 0x61b40 in one level, 0x512c0 in the toy store: each level loads its bank elsewhere) that holds both the chime

@@ -304,8 +304,8 @@ SETTINGS = [
     ("Audio", "Note Fade-out", "audio", "note_fade", 1, BOOL, OFF_ON,
      "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks)."),
     ("Audio", "Cutscene Music", "audio", "cine_music", 1, BOOL, ["Original", "Fixed"],
-     "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should. "
-     "Original: the level music keeps playing under the cutscene's own music."),
+     "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should; "
+     "a hint text no longer silences music that is just changing (7 Voyages of Cynthia's sewer exit). Original: as on the disc."),
     ("Game/Input", "Real-time game step", "video", "realtime_step", 1, BOOL, OFF_ON,
      "Game time follows real time. Needed for correct speed above 60 fps."),
     ("Game/Input", "CPU overclock", "video", "overclock", 4, [1, 2, 3, 4, 6, 8], lambda v: f"{v}x", "Virtual PS1 CPU speed."),

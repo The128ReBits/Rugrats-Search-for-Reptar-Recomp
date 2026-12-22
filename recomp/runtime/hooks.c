@@ -1301,6 +1301,48 @@ static void cine_music_fix(void) {
         if (opt.cine_music && !mem_r8(ss + 0x14) && (fl & 1)) mem_w8(ss + 0x14, 1);
     }
 }
+/* The same option, level music crossfades (2026-12-22, issue 45; game bug). A zone with flag 0x80 crossfades the level
+   music through 8006efcc(-, seq, 30): music block +0xa = new seq, +0xb = old seq, +0x10 = 1500 ticks (5 s) until
+   8006f170 stops the old one and notes the new one in +9.
+   (1) 8006ede8 restarts seq +9 when a hint text closes. 7 Voyages of Cynthia's sewer exit (zone 40) has the garden
+   music and a hint on the same zone, so +9 is still the old track: 8006eac4 stops the new track, finds the old one
+   still "playing" (faded out) and leaves, and 8006f170 stops that one too: silence, with +0xa saying the garden music
+   is on, so only a zone with other music brings it back. Fixed: the new track just plays on.
+   (2) 8006efcc ignores a request for the track still fading out (walk back within 5 s: the wrong track stays).
+   Fixed: the old fade is ended first, then the game crossfades as always. */
+void f_800a8d00(void);
+static uint32_t music_seq(uint32_t mb, int seq) {
+    return mem_r32(0x800E9D00u + 4u * mem_r8(mb + 8)) + 176u * (uint32_t)seq;
+}
+int rt_hook_8006ede8(void) {
+    const uint32_t mb = mem_r32(cpu.r[28] + 0x4b8u);
+    if (!opt.cine_music || !mb || !mem_r32(mb + 0x10)) return 0;
+    const int cur = (int8_t)mem_r8(mb + 0xa);
+    if (cur < 0 || cur == (int8_t)mem_r8(mb + 9)) return 0;
+    if (getenv("RUGRATS_CINEMUSICLOG"))
+        rt_logf("cinemusic: restart of seq %d during the crossfade to %d, vbl %u\n", (int8_t)mem_r8(mb + 9), cur, hooks_frame());
+    if (mem_r8(music_seq(mb, cur) + 0x14)) return 1;   /* it plays: nothing to restart */
+    mem_w8(mb + 9, (uint8_t)cur);
+    return 0;
+}
+int rt_hook_8006efcc(void) {
+    const uint32_t mb = mem_r32(cpu.r[28] + 0x4b8u);
+    if (!opt.cine_music || !mb || !mem_r32(mb + 0x10)) return 0;
+    const int cur = (int8_t)mem_r8(mb + 0xa), old = (int8_t)mem_r8(mb + 0xb);
+    if (old < 0 || (int32_t)cpu.r[5] != old || cur == old) return 0;
+    if (getenv("RUGRATS_CINEMUSICLOG"))
+        rt_logf("cinemusic: back to seq %d during the crossfade to %d, vbl %u\n", old, cur, hooks_frame());
+    if (mem_r8(music_seq(mb, old) + 0x14)) {
+        const uint32_t a0 = cpu.r[4], a1 = cpu.r[5], a2 = cpu.r[6], a3 = cpu.r[7], ra = cpu.r[31];
+        cpu.r[4] = mem_r8(mb + 8);
+        cpu.r[31] = 0x8006efccu;
+        f_800a8d00();   /* SsSepStop */
+        cpu.r[4] = a0; cpu.r[5] = a1; cpu.r[6] = a2; cpu.r[7] = a3; cpu.r[31] = ra;
+    }
+    mem_w8(mb + 0xb, 0xFF);
+    mem_w32(mb + 0x10, 0);
+    return 0;
+}
 /* ---- db 0, the "Animation Testing Database" (2026-12-07, user) -----------------------------------------------------
    The menus' database also holds a small level, LEVEL00.BIN / .COL with its own spawn list (DB00LP: Tommy at 3676
    -245 3609, a few objects): a developer's greybox room of two boxes (x 0..23552, z 0..19456) with ramps, wedges and

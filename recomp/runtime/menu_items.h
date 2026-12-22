@@ -189,8 +189,8 @@ static MenuItem menu_items[] = {
     { "Note Fade-out", MI_CHOICE, &opt.note_fade, v_bool, 2, off_on, NULL, NULL, "audio", "note_fade", NULL,
       "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).", T_AUDIO },
     { "Cutscene Music", MI_CHOICE, &opt.cine_music, v_bool, 2, shotwalk_names, NULL, NULL, "audio", "cine_music", NULL,
-      "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should. "
-      "Original: the level music keeps playing under the cutscene's own music.", T_AUDIO },
+      "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should; "
+      "a hint text no longer silences music that is just changing (7 Voyages of Cynthia's sewer exit). Original: as on the disc.", T_AUDIO },
     { "Extended View Distance", MI_CHOICE, &opt.view_ext, v_chatter, 4, viewext_names, NULL, NULL, "video", "view_ext", NULL,
       "Hedge maze and Reptar 2010: how far rooms seen over walls are drawn. Lower = fewer polygons, faster; "
       "far parts can then be missing. Off: original.", T_ENH },

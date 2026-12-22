@@ -947,7 +947,7 @@
     {
       "id": "audio_cine_music",
       "label": "Cutscene Music",
-      "help": "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should. Original: the level music keeps playing under the cutscene's own music.",
+      "help": "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should; a hint text no longer silences music that is just changing (7 Voyages of Cynthia's sewer exit). Original: as on the disc.",
       "group": "Audio",
       "choices": [
         {
