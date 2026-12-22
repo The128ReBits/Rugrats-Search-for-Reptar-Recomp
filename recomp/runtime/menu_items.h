@@ -235,8 +235,8 @@ static MenuItem menu_items[] = {
       "On: a Christmas tree with presents underneath stands in the house's living room. Applies when the house "
       "loads (enter and leave a level). Off: no decorations.", T_ENH },
     { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
-      "Fixed: the bathroom mirror's bulbs get their texture (no green squares), the kitchen lamp hangs as high as in "
-      "the house, and its toys and alphabet block can be picked up. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
+      "Fixed: the bathroom mirror's bulbs get their texture (no green squares), the kitchen lamp and cupboards hang as "
+      "in the house, and its toys and alphabet block can be picked up. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
     { "Angelica in Egg Hunt", MI_CHOICE, &opt.egg_angelica, v_bool, 2, off_on, NULL, NULL, "game", "egg_angelica", NULL,
       "On: Egg Hunt is a contest. Angelica runs around and takes eggs too (her count: top right). When all are "
       "gone or time is up, you win with more eggs than she has. Off: original, find all 35.", T_ENH },

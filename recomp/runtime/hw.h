@@ -236,7 +236,7 @@ typedef struct {
     int egg_fixes;       /* Egg Hunt Fixes (F1 Enhancements, ini [game] egg_fixes, default 1). 1 = Fixed: Egg Hunt's
                             (db 18) bathroom mirror bulbs get their texture (hub's bank 895 + pictures); crbath.c. Also the living-room toys the hub lets
                             you pick up get the pickup bit (hooks.c egg_toys_*). 0 = original. RUGRATS_EGGFIX
-                            overrides the mirror part, RUGRATS_EGGTOYS the toys part. The kitchen lamp hangs at
+                            overrides the mirror part, RUGRATS_EGGTOYS the toys part. The kitchen lamp + cupboards hang at
                             the hub's height (hooks.c egg_lamp_frame, RUGRATS_EGGLAMP). */
     int egg_angelica;    /* Angelica in Egg Hunt (F1 Enhancements, ini [game] egg_angelica, default 1). 1 = she runs around the
                             house and takes eggs too; more eggs than she has = won; eggrival.c */

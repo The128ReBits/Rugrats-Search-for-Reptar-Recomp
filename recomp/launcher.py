@@ -373,14 +373,14 @@ SETTINGS = [
      "Grandpa naps in his armchair, DiDi washes up, Stu types at the basement computer, Angelica sits under the "
      "backyard tree eating from her box of cookies, Phil and Lil sit in the sandbox scooping sand into the bucket "
      "and Chuckie and Susie kick a ball back and forth on the lawn; "
-     "an alphabet block is back on the living room floor, the kitchen has Egg Hunt's third dining chair and high chair, and the playpen gate there opens and shuts. "
+     "an alphabet block is back on the living room floor, the kitchen has Egg Hunt's third dining chair and high chair, the laundry room has its second shelf, and the playpen gate there opens and shuts. "
      "Applies when the house loads."),
     ("Enhancements", "Seasonal Decorations", "game", "seasonal", 1, BOOL, OFF_ON,
      "On: a Christmas tree with a few presents underneath stands in the house's living room (our own models, "
      "drawn by the game like its other furniture). Applies when the house loads."),
     ("Enhancements", "Egg Hunt Fixes", "game", "egg_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, "
-     "the lamp over the kitchen table hangs as high as in the house, and the toys that can be picked up in the house (and the alphabet block) can be picked up too. "
+     "the kitchen's lamp and wall cupboards hang as high as in the house, and the toys that can be picked up in the house (and the alphabet block) can be picked up too. "
      "Applies when Egg Hunt starts. Original: as on the disc."),
     ("Enhancements", "Angelica in Egg Hunt", "game", "egg_angelica", 1, BOOL, OFF_ON,
      "On: Egg Hunt is a contest. Angelica runs around the house and takes eggs too; her count is at the top right. The round "

@@ -3955,7 +3955,7 @@ static void egg_lamp_frame(void);
 int rt_hook_80072bf0(void) {
     if (!lbl_inside) { tv_frame(); bonus_frame(); }   /* TV to Final Level, bonus entrances: once per game frame */
     if (!lbl_inside) egg_toys_frame();   /* Egg Hunt Toys */
-    if (!lbl_inside) egg_lamp_frame();   /* Egg Hunt Fixes: kitchen lamp */
+    if (!lbl_inside) egg_lamp_frame();   /* Egg Hunt Fixes: kitchen lamp, wall cupboards */
     if (!lbl_inside) { void eggrival_frame(void); eggrival_frame(); }   /* Angelica in Egg Hunt (eggrival.c) */
     if (!lbl_inside) { void hooks_hubblock_frame(void); hooks_hubblock_frame(); }   /* Hub World Enhancements: alphabet block */
     if (!lbl_inside) { void hooks_gate_frame(void); hooks_gate_frame(); }   /* Hub World Enhancements: baby gate */
@@ -8216,10 +8216,12 @@ void hooks_flowers(void) {
     }
 }
 
-/* ---- Kitchen lamp in Egg Hunt (part of Egg Hunt Fixes, opt.egg_fixes, 2026-12-22, user) ---------------------------
+/* ---- Kitchen lamp and wall cupboards in Egg Hunt (part of Egg Hunt Fixes, opt.egg_fixes, 2026-12-22, user) ---------------------------
    The lamp hanging over the kitchen table is prop 219 (obj+150, room 20). Egg Hunt (db 18) places the same model at the
    same x / z as the house (db 1), 17931 / 13696, but at y -2459 instead of -3473: 1014 lower (negative y is up). On: the
    house's height; off: the disc's. Matched by id + either height, so stateless (save states too).
+   The same for the two wall cupboards beside the kitchen sink (props 222 / 223, room 19): 535 / 534 lower than in the
+   house on the disc.
    Debug: RUGRATS_EGGLAMP=0/1 overrides the option. */
 static void egg_lamp_frame(void) {
     static int env = -2;
@@ -8229,12 +8231,16 @@ static void egg_lamp_frame(void) {
     const int nrooms = (int)mem_r32(0x800C4A9Cu);
     if ((tbl >> 24) != 0x80u || nrooms <= 0 || nrooms > 128) return;
     const int want = env >= 0 ? env : opt.egg_fixes != 0;
-    const int32_t from = want ? -2459 : -3473, to = want ? -3473 : -2459;
+    static const struct { int id; int32_t egg, house; } fix[] = { { 219, -2459, -3473 }, { 222, -2336, -2871 }, { 223, -2328, -2862 } };
     for (int r = 0; r < nrooms; r++) {
         int g = 0;
         for (uint32_t nd = mem_r32(tbl + (uint32_t)r * 0x70 + 0x48); nd && g < 512; nd = mem_r32(nd + 4), g++) {
             const uint32_t o = mem_r32(nd + 8);
-            if (o && mem_r16(o + 150) == 219 && (int32_t)mem_r32(o + 0x1c) == from) mem_w32(o + 0x1c, (uint32_t)to);
+            if (!o) continue;
+            const int id = mem_r16(o + 150);
+            for (unsigned k = 0; k < sizeof fix / sizeof fix[0]; k++)
+                if (id == fix[k].id && (int32_t)mem_r32(o + 0x1c) == (want ? fix[k].egg : fix[k].house))
+                    mem_w32(o + 0x1c, (uint32_t)(want ? fix[k].house : fix[k].egg));
         }
     }
 }

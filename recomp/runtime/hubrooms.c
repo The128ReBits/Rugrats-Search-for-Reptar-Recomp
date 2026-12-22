@@ -1021,9 +1021,12 @@ static int build(void) {
         {   /* the two kitchen chairs Egg Hunt (db 18) has and the hub lacks (2026-12-22, user), at Egg Hunt's spots: the
                third dining chair (object 210, bank 371, same bytes in the hub's bank) and the chair by the
                back wall (object 220, bank 376, taken from db 10 below). Collision comes with the objects: the level's
-               collision file only has the floor there. */
-            static const int32_t chair[2][6] = { { 210, 15001, -2, 14451, 1400, 3848 }, { 220, 15542, -186, 6623, 0, 4096 } };
-            for (int k = 0; k < 2; k++) {
+               collision file only has the floor there.
+               Third entry: the laundry room's second shelf, on the wall by the washer (object 246, the hub's own model;
+               its first one hangs over the sink), as Chuckie's Glasses and Egg Hunt have it (2026-12-22, user). */
+            static const int32_t chair[3][6] = { { 210, 15001, -2, 14451, 1400, 3848 }, { 220, 15542, -186, 6623, 0, 4096 },
+                                                 { 246, 39452, -1166, 19498, -2896, 2896 } };
+            for (int k = 0; k < 3; k++) {
                 uint8_t r[96];
                 memset(r, 0, sizeof r);
                 const int32_t v[5] = { 1, chair[k][0], chair[k][1], chair[k][2], chair[k][3] };

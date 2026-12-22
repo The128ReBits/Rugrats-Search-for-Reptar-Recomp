@@ -1393,6 +1393,10 @@ Kitchen chairs (same option, `hubrooms.c`): Egg Hunt places two chairs the house
 15001,-2,14451) and the high chair (object 220 at 15542,-186,6623). Both are added to the house's spawn list at the same spots; the
 high chair's model (bank 376) is not in the house's model file and comes from Chuckie's Glasses. They are solid. Applies when the house loads.
 
+Laundry room shelf (same place in the code): Chuckie's Glasses, Egg Hunt and others have a second shelf in the laundry room, on the
+wall by the washer (object 246 at 39452,-1166,19498; the first hangs over the sink). The house lacks it; it is added at the same spot
+with the house's own model.
+
 DiDi at the sink, Stu at the computer (same option; hub_actors.h "Posed parents", `hooks_didi_frame`): DiDi (character
 id 0x10) and Stu (0xf) are parked out of sight by the front door like Grandpa. In house gameplay DiDi stands at the
 kitchen sink washing up and Stu sits on a basement crate typing at the computer: both use their standing idle (111
@@ -1572,7 +1576,7 @@ stands still (it is still shown). The game's own "end now" (timer set to 1 tick 
 ends the round. Aisle 7's pie gallery, Circus Angelicus and the Training Level use the clock to trigger level events,
 not to fail you, so they are left alone.
 
-Egg Hunt Fixes (Enhancements page, ini `[game] egg_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_EGGFIX`; `runtime/crbath.c`): on the disc, the mirror over Egg Hunt's (db 18) bathroom sink (object 571, model bank 895) has six placeholder faces (palette 0xffff, page 0x0020; its three bulbs), so they draw from the frame buffer as green squares, on a real PS1 too. With the option on, Egg Hunt is served a DB18MOD.BIN with the hub's bank 895 (same size) and a DB18A.RAW with the bulb picture and palette the sheet lacks copied into empty cells, the same way as Cookie Race Fixes. Applies when Egg Hunt loads. It also makes Egg Hunt's toys pickable (next paragraph) and hangs the lamp over the kitchen table (prop 219) at the house's height: the disc places it at y -2459 in Egg Hunt and -3473 in the house, 1014 lower, with the same model and x / z (`runtime/hooks.c` `egg_lamp_frame`; takes effect at once, also in save states; debug `RUGRATS_EGGLAMP=0/1` alone).
+Egg Hunt Fixes (Enhancements page, ini `[game] egg_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_EGGFIX`; `runtime/crbath.c`): on the disc, the mirror over Egg Hunt's (db 18) bathroom sink (object 571, model bank 895) has six placeholder faces (palette 0xffff, page 0x0020; its three bulbs), so they draw from the frame buffer as green squares, on a real PS1 too. With the option on, Egg Hunt is served a DB18MOD.BIN with the hub's bank 895 (same size) and a DB18A.RAW with the bulb picture and palette the sheet lacks copied into empty cells, the same way as Cookie Race Fixes. Applies when Egg Hunt loads. It also makes Egg Hunt's toys pickable (next paragraph) and hangs the lamp over the kitchen table (prop 219) at the house's height: the disc places it at y -2459 in Egg Hunt and -3473 in the house, 1014 lower, with the same model and x / z and raises the two wall cupboards beside the kitchen sink (props 222 / 223, 535 / 534 lower on the disc) the same way (`runtime/hooks.c` `egg_lamp_frame`; takes effect at once, also in save states; debug `RUGRATS_EGGLAMP=0/1` alone).
 
 Egg Hunt toys (part of Egg Hunt Fixes; the old ini key `[game] egg_toys` is no longer read; `RUGRATS_EGGTOYS=0/1` overrides this part).
 Egg Hunt has the house's living-room toys in the same places, but the spawner takes the "can be picked up" bit off
