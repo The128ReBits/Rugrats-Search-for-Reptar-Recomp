@@ -87,6 +87,7 @@ extern uint16_t vram[512 * 1024];
 void gpu_set_scale(int s);          /* internal resolution 1..4 (shadow VRAM, see gpu.c) */
 int gpu_scale(void);
 int gpu_hw_on(void);                /* 1 when the D3D11 renderer draws the hi-res picture */
+int gpu_read_rgb32(int x, int y, int w, int h, uint32_t *out);   /* part of the GPU renderer's picture in full colour; 0 = can't */
 const uint16_t *gpu_vram_hr(void);  /* (1024*s) x (512*s), == vram when s is 1 */
 
 void cd_init(const char *path);

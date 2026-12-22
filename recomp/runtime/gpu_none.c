@@ -26,6 +26,7 @@ void hw_mark(int y0, int y1) { (void)y0; (void)y1; }
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h) { (void)sx; (void)sy; (void)dx; (void)dy; (void)w; (void)h; }
 void hw_flush(void) {}
 const uint16_t *hw_readback(void) { return NULL; }   /* gpu_vram_hr falls back to the CPU picture */
+int hw_read_rgb32(int x, int y, int w, int h, uint32_t *out) { (void)x; (void)y; (void)w; (void)h; (void)out; return 0; }
 int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out) { (void)x0; (void)y0; (void)x1; (void)y1; (void)out; return 0; }
 void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear) {
     (void)sx; (void)sy; (void)w; (void)h; (void)dx; (void)dy; (void)dw; (void)dh; (void)smooth; (void)sync; (void)tear;

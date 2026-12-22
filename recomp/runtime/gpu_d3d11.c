@@ -1289,8 +1289,9 @@ void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
     hw_mark(dy, dy + h - 1);
 }
 
-const uint16_t *hw_readback(void) {
-    if (!S) return NULL;
+/* the whole hi-res picture for the CPU to read (unmap staging after) */
+static int map_picture(D3D11_MAPPED_SUBRESOURCE *m) {
+    if (!S) return 0;
     hw_flush();
     if (!staging) {
         D3D11_TEXTURE2D_DESC t = { 0 };
@@ -1299,14 +1300,28 @@ const uint16_t *hw_readback(void) {
         t.SampleDesc.Count = 1;
         t.Usage = D3D11_USAGE_STAGING;
         t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (FAILED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &staging))) return NULL;
+        if (FAILED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &staging))) return 0;
     }
-    if (!rb_buf) rb_buf = malloc((size_t)W * H * 2);
-    if (!rb_buf) return NULL;
     resolve(0, 0, W, H);
     ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)staging, (ID3D11Resource *)(NS > 1 ? rt1 : rt));
+    return SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, m));
+}
+int hw_read_rgb32(int x, int y, int w, int h, uint32_t *out) {
     D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &m))) return NULL;
+    if (x < 0 || y < 0 || x + w > W || y + h > H || !map_picture(&m)) return 0;
+    for (int yy = 0; yy < h; yy++) {
+        const uint8_t *s = (const uint8_t *)m.pData + (size_t)(y + yy) * m.RowPitch + (size_t)x * 4;
+        for (int xx = 0; xx < w; xx++, s += 4)   /* 8-bit value / 248 in the target (ps_main) */
+            *out++ = (s[0] * 248u + 127) / 255 << 16 | (s[1] * 248u + 127) / 255 << 8 | (s[2] * 248u + 127) / 255;
+    }
+    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
+    return 1;
+}
+const uint16_t *hw_readback(void) {
+    if (!S) return NULL;
+    if (!rb_buf) rb_buf = malloc((size_t)W * H * 2);
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (!rb_buf || !map_picture(&m)) return NULL;
     for (int y = 0; y < H; y++) {
         const uint8_t *s = (const uint8_t *)m.pData + (size_t)y * m.RowPitch;
         uint16_t *d = rb_buf + (size_t)y * W;

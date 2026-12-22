@@ -585,6 +585,7 @@ logs every list packet with its layer and each frame's room point count.
 
 ## Debug
 
+- `RUGRATS_HIDDEN=1`: no window, no sound device, below-normal priority (Windows), so test runs don't get in the way.
 - `RUGRATS_TEST=<frames>,<every>` — unpaced run, writes `shots/fNNNNN.bmp` and VRAM dumps, auto-presses START.
 - `RUGRATS_TRACE=1` — per-30-frame loop address + CD commands in `rugrats.log`. `=2` CD registers, `=3` pad/IRQ,
   `=4` frame rate / game speed / time-step stats every 2 s.

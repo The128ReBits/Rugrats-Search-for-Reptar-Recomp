@@ -47,7 +47,11 @@ static WAVEHDR whdr[NBUF];
 static int16_t wbuf[NBUF][800 * 2];
 static int wnext;
 
+/* RUGRATS_HIDDEN=1 (test runs in the background): the window is never shown, no sound device, low priority */
+static int run_hidden(void) { return getenv("RUGRATS_HIDDEN") != NULL; }
+
 static void audio_init(void) {
+    if (run_hidden()) return;
     WAVEFORMATEX f = { 0 };
     f.wFormatTag = WAVE_FORMAT_PCM;
     f.nChannels = 2;
@@ -616,7 +620,8 @@ void host_init(void) {
         const char *e = getenv("RUGRATS_WINPOS");
         if (e && sscanf(e, "%d,%d", &wx, &wy) != 2) wx = wy = CW_USEDEFAULT;
     }
-    wnd = CreateWindow("RugratsNative", "Rugrats: Search for Reptar (native)", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    wnd = CreateWindow("RugratsNative", "Rugrats: Search for Reptar (native)",
+                       WS_OVERLAPPEDWINDOW | (run_hidden() ? 0 : WS_VISIBLE),
                        wx, wy, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
     HMODULE xi = LoadLibraryA("xinput1_4.dll");
     if (!xi) xi = LoadLibraryA("xinput9_1_0.dll");
@@ -626,7 +631,8 @@ void host_init(void) {
     ds_start();
     if (!getenv("RUGRATS_GDI")) d3d_init(wnd);
     rt_logf("present: %s, vsync %s\n", d3d_ok() ? "d3d11" : "gdi", opt.vsync ? "on" : "off");
-    if (opt.fullscreen) toggle_fullscreen();
+    if (run_hidden()) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    else if (opt.fullscreen) toggle_fullscreen();
     timeBeginPeriod(1);
     QueryPerformanceFrequency(&qpf);
     QueryPerformanceCounter(&last_frame);

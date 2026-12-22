@@ -411,6 +411,7 @@ void host_frame_rgb32(uint32_t **fbp, size_t *cap, int *fb_w, int *fb_h) {
     if (!is24 && (s > 1 || gpu_hw_on())) { /* the GPU renderer's target also at 1x (native VRAM is not kept) */
         int hw = 1024 * s, hh = 512 * s;
         *fb_w = w * s; *fb_h = h * s;
+        if (gpu_read_rgb32(x * s, y * s, *fb_w, *fb_h, fb)) return;
         const uint16_t *hv = gpu_vram_hr();
         for (int yy = 0; yy < *fb_h; yy++) {
             uint32_t *d = fb + (size_t)yy * *fb_w;

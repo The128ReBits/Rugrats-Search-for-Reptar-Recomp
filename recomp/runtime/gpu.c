@@ -1687,6 +1687,7 @@ static void hq_push(const HCmd *c) {
 
 int gpu_scale(void) { return hr.buf ? hr.s : hw_s ? hw_s : 1; }
 int gpu_hw_on(void) { return hw_s != 0; }
+int gpu_read_rgb32(int x, int y, int w, int h, uint32_t *out) { return hw_s && hw_read_rgb32(x, y, w, h, out); }
 const uint16_t *gpu_vram_hr(void) {
     if (hw_s) { const uint16_t *p = hw_readback(); if (p) return p; }
     gpu_hr_sync();

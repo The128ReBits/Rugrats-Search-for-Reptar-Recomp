@@ -1160,6 +1160,11 @@ const uint16_t *hw_readback(void) {
     return rb_buf;
 }
 
+int hw_read_rgb32(int x, int y, int w, int h, uint32_t *out) {   /* not here yet: the caller uses hw_readback */
+    (void)x; (void)y; (void)w; (void)h; (void)out;
+    return 0;
+}
+
 /* native rect x0..x1, y0..y1 as native 15-bit pixels (the top-left hi-res pixel of each S x S block), pitch 1024 */
 int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out) {
     if (!S || x0 > x1 || y0 > y1) return 0;

@@ -51,6 +51,7 @@ void hw_mark(int y0, int y1);                      /* native rows changed (uploa
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h);
 void hw_flush(void);
 const uint16_t *hw_readback(void); /* whole hi-res VRAM as 15-bit (slow; menu / test shots) */
+int hw_read_rgb32(int x, int y, int w, int h, uint32_t *out); /* a part of it (hi-res pixels) in full colour, 0x00RRGGBB; 0 = can't */
 int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out); /* native rect of the target -> out (pitch 1024) */
 void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear);
 /* occlusion boxes: triangles (x, y hi-res pixels, z room depth scale; other fields unused) tested against the room
