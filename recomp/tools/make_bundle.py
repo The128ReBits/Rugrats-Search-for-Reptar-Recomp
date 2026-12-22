@@ -1,6 +1,6 @@
 """Make the ready-to-run release folder: our source + a private Python + the C compiler. No game data.
 
-usage: python -I recomp/tools/make_bundle.py [--out DIR] [--no-zip]
+usage: python -I recomp/tools/make_bundle.py [--out DIR] [--no-zip] [--new-launcher]
 
 Result (default dist/RugratsRecomp/ and dist/RugratsRecomp-Windows-x64.zip next to the repo's recomp/ folder; the
 system and processor in the zip's name are how RecompLauncher picks the download):
@@ -43,6 +43,12 @@ TC_LIB_SKIP = re.compile(r"(libc\+\+|libomp|libclang_rt\.(asan|ubsan|tsan|msan|f
 PY_LIB_SKIP = {"test", "idlelib", "site-packages", "ensurepip", "turtledemo", "venv", "pydoc_data", "__phello__",
                "lib2to3", "unittest", "doctest.py", "turtle.py", "pydoc.py"}
 PY_ANY_SKIP = {"__pycache__", "tzdata", "demos"}
+
+# RugratsLauncher.exe as antivirus companies have seen it: their false-positive clearances are by file hash, so they
+# hold only while every release ships these exact bytes (same launcher_stub.c, icon, version info, manifest and
+# pinned clang; the link has no timestamp). A different hash stops the bundle unless --new-launcher is given; then the
+# new exe must be scanned and reported again, and this value updated.
+LAUNCHER_SHA256 = "f58a7516dce2471d1c0cd4556dd8db908e6d7fe86508c9173fcec72b4564c9e6"
 
 
 def step(s):
@@ -287,6 +293,21 @@ def icon_res(path):
         f.write(out)
 
 
+def check_launcher_hash(exe, allow_new):
+    with open(exe, "rb") as f:
+        h = hashlib.sha256(f.read()).hexdigest()
+    if h == LAUNCHER_SHA256:
+        step(f"launcher: RugratsLauncher.exe sha256 {h[:8]}...{h[-4:]} = the antivirus-reported build")
+        return
+    msg = (f"RugratsLauncher.exe sha256 is {h},\nnot the antivirus-reported {LAUNCHER_SHA256}.\n"
+           "Antivirus false-positive clearances are by hash and will not cover this exe. Something changed: "
+           "launcher_stub.c, the icon / version info / manifest in make_bundle.py, or the pinned clang.")
+    if not allow_new:
+        sys.exit("refused: " + msg + "\nRun with --new-launcher only if the change is wanted.")
+    step("WARNING: " + msg + "\n--new-launcher given: scan the new exe on VirusTotal, report it again, update "
+         "LAUNCHER_SHA256.")
+
+
 def build_launcher_exe(out):
     """RugratsLauncher.exe (recomp/tools/launcher_stub.c): double-click start without a console window, compiled
     here with the bundled clang, then started once in wait mode with --check to prove it finds Python + launcher."""
@@ -363,6 +384,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=os.path.join(ROOT, "dist", "RugratsRecomp"))
     ap.add_argument("--no-zip", action="store_true")
+    ap.add_argument("--new-launcher", action="store_true",
+                    help="accept a RugratsLauncher.exe whose hash differs from LAUNCHER_SHA256 (needs new AV reports)")
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "recomplauncher_json.py"), "--check"])
@@ -378,6 +401,7 @@ def main():
     copy_toolchain(os.path.join(out, "toolchain"), os.path.join(ROOT, "dist", "cache", "llvm-mingw"))
     test_compile(out)
     build_launcher_exe(out)
+    check_launcher_hash(os.path.join(out, "RugratsLauncher.exe"), a.new_launcher)
     write_licenses(out)
     drop_caches(out)
     refuse_game_data(out)
