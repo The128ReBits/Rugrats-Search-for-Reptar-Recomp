@@ -793,7 +793,7 @@ static uint32_t *toast_draw(const Toast *t, int cw, int ch, int *ow, int *oh) {
     int bw = h / 40 < 2 ? 2 : h / 40;   /* purple border like the menu */
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
-            if (x < bw || y < bw || x >= w - bw || y >= h - bw) px[y * w + x] = 0x8B5CF6;
+            if (x < bw || y < bw || x >= w - bw || y >= h - bw) px[y * w + x] = 0x7A48E6;
     /* badge, scaled (nearest is fine: RA badges are 64 x 64) and blended over the panel */
     Badge *b = badge_of(t->badge);
     if (b && b->png && !b->decoded) { b->decoded = 1; b->px = png_decode(b->png, b->png_len, &b->w, &b->h); }

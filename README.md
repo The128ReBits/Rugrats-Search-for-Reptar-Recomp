@@ -13,8 +13,8 @@ of time, which is compiled into a native x86 Windows program. A runtime recreate
    [seven discs](#which-discs-work) (the game is in the language of your disc), and Windows 10 or 11. A `.chd` made from that `.bin` works too (it is unpacked into the install folder, about 600 MB).
    PBP/ISO files don't work.
 2. Download `RugratsRecomp-…-Windows-x64.zip` from the [releases](../../releases), extract the whole zip into a folder,
-   and double-click **`RugratsLauncher.exe`**.
-3. Pick your `.bin`, `.cue` or `.chd` (it can stay where it is), press **Check disc and install**, then **Play**. F1 in game opens the options.
+   and double-click **`RugratsLauncher.exe`**. The launcher, *Babygames: Rugrats Recomps*, opens.
+3. Pick your `.bin`, `.cue` or `.chd` (it can stay where it is), press **Install**, then **Play**. F1 in game opens the options.
 
 Or install it from [RecompLauncher](#recomplauncher), which does all of this for you.
 
@@ -31,9 +31,9 @@ What it adds:
 - **Audio:** Music / Sound effects / Dialogue volumes, adjustable chatter frequency, and voice lines that are on the
   disc but never played by the original, put back where they belong (*Restored Lines*: random chatter, the deli
   clerks in the pie gallery, Phil's line on the circus trike target; *Golf Reactions*: score lines after each hole).
-- **Mods:** RAM-patch mods, disc file replacements and texture packs, with a Mods page in the launcher and in F1
+- **Mods:** RAM-patch mods, disc file replacements and texture packs, with a Mods tab in the launcher and a Mods page in F1
   (see [recomp/MODDING.md](recomp/MODDING.md)).
-- **HD textures:** the launcher's Mods page makes a 4x texture pack from your own disc: quick (no AI, nothing to
+- **HD textures:** the launcher's Mods tab makes a 4x texture pack from your own disc: quick (no AI, nothing to
   download, under a minute) or with an AI upscaling model you pick (PyTorch is downloaded once).
 
 ## This repository contains no game data
@@ -69,6 +69,9 @@ only the USA disc for now.
 
 ## Install and play (launcher)
 
+The launcher is called **Babygames: Rugrats Recomps**. The games are listed on the left: *Search for Reptar* is this one,
+*Studio Tour* is only a "Coming soon!" page for now. A game's page has three tabs: **Play**, **Settings** and **Mods**.
+
 From the release zip: extract the whole zip into a folder, then double-click **`RugratsLauncher.exe`**
 (`Launcher.bat` does the same). Windows may warn that the app is from an unknown publisher (it is not code-signed):
 choose *More info* > *Run anyway*. If an antivirus blocks or removes `RugratsLauncher.exe`, that is a false positive
@@ -79,12 +82,18 @@ on a small unsigned program (its whole source is `recomp/tools/launcher_stub.c`;
 python -I recomp/launcher.py
 ```
 
-The launcher asks for your disc image (`.bin` or `.cue`), checks its SHA1, builds the game from it and puts
-`Rugrats.exe` + `rugrats.ini` in an install folder of your choice. After that it is the launcher: **Play** starts
-the game, and the **Settings** tab edits every option without starting it. Reinstalling (to update) keeps your
-settings and saves. **Create shortcut...** asks where to put a shortcut that starts the game directly (no launcher).
+The first time, the **Play** tab asks for your disc image (`.bin`, `.cue` or `.chd`). **Install** checks its SHA1, builds
+the game from it and puts `Rugrats.exe` + `rugrats.ini` in an install folder of your choice. After that:
+
+- **Play** starts the game; the launcher comes back when you quit it. To update or change the disc, open **Reinstall or
+  update** on the same tab: your settings and saves are kept.
+- **Settings** has the options of the in-game menu (F1) without starting the game. Point at one to read what it does and
+  its default. Changes count once you press **Save**; the launcher asks if you press Play or close it with unsaved ones.
+- **Mods** adds mods, switches them on or off, sets their order and makes HD textures.
+
+**Create shortcut...** asks where to put a shortcut that starts the game directly (no launcher).
 **Add to Steam** adds the game to your Steam library as a non-Steam game; if Steam is running, the launcher closes it,
-adds the game and starts it again (Steam would undo the change otherwise). **Uninstall** removes the game
+adds the game and starts it again (Steam would undo the change otherwise). **Uninstall...** removes the game
 and asks whether to keep your settings and saves; your disc image is never touched. Paths with characters outside
 your Windows language's character set don't work for the install folder (for the disc image, tick "Copy the disc
 image into the install folder").

@@ -1100,8 +1100,8 @@ static void osd_update(int ch) {
     if (!bmp) { shown[0] = 0; return; }
     SelectObject(dc, bmp);
     for (int i = 0; i < w * h; i++) px[i] = 0x202020;
-    for (int x = 0; x < w; x++) px[x] = px[(h - 1) * w + x] = 0x8B5CF6; /* purple border like the menu */
-    for (int y = 0; y < h; y++) px[y * w] = px[y * w + w - 1] = 0x8B5CF6;
+    for (int x = 0; x < w; x++) px[x] = px[(h - 1) * w + x] = 0x7A48E6; /* purple border like the menu */
+    for (int y = 0; y < h; y++) px[y * w] = px[y * w + w - 1] = 0x7A48E6;
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
     TextOutA(dc, fh / 2, fh / 4, shown, (int)strlen(shown));
@@ -1386,14 +1386,16 @@ static HFONT font_get(HFONT *cache, int *cache_h, int h, int weight);
 static void fill(HDC dc, int x0, int y0, int x1, int y1, COLORREF c);
 static void text(HDC dc, const char *s, int x0, int y0, int x1, int y1, COLORREF c, UINT align);
 /* Look shared by the options panel, level select and quit prompt (same palette as recomp/launcher.py). */
-#define UI_BG        RGB(21, 17, 29)
-#define UI_FIELD     RGB(35, 28, 49)
-#define UI_BORDER    RGB(61, 49, 88)
-#define UI_TEXT      RGB(236, 232, 245)
-#define UI_MUTED     RGB(165, 155, 189)
-#define UI_ACCENT    RGB(139, 92, 246)
-#define UI_ACCENT_LO RGB(113, 64, 224)
-#define UI_SOFT      RGB(196, 176, 255)
+#define UI_BG        RGB(23, 21, 28)
+#define UI_HEAD      RGB(42, 28, 76)     /* title band: the launcher's rail */
+#define UI_FIELD     RGB(37, 34, 45)
+#define UI_BORDER    RGB(50, 46, 59)
+#define UI_TEXT      RGB(240, 237, 246)
+#define UI_MUTED     RGB(171, 165, 184)
+#define UI_SEL       RGB(61, 42, 112)    /* selected row */
+#define UI_ACCENT    RGB(122, 72, 230)   /* what the keys change right now, the main button */
+#define UI_ACCENT_LO RGB(102, 54, 204)
+#define UI_SOFT      RGB(189, 166, 255)
 #define UI_WHITE     RGB(255, 255, 255)
 static void ui_panel(HDC dc, int x0, int y0, int pw, int ph, int rowh, const char *title);
 extern int hooks_level;
@@ -1474,13 +1476,13 @@ static void lvl_draw(HDC dc, int cw, int ch) {
     for (int r = 0; r < LVL_VIS && lvl_top + r < LVL_N; r++) {
         int i = lvl_top + r, y = ry + r * rowh, sel = i == lvl_sel;
         char num[16];
-        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rowh - 1, accent);
+        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rowh - 1, UI_SEL);
         snprintf(num, sizeof num, "%d", lvl_list[i].db);
         text(dc, num, x0 + pad, y, x0 + pad + rowh * 3 / 2, y + rowh, sel ? dark : dim, DT_RIGHT);
         text(dc, lvl_list[i].name, x0 + pad + rowh * 2, y, x0 + pw - pad, y + rowh, sel ? dark : fg, DT_LEFT);
         if (lvl_list[i].db == hooks_level) text(dc, "current", x0 + pad, y, x0 + pw - pad, y + rowh, sel ? dark : val, DT_RIGHT);
     }
-    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     int sy0 = ry, sy1 = ry + LVL_VIS * rowh;   /* scroll position, a thin bar on the right edge */
     int b0 = sy0 + (sy1 - sy0) * lvl_top / LVL_N, b1 = sy0 + (sy1 - sy0) * (lvl_top + LVL_VIS) / LVL_N;
     fill(dc, x0 + pw - pad / 3 - 2, b0, x0 + pw - pad / 3, b1, dim);
@@ -1554,14 +1556,14 @@ static void mod_draw(HDC dc, int cw, int ch) {
     SelectObject(dc, font_get(&f_row, &h_row, rowh * 11 / 20, FW_SEMIBOLD));
     if (!n) {
         text(dc, "No mods installed.", x0 + pad, ry, x0 + pw - pad, ry + rowh, fg, DT_CENTER);
-        SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+        SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
         text(dc, "Add them with the launcher's Mods page, or put a mod folder in:", x0 + pad, ry + rowh,
              x0 + pw - pad, ry + rowh * 2, dim, DT_CENTER);
         text(dc, mods_dir(), x0 + pad, ry + rowh * 2, x0 + pw - pad, ry + rowh * 3, val, DT_CENTER | DT_PATH_ELLIPSIS);
     }
     for (int r = 0; r < MOD_VIS && mod_top + r < n; r++) {
         int i = mod_top + r, y = ry + r * rowh, sel = i == mod_sel, bad = mods_error(i) != NULL;
-        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rowh - 1, accent);
+        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rowh - 1, UI_SEL);
         const char *st = bad ? "Error" : mods_enabled(i) ? "On" : "Off";
         text(dc, st, x0 + pad, y, x0 + pad + rowh * 2, y + rowh, sel ? dark : bad ? dim : mods_enabled(i) ? val : dim, DT_LEFT);
         text(dc, mods_name(i), x0 + pad + rowh * 2, y, x0 + pw - pad - rowh * 3, y + rowh, sel ? dark : bad ? dim : fg,
@@ -1575,11 +1577,10 @@ static void mod_draw(HDC dc, int cw, int ch) {
     }
     /* details of the selected mod: a card like the options' description box */
     int dy0 = ry + MOD_VIS * rowh + rowh / 4, dy1 = dy0 + rowh * 3;
-    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     if (n) {
         char head[200], sm[200];
         fill(dc, x0 + pad / 2, dy0, x0 + pw - pad / 2, dy1, UI_FIELD);
-        fill(dc, x0 + pad / 2, dy0, x0 + pad / 2 + (rowh / 12 < 2 ? 2 : rowh / 12), dy1, accent);
         snprintf(head, sizeof head, "%s%s%s", mods_author(mod_sel)[0] ? "by " : "", mods_author(mod_sel),
                  mods_author(mod_sel)[0] ? "   " : "");
         mods_summary(mod_sel, sm, sizeof sm);
@@ -1850,7 +1851,7 @@ static void ach_draw(HDC dc, int cw, int ch) {
     int x0 = (cw - pw) / 2, y0 = (ch - ph) / 2, pad = rowh / 2;
     SelectObject(dc, font_get(&f_big, &h_big, rowh * 3 / 4, FW_BOLD));
     ui_panel(dc, x0, y0, pw, ph, rowh, "Achievements");
-    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     int hy = y0 + rowh * 3 / 2 + rowh / 6;
     text(dc, head, x0 + pad, hy, x0 + pw - pad, hy + rowh * 3 / 4, n > 0 ? val : fg, DT_CENTER);
     int ry = hy + rowh;
@@ -1859,8 +1860,8 @@ static void ach_draw(HDC dc, int cw, int ch) {
     for (int r = 0; r < ACH_VIS && n > 0 && ach_top + r < n; r++) {
         int i = ach_top + r, y = ry + r * rh, sel = i == ach_sel;
         const RaAch *x = &a[i];
-        COLORREF rowbg = sel ? accent : UI_BG;
-        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rh - 1, accent);
+        COLORREF rowbg = sel ? UI_SEL : UI_BG;
+        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rh - 1, UI_SEL);
         int bs = rh - rh / 5;
         ach_badge(dc, x->key, x0 + pad, y + (rh - bs) / 2, bs, rowbg, x->unlocked);
         char v[64];
@@ -1878,12 +1879,11 @@ static void ach_draw(HDC dc, int cw, int ch) {
         fill(dc, x0 + pw - pad / 3 - 2, b0, x0 + pw - pad / 3, b1, dim);
     }
     int dy0 = ry + ACH_VIS * rh + rowh / 4, dy1 = dy0 + rowh * 3;
-    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     if (n > 0) {   /* the selected achievement: a card like the Mods page's */
         const RaAch *x = &a[ach_sel];
         char st[64];
         fill(dc, x0 + pad / 2, dy0, x0 + pw - pad / 2, dy1, UI_FIELD);
-        fill(dc, x0 + pad / 2, dy0, x0 + pad / 2 + (rowh / 12 < 2 ? 2 : rowh / 12), dy1, accent);
         if (x->unlocked) snprintf(st, sizeof st, "Earned%s%s", x->when[0] ? " " : "", x->when);
         else if (x->progress[0]) snprintf(st, sizeof st, "Not earned yet - progress %s", x->progress);
         else snprintf(st, sizeof st, "Not earned yet");
@@ -1990,16 +1990,16 @@ static void bnd_draw(HDC dc, int cw, int ch) {
     /* column heads */
     int hy0 = y0 + rowh * 3 / 2 + rowh / 6;
     SelectObject(dc, font_get(&f_row, &h_row, rowh * 11 / 20, FW_SEMIBOLD));
-    text(dc, "PS1 button", x0 + pad, hy0, c1, hy0 + rowh, accent, DT_LEFT);
-    text(dc, "Keyboard", c1, hy0, c2 - g, hy0 + rowh, accent, DT_CENTER);
-    text(dc, "Controller", c2 + g, hy0, c3, hy0 + rowh, accent, DT_CENTER);
+    text(dc, "PS1 button", x0 + pad, hy0, c1, hy0 + rowh, dim, DT_LEFT);
+    text(dc, "Keyboard", c1, hy0, c2 - g, hy0 + rowh, dim, DT_CENTER);
+    text(dc, "Controller", c2 + g, hy0, c3, hy0 + rowh, dim, DT_CENTER);
     fill(dc, x0 + pad / 2, hy0 + rowh, x0 + pw - pad / 2, hy0 + rowh + (lw + 1) / 2, UI_BORDER);
     int ry = hy0 + rowh + rowh / 3;
     bv_x0 = x0; bv_x1 = x0 + pw; bv_y0 = ry; bv_rowh = rowh; bv_c1 = c1; bv_c2 = c2;
     for (int r = 0; r < BND_ROWS; r++) {
         int y = ry + bnd_row_slot(r) * rowh, sel = r == bnd_sel;
         if (r == BA_N) {   /* Reset to defaults: an action row */
-            if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rowh - 1, accent);
+            if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rowh - 1, UI_SEL);
             text(dc, "Reset to defaults", x0 + pad, y, x0 + pw - pad, y + rowh, sel ? dark : fg, DT_LEFT);
             continue;
         }
@@ -2025,17 +2025,16 @@ static void bnd_draw(HDC dc, int cw, int ch) {
     else if (bnd_sel == BA_N) h = "Put every key and button back to the original layout.";
     else h = "Enter / A: change the selected key or button. Taking one that is already used swaps the two.";
     fill(dc, x0 + pad, cy0, x0 + pw - pad, cy1, UI_FIELD);
-    fill(dc, x0 + pad, cy0, x0 + pad + lw, cy1, accent);
     SelectObject(dc, font_get(&f_hint, &h_hint, rowh * 9 / 20, FW_NORMAL));
     {
-        RECT m = { x0 + pad + lw + rowh / 3, 0, x0 + pw - pad - rowh / 3, 0 };
+        RECT m = { x0 + pad + rowh / 3, 0, x0 + pw - pad - rowh / 3, 0 };
         DrawTextA(dc, h, -1, &m, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
         int top = cy0 + (rowh * 2 - m.bottom) / 2;
-        RECT r = { x0 + pad + lw + rowh / 3, top < cy0 ? cy0 : top, x0 + pw - pad - rowh / 3, cy1 };
+        RECT r = { x0 + pad + rowh / 3, top < cy0 ? cy0 : top, x0 + pw - pad - rowh / 3, cy1 };
         SetTextColor(dc, fg);
         DrawTextA(dc, h, -1, &r, DT_WORDBREAK | DT_NOPREFIX);
     }
-    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     int ky = cy1 + rowh / 6;
     text(dc, pad_text("Up/Down select   Left/Right Keyboard / Controller   Enter / A / Cross change   Esc / B / Circle back"),
          x0 + pad, ky, x0 + pw - pad, ky + rowh * 3 / 4, dim, DT_CENTER);
@@ -2121,33 +2120,26 @@ static void text(HDC dc, const char *s, int x0, int y0, int x1, int y1, COLORREF
     DrawTextA(dc, s, -1, &r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 
-/* Panel background with a thin border and a purple gradient header band (height rowh * 3/2) carrying the title.
-   The caller selects the title font first. */
+/* Panel background with a thin border and a flat title band (height rowh * 3/2). The caller selects the title font
+   first. */
 static void ui_panel(HDC dc, int x0, int y0, int pw, int ph, int rowh, const char *title) {
     int bw = rowh / 16 < 1 ? 1 : rowh / 16, hh = rowh * 3 / 2, x1 = x0 + pw;
     fill(dc, x0 - bw, y0 - bw, x1 + bw, y0 + ph + bw, UI_BORDER);
     fill(dc, x0, y0, x1, y0 + ph, UI_BG);
-    int step = pw / 96 < 2 ? 2 : pw / 96;
-    for (int x = x0; x < x1; x += step) {   /* 3b1a7e -> a855f7, weighted to the right */
-        float t = (float)(x - x0) / pw;
-        t *= t;
-        fill(dc, x, y0, x + step > x1 ? x1 : x + step, y0 + hh,
-             RGB(0x3b + (int)((0xa8 - 0x3b) * t), 0x1a + (int)((0x55 - 0x1a) * t), 0x7e + (int)((0xf7 - 0x7e) * t)));
-    }
-    int sv = SaveDC(dc);
-    IntersectClipRect(dc, x0, y0, x1, y0 + hh);   /* thin rings on the right, cut off by the band */
-    HPEN pen = CreatePen(PS_SOLID, bw, RGB(201, 166, 255));
-    SelectObject(dc, pen);
-    SelectObject(dc, GetStockObject(NULL_BRUSH));
-    int cx = x1 - rowh * 5 / 4, cy = y0 + hh / 2;
-    for (int k = 0; k < 3; k++) {
-        int r = rowh * (10 + 8 * k) / 10;
-        Ellipse(dc, cx - r, cy - r, cx + r, cy + r);
-    }
-    RestoreDC(dc, sv);
-    DeleteObject(pen);
+    fill(dc, x0, y0, x1, y0 + hh, UI_HEAD);
     SetBkMode(dc, TRANSPARENT);
-    text(dc, title, x0 + rowh * 3 / 4, y0, x1, y0 + hh, UI_WHITE, DT_LEFT);
+    text(dc, title, x0 + rowh / 2, y0, x1, y0 + hh, UI_WHITE, DT_LEFT);
+}
+
+/* small arrow head centred on cx, cy: dir -1 = left, +1 = right */
+static void chevron(HDC dc, int cx, int cy, int rowh, int dir, COLORREF c) {
+    int r = rowh / 7 < 2 ? 2 : rowh / 7, w = rowh / 14 < 1 ? 1 : rowh / 14;
+    HPEN pen = CreatePen(PS_SOLID, w, c);
+    HGDIOBJ old = SelectObject(dc, pen);
+    POINT p[3] = { { cx - dir * r / 2, cy - r }, { cx - dir * r / 2 + dir * r, cy }, { cx - dir * r / 2, cy + r } };
+    Polyline(dc, p, 3);
+    SelectObject(dc, old);
+    DeleteObject(pen);
 }
 
 static void menu_draw_panel(HDC dc, int cw, int ch) {
@@ -2166,19 +2158,17 @@ static void menu_draw_panel(HDC dc, int cw, int ch) {
     int lw = rowh / 12 < 2 ? 2 : rowh / 12;   /* accent line on the open tab */
     SelectObject(dc, font_get(&f_title, &h_title, rowh * 3 / 4, FW_BOLD));
     ui_panel(dc, x0, y0, pw, ph, rowh, "Options");
-    /* tab bar: the open page is a lighter block with an accent line on top */
+    /* tab bar: an accent line under the open page */
     int ty = y0 + rowh * 3 / 2 + rowh / 6;
     lay_ty0 = ty; lay_ty1 = ty + rowh;
     SelectObject(dc, font_get(&f_row, &h_row, rowh * 11 / 20, FW_SEMIBOLD));
     for (int t = 0; t < T_COUNT; t++) {
         int tx0 = tab_edge(t, x0 + pad / 2, x0 + pw - pad / 2), tx1 = tab_edge(t + 1, x0 + pad / 2, x0 + pw - pad / 2);
-        if (t == menu_tab) {
-            fill(dc, tx0 + 2, ty, tx1 - 2, ty + rowh, UI_FIELD);
-            fill(dc, tx0 + 2, ty, tx1 - 2, ty + lw, accent);
-        }
         text(dc, tab_names[t], tx0, ty, tx1, ty + rowh, t == menu_tab ? UI_WHITE : dim, DT_CENTER);
     }
-    fill(dc, x0 + pad / 2, ty + rowh, x0 + pw - pad / 2, ty + rowh + (lw + 1) / 2, UI_BORDER);
+    fill(dc, x0 + pad, ty + rowh, x0 + pw - pad, ty + rowh + (lw + 1) / 2, UI_BORDER);
+    fill(dc, tab_edge(menu_tab, x0 + pad / 2, x0 + pw - pad / 2) + pad / 2, ty + rowh - lw / 2,
+         tab_edge(menu_tab + 1, x0 + pad / 2, x0 + pw - pad / 2) - pad / 2, ty + rowh + lw - lw / 2, accent);
     int ry = ty + rowh + rowh / 3;
     int vx0 = x0 + pw * 52 / 100, vx1 = x0 + pw - pad;
     lay_x0 = x0; lay_x1 = x0 + pw; lay_y0 = ry; lay_rowh = rowh; lay_vx0 = vx0; lay_vx1 = vx1;
@@ -2186,12 +2176,12 @@ static void menu_draw_panel(HDC dc, int cw, int ch) {
     for (int i = 0; i < menu_nvis; i++) {
         const MenuItem *it = &menu_items[menu_vis[i]];
         int y = ry + menu_slot(i) * rowh, sel = i == menu_sel; /* actions pinned to the bottom */
-        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rowh - 1, accent);
+        if (sel) fill(dc, x0 + pad / 2, y + 1, x0 + pw - pad / 2, y + rowh - 1, UI_SEL);
         if (i == page) fill(dc, x0 + pad, y - 1, x0 + pw - pad, y, UI_BORDER); /* rule above actions */
-        if (it->section) { /* sub-heading in the row above: accent text, then a thin rule to the right edge */
+        if (it->section) { /* sub-heading in the row above: muted text, then a thin rule to the right edge */
             SIZE sz;
             GetTextExtentPoint32A(dc, it->section, (int)strlen(it->section), &sz);
-            text(dc, it->section, x0 + pad, y - rowh, x0 + pw - pad, y, accent, DT_LEFT);
+            text(dc, it->section, x0 + pad, y - rowh, x0 + pw - pad, y, dim, DT_LEFT);
             int lx = x0 + pad + sz.cx + pad / 2, my = y - rowh / 2;
             if (lx < x0 + pw - pad) fill(dc, lx, my, x0 + pw - pad, my + 1, UI_BORDER);
         }
@@ -2200,32 +2190,32 @@ static void menu_draw_panel(HDC dc, int cw, int ch) {
             char buf[64];
             item_value_text(it, buf, sizeof buf);
             int idx = item_index(it), g = rowh / 10 < 2 ? 2 : rowh / 10;
-            COLORREF vc = sel ? dark : val, ac = sel ? dark : dim;
-            fill(dc, vx0, y + g, vx1, y + rowh - g, sel ? UI_ACCENT_LO : UI_FIELD);   /* value box, like a dropdown */
-            if (idx > 0) text(dc, "<", vx0 + pad / 2, y, vx1, y + rowh, ac, DT_LEFT);
-            if (idx < it->nvals - 1) text(dc, ">", vx0, y, vx1 - pad / 2, y + rowh, ac, DT_RIGHT);
-            text(dc, buf, vx0, y, vx1, y + rowh, vc, DT_CENTER);
+            if (sel) {   /* only the selected row shows its box and arrows: that is what Left / Right change */
+                fill(dc, vx0, y + g, vx1 - g, y + rowh - g, accent);
+                if (idx > 0) chevron(dc, vx0 + pad, y + rowh / 2, rowh, -1, dark);
+                if (idx < it->nvals - 1) chevron(dc, vx1 - g - pad, y + rowh / 2, rowh, +1, dark);
+            }
+            text(dc, buf, vx0, y, vx1 - g, y + rowh, sel ? dark : strcmp(buf, "Off") ? val : dim, DT_CENTER);
         }
     }
-    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     int hy = ry + R * rowh + rowh / 4;
-    /* description card: up to 3 wrapped lines, centred top to bottom, accent bar on the left */
+    /* description card: up to 3 wrapped lines, centred top to bottom */
     {
         int bx0 = x0 + pad, bx1 = x0 + pw - pad, by1 = hy + rowh * 2, in = rowh / 3;
         const char *h = menu_items[menu_vis[menu_sel]].hint;
         static HFONT f_hint;
         static int h_hint;
         fill(dc, bx0, hy, bx1, by1, UI_FIELD);
-        fill(dc, bx0, hy, bx0 + lw, by1, accent);
         SelectObject(dc, font_get(&f_hint, &h_hint, rowh * 9 / 20, FW_NORMAL));
-        RECT m = { bx0 + lw + in, 0, bx1 - in, 0 };
+        RECT m = { bx0 + in, 0, bx1 - in, 0 };
         DrawTextA(dc, h, -1, &m, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
         int th = m.bottom, top = hy + (rowh * 2 - th) / 2;
         if (top < hy) top = hy;
-        RECT r = { bx0 + lw + in, top, bx1 - in, by1 };
+        RECT r = { bx0 + in, top, bx1 - in, by1 };
         SetTextColor(dc, fg);
         DrawTextA(dc, h, -1, &r, DT_WORDBREAK | DT_NOPREFIX);
-        SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+        SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     }
     int ky = hy + rowh * 2 + rowh / 8;
     text(dc, pad_text("Up/Down select   Left/Right change   Enter / A / Cross ok   Esc / B / Circle / F1 close"), x0 + pad,
@@ -2246,7 +2236,7 @@ static void confirm_draw(HDC dc, int cw, int ch) {
     int x0 = (cw - pw) / 2, y0 = (ch - ph) / 2, pad = rowh / 2;
     SelectObject(dc, font_get(&f_big, &h_big, rowh * 3 / 4, FW_BOLD));
     ui_panel(dc, x0, y0, pw, ph, rowh, "Quit Rugrats?");
-    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     text(dc, "Progress since your last save will be lost.", x0 + pad, y0 + rowh * 7 / 4, x0 + pw - pad,
          y0 + rowh * 5 / 2, fg, DT_CENTER);
     int by = y0 + rowh * 3, bw = pw * 3 / 10, gapw = pw / 10;
@@ -2259,7 +2249,7 @@ static void confirm_draw(HDC dc, int cw, int ch) {
         fill(dc, bx, cq_y0, bx + bw, cq_y1, sel ? accent : btn);
         text(dc, b ? "Yes, quit" : "No", bx, cq_y0, bx + bw, cq_y1, sel ? dark : fg, DT_CENTER);
     }
-    SelectObject(dc, font_get(&f_small, &h_small, rowh * 2 / 5, FW_NORMAL));
+    SelectObject(dc, font_get(&f_small, &h_small, rowh * 3 / 7, FW_NORMAL));
     text(dc, pad_text("Enter / A / Cross choose     Esc / B / Circle cancel"), x0 + pad, y0 + ph - rowh * 4 / 5,
          x0 + pw - pad, y0 + ph - rowh / 5, dim, DT_CENTER);
 }

@@ -1,4 +1,5 @@
-"""Installer, launcher and settings editor for the Rugrats: Search for Reptar native port.
+"""Babygames: Rugrats Recomps. Installer, launcher and settings editor for the native ports (today: Rugrats: Search
+for Reptar; each game has its own page, see GAMES).
 
 Run it with no arguments for the window:      python -I recomp/launcher.py
 Install without the window:                   python -I recomp/launcher.py --install <disc.bin|.cue|.chd> [--dir DIR] [--cc clang] [--copy-disc]
@@ -15,19 +16,23 @@ Install = check the SHA1 of YOUR disc image, build Rugrats.exe from it (recomp/b
 install folder with a rugrats.ini. Nothing from the game ships with this program.
 """
 import argparse
+import base64
 import ctypes
 import hashlib
 import json
+import math
 import os
 import queue
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "tools"))
@@ -1835,74 +1840,486 @@ def hd_make_ai(d, model, grain="", log=print, progress=None, proc=None):
 
 
 # ---- window -----------------------------------------------------------------------------------------------------
-# Dark theme with a purple accent. Colours only; no artwork from the game.
-C = {"bg": "#15111d", "field": "#231c31", "hover": "#30264a", "border": "#3d3158", "text": "#ece8f5",
-     "muted": "#a59bbd", "accent": "#8b5cf6", "accent_hi": "#a57ff9", "accent_lo": "#7140e0", "off": "#4b4263",
-     "soft": "#c4b0ff", "head_a": (0x3b, 0x1a, 0x7e), "head_b": (0xa8, 0x55, 0xf7)}
-FONT = "Segoe UI"
+# The launcher holds one page per game (GAMES, at the end of this part): the rail on the left picks the game, the tabs
+# on its page pick Play / Settings / Mods. Flat colours only: a plum rail, a neutral dark page, purple for what is
+# selected or the main action. Every shape (buttons, switches, icons) is drawn here (art()), no picture files.
+LAUNCHER = "Babygames: Rugrats Recomps"
+C = {"bg": "#17151c", "field": "#25222d", "hover": "#312d3b", "line": "#322e3b", "edge": "#6d6580", "text": "#f0edf6",
+     "muted": "#aba5b8", "off": "#777085", "accent": "#7a48e6", "accent_hi": "#8655ee", "accent_lo": "#6636cc",
+     "soft": "#bda6ff", "sel": "#3d2a70", "bad": "#ff9aa8",
+     "rail": "#2a1c4c", "rail_hi": "#35245f", "rail_sel": "#46307f", "rail_text": "#d6caf2", "rail_muted": "#ab9bd3"}
+FONT, FONT_B = "Segoe UI", "Segoe UI Semibold"
 
 
-def apply_theme(root, ttk):
-    st = ttk.Style(root)
-    st.theme_use("clam")
-    bg, field, border, text, muted, accent = C["bg"], C["field"], C["border"], C["text"], C["muted"], C["accent"]
-    root.configure(bg=bg)
-    st.configure(".", background=bg, foreground=text, font=(FONT, 10), bordercolor=border, lightcolor=bg, darkcolor=bg,
-                 troughcolor=field, focuscolor=bg, fieldbackground=field, insertcolor=text,
-                 selectbackground=accent, selectforeground="#ffffff")
-    st.configure("Muted.TLabel", foreground=muted)
-    st.configure("Ok.TLabel", foreground=C["soft"])
-    st.configure("Section.TLabel", foreground=C["accent_hi"], font=(FONT, 10, "bold"))
-    st.configure("TButton", background=field, bordercolor=border, lightcolor=field, darkcolor=field, padding=(12, 6),
-                 relief="flat")
-    plain = [("disabled", bg), ("pressed", border), ("active", C["hover"])]
-    st.map("TButton", background=plain, lightcolor=plain, darkcolor=plain,
-           bordercolor=[("disabled", border), ("active", accent)], foreground=[("disabled", C["off"])])
-    acc = [("disabled", C["off"]), ("pressed", C["accent_lo"]), ("active", C["accent_hi"])]
-    st.configure("Accent.TButton", background=accent, foreground="#ffffff", bordercolor=accent, lightcolor=accent,
-                 darkcolor=accent, font=(FONT, 13, "bold"), padding=(36, 10))
-    st.map("Accent.TButton", background=acc, lightcolor=acc, darkcolor=acc, bordercolor=acc,
-           foreground=[("disabled", muted)])
-    go = [("disabled", bg), ("pressed", C["accent_lo"]), ("active", accent)]
-    tint = "#33235c"
-    st.configure("Go.TButton", background=tint, foreground="#e4d9ff", bordercolor=tint, lightcolor=tint, darkcolor=tint,
-                 font=(FONT, 10, "bold"), padding=(20, 7))
-    st.map("Go.TButton", background=go, lightcolor=go, darkcolor=go,
-           foreground=[("disabled", C["off"]), ("active", "#ffffff")], bordercolor=[("disabled", C["off"])])
-    st.configure("TEntry", bordercolor=border, lightcolor=field, darkcolor=field, padding=5)
-    st.map("TEntry", bordercolor=[("focus", accent)])
-    st.configure("TCombobox", background=field, arrowcolor=muted, bordercolor=border, lightcolor=field,
-                 darkcolor=field, padding=4, arrowsize=14)
-    st.map("TCombobox", fieldbackground=[("readonly", field)], foreground=[("readonly", text)],
-           selectbackground=[("readonly", field)], selectforeground=[("readonly", text)],
-           background=[("active", C["hover"])], bordercolor=[("focus", accent), ("active", accent)],
-           arrowcolor=[("active", "#ffffff")])
-    for k, v in (("background", field), ("foreground", text), ("selectBackground", accent),
-                 ("selectForeground", "#ffffff"), ("font", (FONT, 10))):
-        root.option_add("*TCombobox*Listbox." + k, v)
-    st.configure("TCheckbutton", indicatorbackground=field, indicatorforeground="#ffffff", upperbordercolor=border,
-                 lowerbordercolor=border, indicatormargin=(2, 2, 8, 2))
-    st.map("TCheckbutton", background=[("active", bg)], indicatorbackground=[("selected", accent)],
-           upperbordercolor=[("selected", accent)], lowerbordercolor=[("selected", accent)])
-    st.configure("TLabelframe", bordercolor=border, lightcolor=bg, darkcolor=bg, borderwidth=1, relief="solid")
-    st.configure("TLabelframe.Label", foreground=C["soft"], font=(FONT, 10, "bold"))
-    st.configure("TNotebook", borderwidth=0, tabmargins=(0, 0, 0, 0), bordercolor=bg)
-    st.configure("TNotebook.Tab", background=bg, foreground=muted, padding=(18, 8), borderwidth=0, bordercolor=bg,
-                 lightcolor=bg, darkcolor=bg, font=(FONT, 10, "bold"))
-    st.map("TNotebook.Tab", background=[("selected", field)], foreground=[("selected", "#ffffff"), ("active", text)],
-           lightcolor=[("selected", accent)], bordercolor=[("selected", field)], darkcolor=[("selected", field)],
-           padding=[("selected", (18, 8))])
-    st.configure("Treeview", background=field, fieldbackground=field, foreground=text, bordercolor=border,
-                 lightcolor=field, darkcolor=field, rowheight=28, font=(FONT, 10))
-    st.map("Treeview", background=[("selected", accent)], foreground=[("selected", "#ffffff")])
-    st.configure("Treeview.Heading", background=bg, foreground=muted, bordercolor=border, lightcolor=bg, darkcolor=bg,
-                 relief="flat", font=(FONT, 9, "bold"), padding=(6, 4))
-    st.map("Treeview.Heading", background=[("active", field)])
-    st.configure("Vertical.TScrollbar", background=field, troughcolor=bg, bordercolor=bg, lightcolor=field,
-                 darkcolor=field, arrowcolor=muted, gripcount=0)
-    st.map("Vertical.TScrollbar", background=[("active", C["hover"])], arrowcolor=[("active", "#ffffff")])
-    st.configure("Horizontal.TProgressbar", troughcolor=field, background=accent, bordercolor=field, lightcolor=accent,
-                 darkcolor=accent, thickness=8)
+def art(w, h, *parts):
+    """A small antialiased picture as PNG bytes. parts, painted in order: ("box", x0, y0, x1, y1, radius, colour),
+    ("dot", cx, cy, radius, colour), ("line", width, colour, (x, y), (x, y), ...), ("poly", colour, (x, y), ...) convex,
+    ("face", (ox, oy, ux, uy, vx, vy), part): the part in 0-100 units on the slanted side o, o+u, o+u+v, o+v.
+    Transparent where nothing is."""
+    def dist(p, x, y):
+        if p[0] == "box":
+            _, x0, y0, x1, y1, r, _ = p
+            dx, dy = abs(x - (x0 + x1) / 2) - (x1 - x0) / 2 + r, abs(y - (y0 + y1) / 2) - (y1 - y0) / 2 + r
+            return (max(dx, 0) ** 2 + max(dy, 0) ** 2) ** 0.5 + min(max(dx, dy), 0) - r
+        if p[0] == "dot":
+            return ((x - p[1]) ** 2 + (y - p[2]) ** 2) ** 0.5 - p[3]
+        if p[0] == "face":
+            ox, oy, ux, uy, vx, vy = p[1]
+            det = ux * vy - uy * vx
+            x, y = x - ox, y - oy
+            return dist(p[2], (x * vy - y * vx) / det * 100, (y * ux - x * uy) / det * 100) * abs(det) ** 0.5 / 100
+        if p[0] == "poly":   # corners clockwise
+            return max(((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5
+                       for (ax, ay), (bx, by) in zip(p[2:], p[3:] + p[2:3]))
+        best = 1e9
+        for (ax, ay), (bx, by) in zip(p[3:], p[4:]):
+            dx, dy = bx - ax, by - ay
+            t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / ((dx * dx + dy * dy) or 1)))
+            best = min(best, ((x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2) ** 0.5)
+        return best - p[1] / 2
+
+    def area(p):   # where the part can be: x0, y0, x1, y1
+        if p[0] == "box":
+            return p[1:5]
+        if p[0] == "dot":
+            return p[1] - p[3], p[2] - p[3], p[1] + p[3], p[2] + p[3]
+        if p[0] == "face":
+            ox, oy, ux, uy, vx, vy = p[1]
+            x0, y0, x1, y1 = (v / 100 for v in area(p[2]))
+            pts, r = [(ox + x * ux + y * vx, oy + x * uy + y * vy) for x in (x0, x1) for y in (y0, y1)], 0
+        else:
+            pts, r = (p[3:], p[1] / 2) if p[0] == "line" else (p[2:], 0)
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        return min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r
+
+    def colour(p):
+        return colour(p[2]) if p[0] == "face" else p[2] if p[0] == "line" else p[1] if p[0] == "poly" else p[-1]
+
+    dots = [(0.0, 0.0, 0.0, 0.0)] * (w * h)
+    for p in parts:
+        c = bytes.fromhex(colour(p)[1:])
+        x0, y0, x1, y1 = area(p)
+        for y in range(max(0, int(y0) - 1), min(h, int(y1) + 2)):
+            for x in range(max(0, int(x0) - 1), min(w, int(x1) + 2)):
+                k = max(0.0, min(1.0, 0.5 - dist(p, x + 0.5, y + 0.5)))
+                if k == 1:
+                    dots[y * w + x] = (*c, 1.0)
+                elif k:
+                    r, g, b, a = dots[y * w + x]
+                    n = k + a * (1 - k)
+                    dots[y * w + x] = (*((c[i] * k + o * a * (1 - k)) / n for i, o in enumerate((r, g, b))), n)
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for r, g, b, a in dots[y * w:(y + 1) * w]:
+            raw += bytes((round(r), round(g), round(b), round(a * 255)))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b""))
+
+
+
+# ---- the Babygames name and logo: our own drawing (no font file, no picture file)
+def arc(cx, cy, rx, ry, a0, a1, n=12):
+    """Points along an ellipse from angle a0 to a1 (degrees, clockwise on screen, 0 = right)"""
+    return tuple((cx + rx * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
+                  cy + ry * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1))
+
+
+# Pen strokes of each letter: baseline y = 0, small letters 23 high, 6.4 wide pen; (advance, strokes)
+_BOWL = arc(8, -11.5, 8, 8, 0, 360, 20)
+LETTERS = {
+    "B": (16, [((0, -29), (8, -29), *arc(8, -23, 6.5, 6, -90, 90, 8), (0, -17)),
+               ((0, -17), (9, -17), *arc(9, -10.25, 7, 6.75, -90, 90, 8), (0, -3.5), (0, -29))]),
+    "a": (16, [_BOWL, ((16, -19.5), (16, -3.5))]),
+    "b": (16, [_BOWL, ((0, -30), (0, -3.5))]),
+    "y": (16, [((0, -19.5), (8, -5)), ((16, -19.5), (8, -5), (3.5, 4.5), (0, 5.5))]),
+    "g": (16, [_BOWL, ((16, -19.5), *arc(8, -1.5, 8, 7.5, 0, 145, 9))]),
+    "m": (22, [((0, -19.5), (0, -3.5)), (*arc(5.5, -14, 5.5, 5.5, 180, 360, 9), (11, -3.5)),
+               (*arc(16.5, -14, 5.5, 5.5, 180, 360, 9), (22, -3.5))]),
+    "e": (16, [((0.5, -11.5), (16, -11.5), *arc(8, -11.5, 8, 8, 0, -310, 18))]),
+    "s": (12, [(*arc(6, -15.6, 5.6, 4, -25, -270, 10), *arc(6, -7.5, 6, 4.1, -90, 155, 10))]),
+    "R": (15, [((0, -3.5), (0, -29), (8, -29), *arc(8, -22.5, 6.5, 6.5, -90, 90, 8), (0, -16)), ((7, -16), (15, -3.5))]),
+    "u": (16, [((0, -19.5), *arc(8, -11.5, 8, 8, 180, 0, 10), (16, -19.5)), ((16, -11.5), (16, -3.5))]),
+    "r": (10, [((0, -19.5), (0, -3.5)), arc(7, -12.5, 7, 7, 180, 295, 7)]),
+    "t": (11, [((5, -27), *arc(9.5, -8, 4.5, 4.5, 180, 75, 5)), ((0, -19.5), (11, -19.5))]),
+    "c": (14, [arc(8, -11.5, 8, 8, -45, -315, 14)]),
+    "o": (16, [_BOWL]),
+    "p": (16, [_BOWL, ((0, -19.5), (0, 5.5))]),
+    "C": (19, [arc(11.5, -16.25, 11.5, 12.75, -48, -312, 16)]),
+    "i": (0, [((0, -19.5), (0, -3.5)), ((0, -29), (0, -28.9))]),
+    "n": (16, [((0, -19.5), (0, -3.5)), (*arc(8, -11.5, 8, 8, 180, 360, 10), (16, -3.5))]),
+    "!": (0, [((0, -29), (0, -14)), ((0, -3.6), (0, -3.5))]),
+    " ": (5, []),
+}
+
+
+def wordmark(word, width, face, shade=None):
+    """The word in fat toy letters as art() parts; returns (height, parts). With a shade colour the letters get an edge in
+    it and bounce a little, without one they stand straight."""
+    x, out = 5, ([], [])
+    for i, ch in enumerate(word):
+        adv, strokes = LETTERS[ch]
+        turn, lift = math.radians((-5, 4, -3, 5, -4, 3, -3, 4, -5)[i % 9]), (0, -1.5, 1, -1, 0, -2, 0.5, -1.5, 0)[i % 9]
+        if not shade:
+            turn = lift = 0
+        cos, sin = math.cos(turn), math.sin(turn)
+        for s in strokes:
+            pts = [(x + adv / 2 + (px - adv / 2) * cos - (py + 11.5) * sin,
+                    24 + lift + (px - adv / 2) * sin + (py + 11.5) * cos) for px, py in s]
+            for side, d in ((0, 2.2), (1, 0)):
+                out[side].append([(px + d * 0.6, py + d) for px, py in pts])
+        x += adv + 8
+    k = width / (x - 8 + 3.2 + 1.6)
+    parts = tuple(("line", 6.4 * k, c, *((px * k, py * k) for px, py in s))
+                  for c, strokes in ((shade, out[0]), (face, out[1])) if c for s in strokes)
+    return math.ceil(48 * k), parts
+
+
+def block(s, small=False):
+    """The logo, s wide and high: an alphabet block seen from the corner, B and G on the two front sides"""
+    k = s / 64
+    left, right = (tuple(v * k for v in f) for f in ((1, 13.5, 31, 12.5, 0, 37), (32, 26, 31, -12.5, 0, 37)))
+    slab = 13 if small else 11
+    B = [((30, 26), (56, 26), *arc(56, 37, 13, 11, -90, 90, 8), (40, 48)),
+         ((40, 48), (58, 48), *arc(58, 61, 14, 13, -90, 90, 8), (30, 74)), ((40, 26), (40, 74))]
+    G = [(*arc(50, 50, 22, 25, -42, -335, 20), (71, 54), (54, 54)), ((66, 26), (66, 38))]
+    parts = [("poly", "#efd3b0", *((x * k, y * k) for x, y in ((32, 1), (63, 13.5), (32, 26), (1, 13.5))))]
+    for f, frame, dark, paper, strokes in ((left, "#8a5cf0", "#5a2fb8", "#fbf8f2", B), (right, "#5b9a35", "#386a1c", "#e6e0d6", G)):
+        parts.append(("face", f, ("box", 0, 0, 100, 100, 0, frame)))
+        m = 9 if small else 14
+        parts.append(("face", f, ("box", m, m, 100 - m, 100 - m, 3, paper)))
+        for c, d in ((dark, 3),) * (not small) + ((frame if not small else dark, 0),):
+            parts += [("face", f, ("line", slab, c, *((x + d, y + d) for x, y in q))) for q in strokes]
+    return tuple(parts)
+
+
+class Ui:
+    """The window's look: scale, pictures, ttk styles, and the few widgets ttk has no match for."""
+
+    def __init__(self, root, tk, ttk):
+        self.root, self.tk, self.ttk = root, tk, ttk
+        self.k = max(1.0, root.winfo_fpixels("1i") / 96)   # display scaling: sizes below are for 100%
+        self.pics = {}
+        self.styles()
+        self.wheel()
+
+    def px(self, n):
+        return round(n * self.k)
+
+    def pic(self, w, h, *parts):
+        key = (w, h, parts)
+        if key not in self.pics:
+            k = self.k
+
+            def grow(p):
+                if p[0] == "face":
+                    return ("face", tuple(v * k for v in p[1]), p[2])
+                if p[0] == "poly":
+                    return p[:2] + tuple((x * k, y * k) for x, y in p[2:])
+                if p[0] == "line":
+                    return ("line", p[1] * k, p[2]) + tuple((x * k, y * k) for x, y in p[3:])
+                return (p[0],) + tuple(v * k for v in p[1:-1]) + (p[-1],)
+            self.pics[key] = self.tk.PhotoImage(master=self.root, data=base64.b64encode(
+                art(self.px(w), self.px(h), *(grow(p) for p in parts))))
+        return self.pics[key]
+
+    def box(self, fill, edge=None, wide=1, r=5):
+        """A rounded box, stretched by ttk. ttk repeats the middle to fill the space: a big one means few repeats (a 4 px
+        middle made the window take a second to draw). Elements using it pass width / height, else 28 is their minimum."""
+        if not edge:
+            return self.pic(28, 28, ("box", 0, 0, 28, 28, r, fill))
+        return self.pic(28, 28, ("box", 0, 0, 28, 28, r, edge), ("box", wide, wide, 28 - wide, 28 - wide, r - wide, fill))
+
+    def switch(self, on, focus=False, dim=False):
+        body = C["accent"] if on else C["off"] if dim else C["edge"]
+        ring = (("box", 0, 0, 40, 24, 12, C["soft"]), ("box", 1.5, 1.5, 38.5, 22.5, 10.5, C["bg"])) if focus else ()
+        return self.pic(40, 24, *ring, ("box", 3, 3, 37, 21, 9, body), ("dot", 28 if on else 12, 12, 6, "#ffffff"))
+
+    def disc(self, colour, size=26):
+        """A game's mark in the rail: a disc with a label in the game's colour"""
+        m = size / 2
+        return self.pic(size, size, ("dot", m, m, m, "#ded8ec"), ("dot", m, m, m * 0.84, colour),
+                        ("dot", m, m, m * 0.36, "#ded8ec"), ("dot", m, m, m * 0.17, C["rail"]))
+
+    def icons(self):
+        """The window's icon, drawn for each size Windows asks for (title bar, taskbar, Alt+Tab)"""
+        return [self.tk.PhotoImage(master=self.root, data=base64.b64encode(art(s, s, *block(s, s < 40))))
+                for s in (64, 48, 32, 24, 16)]
+
+    def styles(self):
+        st, px = self.ttk.Style(self.root), self.px
+        st.theme_use("clam")
+        bg, field, text, muted = C["bg"], C["field"], C["text"], C["muted"]
+        self.root.configure(bg=bg)
+        st.configure(".", background=bg, foreground=text, font=(FONT, 10), bordercolor=C["line"], lightcolor=bg,
+                     darkcolor=bg, troughcolor=field, focuscolor=bg, fieldbackground=field, insertcolor=text,
+                     selectbackground=C["accent"], selectforeground="#ffffff")
+        st.map(".", background=[], foreground=[("disabled", C["off"])])
+        for name, bgc, fg, font in (
+                ("Muted.TLabel", bg, muted, (FONT, 10)), ("Ok.TLabel", bg, C["soft"], (FONT, 10)),
+                ("Bad.TLabel", bg, C["bad"], (FONT, 10)), ("Title.TLabel", bg, text, (FONT_B, 21)),
+                ("Head.TLabel", bg, text, (FONT_B, 12)), ("Section.TLabel", bg, muted, (FONT_B, 10)),
+                ("Brand.TLabel", C["rail"], "#ffffff", (FONT_B, 17)),
+                ("Rail.TLabel", C["rail"], C["rail_muted"], (FONT, 9))):
+            st.configure(name, background=bgc, foreground=fg, font=font)
+        st.configure("Rail.TFrame", background=C["rail"])
+        st.configure("Line.TFrame", background=C["line"])
+
+        def button(name, normal, active, pressed, disabled, fg, fg_off, font, pad, focus, back=bg, edge=None, fg_hi=None):
+            el = name + ".bg"
+            st.element_create(el, "image", self.box(normal, edge), ("disabled", self.box(disabled)),
+                              ("pressed", self.box(pressed)), ("focus", self.box(active, focus, 2)),
+                              ("active", self.box(active)), border=px(6), padding=0, sticky="nswe", width=px(16), height=px(16))
+            st.layout(name, [(el, {"sticky": "nswe", "children": [("Button.padding", {"sticky": "nswe", "children": [
+                ("Button.label", {"sticky": "nswe"})]})]})])
+            st.configure(name, background=back, foreground=fg, font=font, padding=(px(pad[0]), px(pad[1])), anchor="center")
+            st.map(name, background=[], foreground=[("disabled", fg_off)] + ([("active", fg_hi)] if fg_hi else []))
+        off, a = C["off"], (C["accent"], C["accent_hi"], C["accent_lo"])
+        button("TButton", field, C["hover"], C["line"], bg, text, off, (FONT, 10), (16, 8), C["soft"])
+        button("Go.TButton", *a, field, "#ffffff", off, (FONT_B, 10), (22, 8), "#ffffff")
+        button("Play.TButton", *a, field, "#ffffff", off, (FONT_B, 16), (56, 13), "#ffffff")
+        button("Quiet.TButton", bg, field, C["line"], bg, muted, off, (FONT, 10), (14, 8), C["soft"], fg_hi=text)
+        button("Fold.TButton", bg, field, C["line"], bg, text, off, (FONT_B, 12), (2, 5), C["soft"])
+
+        # Radio buttons drawn as tabs: a game in the rail, a page of the game, a settings category
+        def tabs(name, imgs, font, pad, fg, fg_sel, back, border):
+            el = name + ".bg"
+            st.element_create(el, "image", imgs["off"], ("selected", "focus", imgs["selfocus"]), ("selected", imgs["sel"]),
+                              ("focus", imgs["focus"]), ("active", imgs["active"]), border=border, padding=0, sticky="nswe",
+                              width=px(16), height=px(16))
+            st.layout(name, [(el, {"sticky": "nswe", "children": [("Radiobutton.padding", {"sticky": "nswe", "children": [
+                ("Radiobutton.label", {"sticky": "nswe"})]})]})])
+            st.configure(name, background=back, foreground=fg, font=font, padding=tuple(px(p) for p in pad), anchor="w")
+            st.map(name, background=[], foreground=[("selected", fg_sel), ("active", fg_sel)])
+
+        def fills(back, active, sel):
+            return {"off": self.box(back), "active": self.box(active), "sel": self.box(sel),
+                    "focus": self.box(active, C["soft"], 2), "selfocus": self.box(sel, C["soft"], 2)}
+
+        def under(line, ring=None):
+            parts = (("box", 0, 0, 16, 16, 5, ring), ("box", 1.5, 1.5, 14.5, 14.5, 3.5, bg)) if ring else ()
+            return self.pic(16, 16, *parts, *((("box", 0, 13, 16, 16, 0, line),) if line else ()),
+                            *(() if parts or line else (("box", 0, 0, 16, 16, 0, bg),)))
+        tabs("Game.TRadiobutton", fills(C["rail"], C["rail_hi"], C["rail_sel"]), (FONT_B, 11), (11, 11), C["rail_text"],
+             "#ffffff", C["rail"], px(6))
+        tabs("Page.TRadiobutton", {"off": under(None), "active": under(C["edge"]), "sel": under(C["accent_hi"]),
+                                   "focus": under(None, C["soft"]), "selfocus": under(C["accent_hi"], C["soft"])},
+             (FONT_B, 11), (2, 10), muted, text, bg, px(5))
+        tabs("Side.TRadiobutton", fills(bg, field, C["sel"]), (FONT, 10), (12, 8), muted, "#ffffff", bg, px(6))
+
+        # Check buttons drawn as switches
+        st.element_create("Switch.dot", "image", self.switch(0), ("disabled", "selected", self.switch(1, dim=True)),
+                          ("disabled", self.switch(0, dim=True)), ("selected", "focus", self.switch(1, True)),
+                          ("focus", self.switch(0, True)), ("selected", self.switch(1)), sticky="w")
+        st.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nswe", "children": [
+            ("Switch.dot", {"side": "left", "sticky": "w"}), ("Checkbutton.label", {"side": "left", "sticky": "w"})]})])
+        st.configure("TCheckbutton", padding=0, background=bg)
+        st.map("TCheckbutton", background=[], foreground=[("disabled", off)])
+
+        # Text fields and drop-downs
+        for el, idle, extra in (("In.bg", self.box(bg, C["edge"]), ()), ("Drop.bg", self.box(field), (("active", self.box(C["hover"])),))):
+            st.element_create(el, "image", idle, ("disabled", self.box(field)), ("focus", self.box(field, C["soft"], 2)), *extra,
+                              border=px(6), padding=0, sticky="nswe", width=px(16), height=px(16))
+        st.layout("TEntry", [("In.bg", {"sticky": "nswe", "children": [("Entry.padding", {"sticky": "nswe", "children": [
+            ("Entry.textarea", {"sticky": "nswe"})]})]})])
+        st.configure("TEntry", padding=(px(10), px(7)), fieldbackground=bg, background=bg)
+        chev = ("line", 1.6, muted, (3, 5.5), (7, 9.5), (11, 5.5))
+        st.element_create("Drop.chev", "image", self.pic(24, 14, chev), sticky="e")
+        st.layout("TCombobox", [("Drop.bg", {"sticky": "nswe", "children": [
+            ("Drop.chev", {"side": "right", "sticky": ""}), ("Combobox.padding", {"sticky": "nswe", "children": [
+                ("Combobox.textarea", {"sticky": "nswe"})]})]})])
+        st.configure("TCombobox", padding=(px(12), px(7), px(2), px(7)), background=bg)
+        st.map("TCombobox", background=[], fieldbackground=[], foreground=[("disabled", off)],
+               selectbackground=[("readonly", field), ("!focus", field)], selectforeground=[("readonly", text)])
+        st.configure("ComboboxPopdownFrame", borderwidth=1, relief="solid", bordercolor=C["edge"], background=field)
+        for k, v in (("background", field), ("foreground", text), ("selectBackground", C["accent"]), ("borderWidth", 0),
+                     ("selectForeground", "#ffffff"), ("font", (FONT, 10)), ("highlightThickness", 0), ("activeStyle", "none")):
+            self.root.option_add("*TCombobox*Listbox." + k, v)
+
+        st.configure("Treeview", background=bg, fieldbackground=bg, foreground=text, bordercolor=C["line"], lightcolor=bg,
+                     darkcolor=bg, rowheight=px(34), font=(FONT, 10), borderwidth=0)
+        st.map("Treeview", background=[("selected", C["sel"])], foreground=[("selected", "#ffffff")])
+        st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        st.layout("Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
+            ("Treeitem.image", {"side": "left", "sticky": ""}), ("Treeitem.text", {"side": "left", "sticky": ""})]})])
+        st.configure("Treeview.Item", padding=(px(6), 0, 0, 0))
+        st.configure("Treeview.Heading", background=bg, foreground=muted, bordercolor=bg, lightcolor=bg, darkcolor=bg,
+                     relief="flat", font=(FONT, 9), padding=(px(4), px(5)))
+        st.map("Treeview.Heading", background=[])
+        st.element_create("Thin.thumb", "image", self.pic(10, 16, ("box", 2, 0, 8, 16, 3, C["edge"])),
+                          ("active", self.pic(10, 16, ("box", 2, 0, 8, 16, 3, muted))), border=(0, px(4)), sticky="ns")
+        st.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            ("Thin.thumb", {"expand": 1, "sticky": "nswe"})]})])
+        st.configure("Vertical.TScrollbar", troughcolor=bg, bordercolor=bg, background=bg, borderwidth=0)
+        st.configure("Horizontal.TProgressbar", troughcolor=field, background=C["accent_hi"], bordercolor=field,
+                     lightcolor=C["accent_hi"], darkcolor=C["accent_hi"], thickness=px(6))
+
+    # -- helpers
+    def label(self, parent, text="", style="TLabel", wrap=False, **kw):
+        w = self.ttk.Label(parent, text=text, style=style, justify="left", **kw)
+        if wrap:   # the text follows the width the layout gives it
+            w.bind("<Configure>", lambda e: w.config(wraplength=max(e.width, 80)))
+        return w
+
+    def line(self, parent):
+        return self.ttk.Frame(parent, style="Line.TFrame", height=max(1, self.px(1)))
+
+    def tab_row(self, parent, style, names, pick, side="left", gap=0, **kw):
+        """Radio buttons as tabs; arrow keys move along the row. Returns (variable, buttons)."""
+        var, btns = self.tk.StringVar(), []
+
+        def step(i, d):
+            b = btns[(i + d) % len(btns)]
+            b.focus_set()
+            b.invoke()
+            return "break"
+        for i, (key, text) in enumerate(names):
+            b = self.ttk.Radiobutton(parent, text=text, value=key, variable=var, style=style, command=lambda k=key: pick(k), **kw)
+            b.pack(side=side, fill="x" if side == "top" else "none",
+                   **({"pady": (0, gap)} if side == "top" else {"padx": (0, gap)}))
+            for keys, d in (("<Left>", -1), ("<Up>", -1), ("<Right>", 1), ("<Down>", 1)):
+                b.bind(keys, lambda e, i=i, d=d: step(i, d))
+            btns.append(b)
+        return var, btns
+
+    def scroller(self, parent):
+        """A frame that scrolls when it is taller than its place; its bar shows only then. Returns (outer, inner)."""
+        outer = self.ttk.Frame(parent)
+        cv = self.tk.Canvas(outer, bg=C["bg"], highlightthickness=0, bd=0, yscrollincrement=self.px(12))
+        sb = self.ttk.Scrollbar(outer, orient="vertical", command=cv.yview)
+        inner = self.ttk.Frame(cv)
+        item = cv.create_window(0, 0, window=inner, anchor="nw")
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(0, weight=1)
+        outer.columnconfigure(1, minsize=self.px(12))   # room for the bar, so the page does not shift when it shows
+        cv.grid(row=0, column=0, sticky="nswe")
+
+        def fit(e=None):
+            need, have = inner.winfo_reqheight(), cv.winfo_height()
+            cv.itemconfig(item, width=cv.winfo_width(), height=max(need, have))
+            cv.config(scrollregion=(0, 0, cv.winfo_width(), max(need, have)))
+            outer.can_scroll = need > have > 1
+            if outer.can_scroll:
+                sb.grid(row=0, column=1, sticky="ns")
+            else:
+                sb.grid_remove()
+                cv.yview_moveto(0)
+        cv.config(yscrollcommand=sb.set)
+        cv.bind("<Configure>", fit)
+        inner.bind("<Configure>", fit)
+        outer.canvas, outer.inner, outer.can_scroll = cv, inner, False
+        return outer, inner
+
+    def wheel(self):
+        """The wheel scrolls the page under the pointer (never a drop-down's value), and keyboard focus stays in view."""
+        self.root.unbind_class("TCombobox", "<MouseWheel>")
+
+        def owner(w):
+            if "popdown" in str(w):
+                return None
+            while w and not isinstance(w, str):
+                if getattr(w, "can_scroll", False):
+                    return w
+                w = w.master
+            return None
+
+        def turn(e):
+            o = owner(e.widget)
+            if o and not isinstance(e.widget, (self.tk.Text, self.ttk.Treeview)):
+                o.canvas.yview_scroll(int(-e.delta / 120 * 4) or (-1 if e.delta > 0 else 1), "units")
+
+        def seen(e):
+            o = owner(e.widget)
+            if o and e.widget is not o.canvas:
+                y, h = e.widget.winfo_rooty() - o.inner.winfo_rooty(), e.widget.winfo_height()
+                top, full, have = o.canvas.canvasy(0), o.inner.winfo_height(), o.canvas.winfo_height()
+                m = self.px(24)
+                if y - m < top:
+                    o.canvas.yview_moveto(max(0, y - m) / full)
+                elif y + h + m > top + have:
+                    o.canvas.yview_moveto((y + h + m - have) / full)
+        self.root.bind_all("<MouseWheel>", turn)
+        self.root.bind_all("<FocusIn>", seen, add="+")
+
+
+# One control per settings row. get() gives the ini value; a value the table does not list (a hand-edited ini) is kept
+# until the player changes it.
+SWITCH_OFF = ("Off", "Original", "Hidden", "Default")   # two-way rows whose 0 means this are shown as a switch
+
+
+class Setting:
+    def __init__(self, ui, parent, row, changed):
+        self.row, self.changed, self.v = row, changed, row[4]
+        self.frame = ui.ttk.Frame(parent)
+        names = row[6]
+        if row[5] == BOOL and isinstance(names, list) and names[0] in SWITCH_OFF:
+            self.kind, self.var = "switch", ui.tk.IntVar()
+            self.w = ui.ttk.Checkbutton(self.frame, variable=self.var, command=lambda: self.pick(self.var.get()))
+        elif row[5] == VOL:
+            self.kind, self.ui = "slider", ui
+            self.w = ui.tk.Canvas(self.frame, width=ui.px(170), height=ui.px(24), bg=C["bg"], highlightthickness=0, bd=0,
+                                  takefocus=1, cursor="hand2")
+            self.num = ui.label(self.frame, width=5, anchor="e")
+            self.num.pack(side="right")
+            for ev in ("<Button-1>", "<B1-Motion>"):
+                self.w.bind(ev, self.drag)
+            for key, d in (("<Left>", -10), ("<Down>", -10), ("<Right>", 10), ("<Up>", 10)):
+                self.w.bind(key, lambda e, d=d: self.nudge(d))
+            for ev in ("<FocusIn>", "<FocusOut>"):
+                self.w.bind(ev, lambda e: self.show(), add="+")
+        else:
+            self.kind, self.vals = "list", list(row[5])
+            self.w = ui.ttk.Combobox(self.frame, state="readonly", width=22, font=(FONT, 10))
+            self.w.bind("<<ComboboxSelected>>", lambda e: self.pick(self.vals[self.w.current()]))
+        self.w.pack(side="left")
+
+    def get(self):
+        return self.v
+
+    def set(self, v):
+        self.v = v
+        if self.kind == "list":
+            self.vals = list(self.row[5]) + ([] if v in self.row[5] else [v])
+            self.w.config(values=[value_text(self.row, x) for x in self.vals])
+        self.show()
+
+    def pick(self, v):
+        if v != self.v:
+            self.v = v
+            self.show()
+            self.changed()
+
+    def show(self):
+        if self.kind == "list":
+            self.w.current(self.vals.index(self.v))
+            self.w.selection_clear()
+        elif self.kind == "switch":
+            self.var.set(1 if self.v else 0)
+            self.w.config(text="  " + value_text(self.row, self.v))
+        else:
+            self.num.config(text=value_text(self.row, self.v))
+            p, w = self.ui.px, self.w
+            focus = w.focus_get() is w
+            a, b, y = p(9), int(w["width"]) - p(9), p(12)
+            x = a + (b - a) * max(0, min(100, self.v)) / 100
+            w.delete("all")
+            w.create_line(a, y, b, y, fill=C["edge"], width=p(4), capstyle="round")
+            if self.v > 0:
+                w.create_line(a, y, x, y, fill=C["accent_hi"], width=p(4), capstyle="round")
+            w.create_image(x, y, image=self.ui.pic(18, 18, ("dot", 9, 9, 9, C["soft"] if focus else C["bg"]),
+                                                   ("dot", 9, 9, 7, "#ffffff")))
+
+    def drag(self, e):
+        p = self.ui.px
+        self.w.focus_set()
+        self.pick(max(0, min(100, round((e.x - p(9)) / (int(self.w["width"]) - 2 * p(9)) * 10) * 10)))
+
+    def nudge(self, d):
+        self.pick(max(0, min(100, (self.v + d) // 10 * 10 if d > 0 else -(-(self.v + d) // 10) * 10)))
+        return "break"
 
 
 def dark_titlebar(root):
@@ -1914,49 +2331,11 @@ def dark_titlebar(root):
         pass
 
 
-def make_header(root, tk):
-    """Purple gradient band with the title; redrawn when the window width changes."""
-    cv = tk.Canvas(root, height=92, highlightthickness=0, bd=0, bg=C["bg"])
-
-    def draw(e=None):
-        w = max(cv.winfo_width(), 1)
-        cv.delete("all")
-        a, b = C["head_a"], C["head_b"]
-        step = 4
-        for x in range(0, w, step):
-            t = (x / w) ** 2
-            col = "#%02x%02x%02x" % tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-            cv.create_rectangle(x, 0, x + step, 92, fill=col, outline=col)
-        for r in (150, 105, 60):  # thin rings on the right
-            cv.create_oval(w - 70 - r, 46 - r, w - 70 + r, 46 + r, outline="#c9a6ff", width=1)
-        cv.create_text(26, 36, anchor="w", text=APP, fill="#ffffff", font=(FONT, 21, "bold"))
-        cv.create_text(28, 66, anchor="w", text="Native PC port, built from your own disc", fill="#e3d5ff",
-                       font=(FONT, 10))
-    cv.bind("<Configure>", draw)
-    return cv
-
-
-def gui():
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
-
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except (AttributeError, OSError):
-        pass
-    root = tk.Tk()
-    root.withdraw()
-    root.title(APP + (" - TempleOS Edition" if TOS_EDITION else "") + " - Launcher")
-    root.minsize(720, 700)
-    apply_theme(root, ttk)
-    pad = {"padx": 12, "pady": 6}
-    make_header(root, tk).pack(fill="x")
-    nb = ttk.Notebook(root)
-    nb.pack(fill="both", expand=True, padx=14, pady=(10, 12))
-    play_tab, set_tab, mod_tab = ttk.Frame(nb), ttk.Frame(nb), ttk.Frame(nb)
-    nb.add(play_tab, text="  Play  ")
-    nb.add(set_tab, text="  Settings  ")
-    nb.add(mod_tab, text="  Mods  ")
+def reptar_page(ui, parent, hooks):
+    """The Search for Reptar page: title, Play / Settings / Mods. Fills hooks with what the window calls: "select"
+    (tab number, settings category number or None), "ra" (open the login), "leaving" (False = the player stays)."""
+    from tkinter import filedialog, messagebox
+    tk, ttk, root, px = ui.tk, ui.ttk, ui.root, ui.px
     q = queue.Queue()
     busy = {"on": False}
 
@@ -1964,44 +2343,78 @@ def gui():
         d = installed_dir()
         return os.path.join(d, "rugrats.ini") if d else ""
 
-    # -- Play tab
-    status = ttk.Label(play_tab, justify="center", wraplength=620, style="Muted.TLabel")
-    status.pack(pady=(20, 12))
-    play_btn = ttk.Button(play_tab, text="Play", width=16, style="Accent.TButton")
-    play_btn.pack()
-    row = ttk.Frame(play_tab)
-    row.pack(pady=(12, 8))
-    folder_btn = ttk.Button(row, text="Open game folder", command=lambda: os.startfile(installed_dir()))
-    folder_btn.pack(side="left", padx=4)
-    ttk.Button(row, text="Settings", command=lambda: nb.select(set_tab)).pack(side="left", padx=4)
-    lnk_btn = ttk.Button(row, text="Create shortcut...")
-    lnk_btn.pack(side="left", padx=4)
-    steam_btn = ttk.Button(row, text="Add to Steam")
-    steam_btn.pack(side="left", padx=4)
-    unin_btn = ttk.Button(row, text="Uninstall")
-    unin_btn.pack(side="left", padx=4)
-    tos_btns = []
-    if TOS_EDITION:
-        row2 = ttk.Frame(play_tab)
-        row2.pack(pady=(0, 4))
-        tos_btns.append(ttk.Button(row2, text="Play in TempleOS"))
-        tos_btns[0].pack(side="left", padx=4)
-        ttk.Label(row2, text="experimental, needs VMware Workstation", style="Muted.TLabel").pack(side="left", padx=4)
-    ttk.Label(play_tab, text="In game:  F1 options   |   F5 / F7 quick save / load   |   F11 fullscreen   |   Esc quit",
-              style="Muted.TLabel").pack(side="bottom", pady=(8, 4))
+    ui.label(parent, "Search for Reptar" + (" - TempleOS Edition" if TOS_EDITION else ""), "Title.TLabel").pack(anchor="w")
+    tabrow = ttk.Frame(parent)
+    tabrow.pack(fill="x", pady=(px(10), 0))
+    ui.line(parent).pack(fill="x")
+    stack = ttk.Frame(parent)
+    stack.pack(fill="both", expand=True)
+    stack.columnconfigure(0, weight=1)
+    stack.rowconfigure(0, weight=1)
+    play_outer, play_tab = ui.scroller(stack)
+    set_tab, mod_tab = ttk.Frame(stack), ttk.Frame(stack)
+    tab_pages = {"Play": play_outer, "Settings": set_tab, "Mods": mod_tab}
 
-    # -- install options (on the Play page)
-    inst_tab = ttk.LabelFrame(play_tab, text="  Install / update  ", padding=(6, 4))
-    inst_tab.pack(fill="both", expand=True, padx=4, pady=(6, 0))
+    def show_page(name):
+        page_var.set(name)
+        for n, p in tab_pages.items():   # hidden pages leave the layout, so the Tab key never lands on them
+            if n == name:
+                p.grid(row=0, column=0, sticky="nswe")
+            else:
+                p.grid_remove()
+    page_var, _ = ui.tab_row(tabrow, "Page.TRadiobutton", [(n, n) for n in tab_pages], show_page, gap=px(22))
+
+    # -- Play page
+    top = ttk.Frame(play_tab)
+    top.pack(fill="x", pady=(px(24), 0))
+    play_btn = ttk.Button(top, text="Play", style="Play.TButton")
+    play_btn.pack(side="left")
+    said = ttk.Frame(top)
+    said.pack(side="left", fill="x", expand=True, padx=(px(20), 0))
+    status = ui.label(said, style="Head.TLabel")
+    status.pack(anchor="w")
+    status2 = ui.label(said, style="Muted.TLabel", wrap=True)
+    status2.pack(fill="x")
+    bar = ttk.Progressbar(play_tab, maximum=1.0)
+
+    facts = ttk.Frame(play_tab)
+    facts.columnconfigure(1, weight=1)
+    fact, fact_name = {}, {}
+    for r, name in enumerate(("Game version", "Disc image", "Installed in")):
+        fact_name[name] = ui.label(facts, name, "Muted.TLabel")
+        fact_name[name].grid(row=r, column=0, sticky="nw", padx=(0, px(24)), pady=px(3))
+        fact[name] = ui.label(facts, wrap=True)
+        fact[name].grid(row=r, column=1, sticky="ew", pady=px(3))
+    acts = ttk.Frame(play_tab)
+    folder_btn = ttk.Button(acts, text="Open game folder", command=lambda: os.startfile(installed_dir()))
+    lnk_btn = ttk.Button(acts, text="Create shortcut...")
+    steam_btn = ttk.Button(acts, text="Add to Steam")
+    for b in (folder_btn, lnk_btn, steam_btn):
+        b.pack(side="left", padx=(0, px(8)))
+    unin_btn = ttk.Button(acts, text="Uninstall...", style="Quiet.TButton")
+    unin_btn.pack(side="right")
+    tos_btns = []
+    tos_row = ttk.Frame(play_tab)
+    if TOS_EDITION:
+        tos_btns.append(ttk.Button(tos_row, text="Play in TempleOS"))
+        tos_btns[0].pack(side="left")
+        ui.label(tos_row, "Experimental, needs VMware Workstation", "Muted.TLabel").pack(side="left", padx=px(12))
+
+    # -- install options (on the Play page; folded away once the game is installed)
+    fold = {"open": False, "was": False}
+    inst_head = ttk.Frame(play_tab)
+    fold_btn = ttk.Button(inst_head, text="Reinstall or update", style="Fold.TButton", compound="left")
+    inst_title = ui.label(inst_head, "Install options", "Head.TLabel")
+    inst_tab = ttk.Frame(play_tab)
     disc_var = tk.StringVar()
     dest_var = tk.StringVar(value=cfg_load().get("install_dir") or default_install_dir())
     cc_var = tk.StringVar(value=cfg_load().get("cc") or find_cc() or "")
     copy_var = tk.IntVar(value=0)
-    ttk.Label(inst_tab, wraplength=640, justify="left", style="Muted.TLabel", text=(
+    ui.label(inst_tab, (
         "The game itself is not included. Pick your own disc image of Rugrats: Search for Reptar: the American, "
         "European, French, German, Italian, Dutch or Spanish one. The game is in the language of the disc. "
-        "It is checked (SHA1), then the PC version is built from it. The disc image is only read, never changed.")
-    ).grid(row=0, column=0, columnspan=3, sticky="w", **pad)
+        "It is checked (SHA1), then the PC version is built from it. The disc image is only read, never changed."),
+        "Muted.TLabel", wrap=True).grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, px(12)))
 
     def pick_disc():
         p = filedialog.askopenfilename(title="Your Rugrats: Search for Reptar disc image",
@@ -2019,31 +2432,53 @@ def gui():
         if p:
             cc_var.set(os.path.normpath(p))
 
-    for r, (label, var, cmd) in enumerate([("Disc image (.bin / .cue / .chd)", disc_var, pick_disc),
+    for r, (label, var, cmd) in enumerate([("Disc image (.bin, .cue, .chd)", disc_var, pick_disc),
                                            ("Install folder", dest_var, pick_dest),
                                            ("Compiler (clang)", cc_var, pick_cc)], start=1):
-        ttk.Label(inst_tab, text=label).grid(row=r, column=0, sticky="w", **pad)
-        ttk.Entry(inst_tab, textvariable=var).grid(row=r, column=1, sticky="ew", pady=6)
-        ttk.Button(inst_tab, text="Browse...", command=cmd).grid(row=r, column=2, **pad)
-    ttk.Checkbutton(inst_tab, variable=copy_var,
-                    text="Copy the disc image into the install folder (about 600 MB; otherwise it must stay where it is; a .chd is always unpacked there)"
-                    ).grid(row=4, column=0, columnspan=3, sticky="w", **pad)
-    inst_btn = ttk.Button(inst_tab, text="Check disc and install", style="Go.TButton")
-    inst_btn.grid(row=5, column=0, columnspan=3, pady=8)
-    bar = ttk.Progressbar(inst_tab, maximum=1.0)
-    bar.grid(row=6, column=0, columnspan=3, sticky="ew", **pad)
-    logbox = tk.Text(inst_tab, height=4, state="disabled", wrap="word", font=("Consolas", 9), bg=C["field"],
-                     fg=C["muted"], relief="flat", bd=0, highlightthickness=1, highlightbackground=C["border"],
-                     highlightcolor=C["border"], padx=8, pady=6, selectbackground=C["accent"])
-    logbox.grid(row=7, column=0, columnspan=3, sticky="nsew", **pad)
+        ui.label(inst_tab, label).grid(row=r, column=0, sticky="w", padx=(0, px(16)), pady=px(4))
+        ttk.Entry(inst_tab, textvariable=var, font=(FONT, 10)).grid(row=r, column=1, sticky="ew", pady=px(4))
+        ttk.Button(inst_tab, text="Browse...", command=cmd).grid(row=r, column=2, padx=(px(8), 0), pady=px(4))
+    ttk.Checkbutton(inst_tab, variable=copy_var, text="  Copy the disc image into the install folder").grid(
+        row=4, column=1, columnspan=2, sticky="w", pady=(px(8), 0))
+    ui.label(inst_tab, "About 600 MB. Otherwise the image must stay where it is. A .chd is always unpacked there.",
+             "Muted.TLabel", wrap=True).grid(row=5, column=1, columnspan=2, sticky="ew")
+    inst_btn = ttk.Button(inst_tab, text="Check disc and reinstall / update")
+    inst_btn.grid(row=6, column=1, sticky="w", pady=(px(12), 0))
     inst_tab.columnconfigure(1, weight=1)
-    inst_tab.rowconfigure(7, weight=1)
+    logbox = tk.Text(play_tab, height=7, state="disabled", wrap="word", font=("Consolas", 9), bg=C["field"],
+                     fg=C["muted"], relief="flat", bd=0, highlightthickness=0, padx=px(10), pady=px(8),
+                     selectbackground=C["accent"], selectforeground="#ffffff")
+    keys_row = ttk.Frame(play_tab)
+    keys_row.pack(side="bottom", fill="x", pady=(px(16), px(18)))
+    ui.label(keys_row, "In game", "Section.TLabel").pack(side="left", padx=(0, px(18)))
+    for key, what in (("F1", "options"), ("F5 / F7", "quick save / load"), ("F11", "fullscreen"), ("Esc", "quit")):
+        ui.label(keys_row, key).pack(side="left", padx=(0, px(5)))
+        ui.label(keys_row, what, "Muted.TLabel").pack(side="left", padx=(0, px(20)))
+
+    def fold_set(is_open):
+        fold["open"] = is_open
+        pts = ((3, 5), (7, 9), (11, 5)) if is_open else ((5, 3), (9, 7), (5, 11))
+        fold_btn.config(image=ui.pic(20, 14, ("line", 1.6, C["muted"], *pts)))
+        if is_open:
+            inst_tab.pack(fill="x", padx=(0, px(4)), pady=(px(8), 0), after=inst_head)
+        else:
+            inst_tab.pack_forget()
+    fold_btn.config(command=lambda: fold_set(not fold["open"]))
 
     def log(s):
+        if not logbox.winfo_manager():   # the log shows up with its first line
+            logbox.pack(fill="both", expand=True, pady=(px(16), 0))
         logbox.config(state="normal")
         logbox.insert("end", s + "\n")
         logbox.see("end")
         logbox.config(state="disabled")
+
+    def working(head, text):
+        """The game page while something runs: what it is, and nothing that would disturb it"""
+        status.config(text=head)
+        status2.config(text=text)
+        for b in [play_btn, inst_btn, unin_btn, steam_btn] + tos_btns:
+            b.config(state="disabled")
 
     def start_install():
         if busy["on"]:
@@ -2053,9 +2488,10 @@ def gui():
             if not disc_var.get().strip():
                 return
         busy["on"] = True
-        inst_btn.config(state="disabled")
-        play_btn.config(state="disabled")
+        working("Installing", "Checking your disc, then building the game from it. This takes a moment.")
         bar.config(mode="determinate", value=0)
+        bar.pack(fill="x", pady=(px(18), 0), after=top)
+        play_outer.canvas.yview_moveto(0)
         args = (disc_var.get().strip(), dest_var.get().strip() or default_install_dir(), cc_var.get().strip(),
                 bool(copy_var.get()))
 
@@ -2071,60 +2507,122 @@ def gui():
 
     inst_btn.config(command=start_install)
 
-    # -- Settings tab
-    rows = []  # (row, StringVar, combobox)
-    hint = ttk.Label(set_tab, wraplength=640, justify="left", style="Muted.TLabel",
-                     text="Point at a setting to see what it does.")
-    snb = ttk.Notebook(set_tab)
-    snb.pack(fill="both", expand=True, padx=4, pady=(12, 8))
-    pages = {}
+    # -- Settings page: categories on the left, the rows, and on the right what the row under the pointer does
+    sbar = ttk.Frame(set_tab)
+    sbar.pack(side="bottom", fill="x", pady=(px(12), px(16)))
+    ui.line(set_tab).pack(side="bottom", fill="x")
+    cats = ttk.Frame(set_tab)
+    cats.pack(side="left", fill="y", pady=(px(18), 0), padx=(0, px(24)))
+    about = ttk.Frame(set_tab, width=px(224))
+    about.pack(side="right", fill="y", pady=(px(24), 0), padx=(px(16), 0))
+    about.pack_propagate(False)
+    mid = ttk.Frame(set_tab)
+    mid.pack(side="left", fill="both", expand=True)
+    mid.columnconfigure(0, weight=1)
+    mid.rowconfigure(0, weight=1)
+    hint_name = ui.label(about, "About a setting", "Head.TLabel", wrap=True)
+    hint_name.pack(fill="x")
+    hint = ui.label(about, "Point at a setting to see what it does.", "Muted.TLabel", wrap=True)
+    hint.pack(fill="x", pady=(px(6), 0))
+    hint_def = ui.label(about, wrap=True)
+    hint_def.pack(fill="x", pady=(px(12), 0))
+    lit = {"w": None}
+
+    def explain(lab, name, text, default):
+        if lit["w"] is not lab:
+            if lit["w"]:
+                lit["w"].config(style="TLabel")
+            lab.config(style="Ok.TLabel")
+            lit["w"] = lab
+        hint_name.config(text=name)
+        hint.config(text=text)
+        hint_def.config(text="Default: " + default if default else "")
+
+    pages, outers = {}, {}
     for t in TABS:
-        pages[t] = ttk.Frame(snb)
-        snb.add(pages[t], text=f"  {t}  ")
+        outers[t], pages[t] = ui.scroller(mid)
+        pages[t].columnconfigure(0, minsize=px(196))   # the controls line up from category to category
         pages[t].columnconfigure(1, weight=1)
-    for row in SETTINGS:
-        page = pages[row[0]]
+
+    def show_cat(t):
+        cat_var.set(t)
+        for n, o in outers.items():
+            if n == t:
+                o.grid(row=0, column=0, sticky="nswe")
+            else:
+                o.grid_remove()
+    cat_var, _ = ui.tab_row(cats, "Side.TRadiobutton", [(t, t) for t in TABS], show_cat, side="top", gap=px(2), width=13)
+
+    def add_row(page, name, make, text, default="", section=""):
+        """Label left, control right of it; pointing at either (or focusing the control) explains it."""
         r = page.grid_size()[1]
-        if row[1] in SECTIONS:  # sub-heading row, like the in-game menu
-            ttk.Label(page, text=SECTIONS[row[1]], style="Section.TLabel").grid(
-                row=r, column=0, columnspan=2, sticky="w", padx=(12, 12), pady=(14 if r == 0 else 12, 0))
+        if section:
+            ui.label(page, section, "Section.TLabel").grid(row=r, column=0, columnspan=2, sticky="w",
+                                                           pady=(px(18 if r == 0 else 22), px(4)))
             r += 1
-        lab = ttk.Label(page, text=row[1])
-        lab.grid(row=r, column=0, sticky="w", padx=(18, 12), pady=(14 if r == 0 else 4, 4))
-        var = tk.StringVar()
-        cb = ttk.Combobox(page, textvariable=var, state="readonly", width=30)
-        cb.grid(row=r, column=1, sticky="w", padx=12, pady=(14 if r == 0 else 4, 4))
-        for w in (lab, cb):
-            w.bind("<Enter>", lambda e, h=row[7]: hint.config(text=h))
-        cb.bind("<FocusIn>", lambda e, h=row[7]: hint.config(text=h))
-        rows.append((row, var, cb))
+        lab = ui.label(page, name)
+        lab.grid(row=r, column=0, sticky="w", padx=(0, px(20)), pady=(px(18 if r == 0 else 4), px(4)))
+        w, focus = make(page)
+        w.grid(row=r, column=1, sticky="w", pady=(px(18 if r == 0 else 4), px(4)))
+        page.rowconfigure(r, minsize=px(52 if r == 0 else 38))
+        for x in [lab, w] + w.winfo_children():
+            x.bind("<Enter>", lambda e: explain(lab, name, text, default), add="+")
+        focus.bind("<FocusIn>", lambda e: explain(lab, name, text, default), add="+")
+
+    rows, base = [], []   # the controls, and the values they had when loaded or saved
+    for srow in SETTINGS:
+        def make(page, srow=srow):
+            s = Setting(ui, page, srow, lambda: settings_dirty())
+            rows.append(s)
+            return s.frame, s.w
+        add_row(pages[srow[0]], srow[1], make, srow[7], value_text(srow, srow[4]),
+                SECTIONS.get(srow[1], "").replace(srow[0], ""))   # no "Audio" heading on the Audio page
+
+    def dialog(title, text, wide):
+        dlg = tk.Toplevel(root)
+        dlg.withdraw()
+        dlg.title(title)
+        dlg.configure(bg=C["bg"])
+        dlg.transient(root)
+        dlg.resizable(False, False)
+        body = ttk.Frame(dlg)
+        body.pack(padx=px(24), pady=px(20))
+        ttk.Label(body, wraplength=px(wide), justify="left", style="Muted.TLabel", text=text).grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, px(12)))
+        return dlg, body
+
+    def dialog_show(dlg, focus):
+        dlg.update_idletasks()
+        x = root.winfo_rootx() + (root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        dark_titlebar(dlg)
+        dlg.deiconify()
+        dlg.grab_set()
+        focus.focus_set()
+
     def bindings_dialog():
         ini = ini_file()
         if not ini:
             messagebox.showinfo(APP, "Install the game first.")
             return
         keys, pads = bindings_load(ini)
-        dlg = tk.Toplevel(root)
-        dlg.title("Control Bindings")
-        dlg.configure(bg=C["bg"])
-        dlg.transient(root)
-        dlg.resizable(False, False)
-        ttk.Label(dlg, wraplength=520, justify="left", style="Muted.TLabel", text=(
+        dlg, body = dialog("Control Bindings", (
             "One keyboard key and one controller button per PS1 button. Click a key to change it, then press the new "
             "key (Esc cancels). Taking a key or button that is already used swaps the two. Reserved: Esc, Tab, "
             "F1-F12, J/L/I/K; L3 / R3 / PS and the right stick can't be bound. The game's F1 menu has the same page "
-            "(there you can press the controller button too).")).grid(row=0, column=0, columnspan=3, sticky="w",
-                                                                       padx=16, pady=(14, 8))
+            "(there you can press the controller button too)."), 520)
         for c, t in enumerate(("PS1 button", "Keyboard", "Controller")):
-            ttk.Label(dlg, text=t, style="Section.TLabel").grid(row=1, column=c, sticky="w", padx=16, pady=(4, 2))
+            ttk.Label(body, text=t, style="Section.TLabel").grid(row=1, column=c, sticky="w", padx=(0, px(16)), pady=(0, px(4)))
         kbtn, pcb = [], []
-        msg = ttk.Label(dlg, style="Ok.TLabel", text="")
+        msg = ttk.Label(body, style="Ok.TLabel", text="")
         waiting = [None]
         pad_ids = [p[0] for p in PAD_BUTTONS]
 
         def show():
             for i in range(len(BINDINGS)):
-                kbtn[i].config(text="Press a key..." if waiting[0] == i else key_name(keys[i]))
+                kbtn[i].config(text="Press a key..." if waiting[0] == i else key_name(keys[i]),
+                               style="Go.TButton" if waiting[0] == i else "TButton")
                 pcb[i].current(pad_ids.index(pads[i]))
 
         def on_key(e):
@@ -2155,19 +2653,19 @@ def gui():
             show()
 
         for i, b in enumerate(BINDINGS):
-            ttk.Label(dlg, text=b[0]).grid(row=2 + i, column=0, sticky="w", padx=16, pady=2)
-            kb = ttk.Button(dlg, width=18, command=lambda i=i: wait_key(i))
-            kb.grid(row=2 + i, column=1, sticky="w", padx=16, pady=2)
-            cb = ttk.Combobox(dlg, state="readonly", width=18, values=[p[1] for p in PAD_BUTTONS])
-            cb.grid(row=2 + i, column=2, sticky="w", padx=16, pady=2)
+            ttk.Label(body, text=b[0]).grid(row=2 + i, column=0, sticky="w", padx=(0, px(16)), pady=px(2))
+            kb = ttk.Button(body, width=18, command=lambda i=i: wait_key(i))
+            kb.grid(row=2 + i, column=1, sticky="w", padx=(0, px(16)), pady=px(2))
+            cb = ttk.Combobox(body, state="readonly", width=18, font=(FONT, 10), values=[p[1] for p in PAD_BUTTONS])
+            cb.grid(row=2 + i, column=2, sticky="w", pady=px(2))
             cb.bind("<<ComboboxSelected>>", lambda e, i=i: pad_pick(i))
             kbtn.append(kb)
             pcb.append(cb)
         dlg.bind("<KeyPress>", on_key)
         n = 2 + len(BINDINGS)
-        msg.grid(row=n, column=0, columnspan=3, sticky="w", padx=16, pady=(8, 0))
-        bar = ttk.Frame(dlg)
-        bar.grid(row=n + 1, column=0, columnspan=3, sticky="ew", padx=12, pady=12)
+        msg.grid(row=n, column=0, columnspan=3, sticky="w", pady=(px(8), 0))
+        foot = ttk.Frame(body)
+        foot.grid(row=n + 1, column=0, columnspan=3, sticky="ew", pady=(px(12), 0))
 
         def defaults():
             keys[:] = [b[2] for b in BINDINGS]
@@ -2184,57 +2682,44 @@ def gui():
                 messagebox.showerror(APP, str(e), parent=dlg)
                 return
             dlg.destroy()
-            set_msg.config(text="Control bindings saved.")
-            root.after(2500, lambda: set_msg.config(text=""))
+            say_saved("Control bindings saved.")
 
-        ttk.Button(bar, text="Save", command=save, style="Go.TButton").pack(side="right", padx=4)
-        ttk.Button(bar, text="Cancel", command=dlg.destroy).pack(side="right", padx=4)
-        ttk.Button(bar, text="Reset to defaults", command=defaults).pack(side="left", padx=4)
+        ttk.Button(foot, text="Save", command=save, style="Go.TButton").pack(side="right")
+        ttk.Button(foot, text="Cancel", command=dlg.destroy).pack(side="right", padx=px(8))
+        ttk.Button(foot, text="Reset to defaults", command=defaults, style="Quiet.TButton").pack(side="left")
         show()
-        dlg.grab_set()
-        dlg.focus_set()
+        dialog_show(dlg, dlg)
 
-    bind_page = pages["Game/Input"]
-    bind_btn = ttk.Button(bind_page, text="Control Bindings...", command=bindings_dialog)
-    bind_btn.grid(row=bind_page.grid_size()[1], column=0, columnspan=2, sticky="w", padx=(18, 12), pady=(18, 4))
-    bind_hint = "Choose the keyboard key and controller button for each PS1 button."
-    bind_btn.bind("<Enter>", lambda e: hint.config(text=bind_hint))
-    bind_btn.bind("<FocusIn>", lambda e: hint.config(text=bind_hint))
     def ra_dialog():
         ini = ini_file()
         if not ini:
             messagebox.showinfo(APP, "Install the game first.")
             return
-        dlg = tk.Toplevel(root)
-        dlg.title("RetroAchievements")
-        dlg.configure(bg=C["bg"])
-        dlg.transient(root)
-        dlg.resizable(False, False)
-        ttk.Label(dlg, wraplength=500, justify="left", style="Muted.TLabel", text=(
+        dlg, body = dialog("RetroAchievements", (
             "Earn the RetroAchievements set for Rugrats: Search for Reptar while you play. RetroAchievements allows "
             "PC ports like this one in casual (softcore) mode only, so unlocks count as casual. You need a free "
             "account from retroachievements.org.\n\nYour password is sent only to RetroAchievements and is not "
-            "saved: the game keeps a login token in retroachievements.json.\n\n" + RA_CREDIT + ".")).grid(row=0, column=0, columnspan=2, sticky="w",
-                                                                         padx=16, pady=(14, 8))
-        state_lbl = ttk.Label(dlg, style="Section.TLabel", text="")
-        state_lbl.grid(row=1, column=0, columnspan=2, sticky="w", padx=16, pady=(4, 6))
+            "saved: the game keeps a login token in retroachievements.json.\n\n" + RA_CREDIT + "."), 460)
+        body.columnconfigure(1, weight=1)
+        state_lbl = ttk.Label(body, style="Head.TLabel", text="")
+        state_lbl.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, px(8)))
         user_var, pass_var = tk.StringVar(), tk.StringVar()
         on_var = tk.IntVar()
-        ttk.Label(dlg, text="User name").grid(row=2, column=0, sticky="w", padx=16, pady=3)
-        user_ent = ttk.Entry(dlg, textvariable=user_var, width=30)
-        user_ent.grid(row=2, column=1, sticky="w", padx=16, pady=3)
-        ttk.Label(dlg, text="Password").grid(row=3, column=0, sticky="w", padx=16, pady=3)
-        pass_ent = ttk.Entry(dlg, textvariable=pass_var, width=30, show="\u2022")
-        pass_ent.grid(row=3, column=1, sticky="w", padx=16, pady=3)
-        on_chk = ttk.Checkbutton(dlg, text="Earn achievements while playing", variable=on_var)
-        on_chk.grid(row=4, column=0, columnspan=2, sticky="w", padx=16, pady=(8, 2))
-        msg = ttk.Label(dlg, style="Ok.TLabel", text="", wraplength=500, justify="left")
-        msg.grid(row=5, column=0, columnspan=2, sticky="w", padx=16, pady=(6, 0))
-        bar = ttk.Frame(dlg)
-        bar.grid(row=6, column=0, columnspan=2, sticky="ew", padx=12, pady=12)
-        login_btn = ttk.Button(bar, text="Log in", style="Go.TButton")
-        logout_btn = ttk.Button(bar, text="Log out")
-        working = {"on": False}
+        ttk.Label(body, text="User name").grid(row=2, column=0, sticky="w", padx=(0, px(16)), pady=px(4))
+        user_ent = ttk.Entry(body, textvariable=user_var, width=32, font=(FONT, 10))
+        user_ent.grid(row=2, column=1, sticky="ew", pady=px(4))
+        ttk.Label(body, text="Password").grid(row=3, column=0, sticky="w", padx=(0, px(16)), pady=px(4))
+        pass_ent = ttk.Entry(body, textvariable=pass_var, width=32, show="•", font=(FONT, 10))
+        pass_ent.grid(row=3, column=1, sticky="ew", pady=px(4))
+        on_chk = ttk.Checkbutton(body, text="  Earn achievements while playing", variable=on_var)
+        on_chk.grid(row=4, column=0, columnspan=2, sticky="w", pady=(px(10), 0))
+        msg = ttk.Label(body, style="Ok.TLabel", text="", wraplength=px(460), justify="left")
+        msg.grid(row=5, column=0, columnspan=2, sticky="w", pady=(px(8), 0))
+        foot = ttk.Frame(body)
+        foot.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(px(12), 0))
+        login_btn = ttk.Button(foot, text="Log in", style="Go.TButton")
+        logout_btn = ttk.Button(foot, text="Log out", style="Quiet.TButton")
+        sending = {"on": False}
 
         def show():
             user, logged, enabled = ra_state(ini)
@@ -2244,7 +2729,8 @@ def gui():
             on_var.set(1 if enabled and logged else 0)
             on_chk.config(state="normal" if logged else "disabled")
             logout_btn.config(state="normal" if logged else "disabled")
-            login_btn.config(state="disabled" if working["on"] else "normal")
+            login_btn.config(state="disabled" if sending["on"] else "normal")
+            ra_line()
 
         def toggle():
             try:
@@ -2252,29 +2738,32 @@ def gui():
             except OSError as e:
                 messagebox.showerror(APP, str(e), parent=dlg)
             msg.config(text="Achievements on." if on_var.get() else "Achievements off (you stay logged in).")
+            ra_line()
 
         def finish(res):
-            working["on"] = False
+            sending["on"] = False
             if isinstance(res, Exception):
-                msg.config(text=str(res))
+                text = str(res)
             else:
                 try:
                     ra_save_login(ini, *res)
+                    text = f"Logged in as {res[0]}. Achievements are on; the game connects when it starts."
                 except OSError as e:
-                    msg.config(text=str(e))
-                else:
-                    msg.config(text=f"Logged in as {res[0]}. Achievements are on; the game connects when it starts.")
-            if dlg.winfo_exists():
+                    text = str(e)
+            if dlg.winfo_exists():   # closed meanwhile: the login still counts
+                msg.config(text=text)
                 show()
+            else:
+                ra_line()
 
         def do_login(e=None):
             u, pw = user_var.get().strip(), pass_var.get()
-            if working["on"]:
+            if sending["on"]:
                 return
             if not u or not pw:
                 msg.config(text="Enter your RetroAchievements user name and password.")
                 return
-            working["on"] = True
+            sending["on"] = True
             pass_var.set("")
             msg.config(text="Logging in...")
             show()
@@ -2300,117 +2789,166 @@ def gui():
         login_btn.config(command=do_login)
         logout_btn.config(command=do_logout)
         pass_ent.bind("<Return>", do_login)
-        ttk.Button(bar, text="Close", command=dlg.destroy).pack(side="right", padx=4)
-        login_btn.pack(side="right", padx=4)
-        logout_btn.pack(side="left", padx=4)
+        login_btn.pack(side="right")
+        ttk.Button(foot, text="Close", command=dlg.destroy).pack(side="right", padx=px(8))
+        logout_btn.pack(side="left")
         show()
-        (pass_ent if user_var.get() else user_ent).focus_set()
-        dlg.grab_set()
+        dialog_show(dlg, pass_ent if user_var.get() else user_ent)
         t = os.environ.get("RUGRATS_LAUNCHER_RA_TEST")   # testing: "<user>:<password>" fills the form and logs in
         if t and ":" in t:
             user_var.set(t.split(":", 1)[0])
             pass_var.set(t.split(":", 1)[1])
             dlg.after(300, do_login)
 
-    ra_btn = ttk.Button(bind_page, text="RetroAchievements...", command=ra_dialog)
-    ra_btn.grid(row=bind_page.grid_size()[1], column=0, columnspan=2, sticky="w", padx=(18, 12), pady=(6, 4))
-    ra_hint = "Log in to RetroAchievements to earn achievements while you play (casual mode)."
-    ra_btn.bind("<Enter>", lambda e: hint.config(text=ra_hint))
-    ra_btn.bind("<FocusIn>", lambda e: hint.config(text=ra_hint))
-    text_rows = []  # (row, StringVar)
-    for row in TEXT_SETTINGS:
-        page = pages[row[0]]
-        r = page.grid_size()[1]
-        lab = ttk.Label(page, text=row[1])
-        lab.grid(row=r, column=0, sticky="w", padx=(18, 12), pady=4)
-        var = tk.StringVar()
-        ent = ttk.Entry(page, textvariable=var, width=33)
-        ent.grid(row=r, column=1, sticky="w", padx=12, pady=4)
-        for w in (lab, ent):
-            w.bind("<Enter>", lambda e, h=row[5]: hint.config(text=h))
-        ent.bind("<FocusIn>", lambda e, h=row[5]: hint.config(text=h))
-        text_rows.append((row, var))
-    hint.pack(fill="x", padx=14)
-    sbar = ttk.Frame(set_tab)
-    sbar.pack(fill="x", padx=8, pady=8)
-    set_msg = ttk.Label(sbar, style="Ok.TLabel")
-    set_msg.pack(side="left", padx=6)
+    input_page = pages["Game/Input"]
 
-    def settings_show(values):
-        for (row, var, cb), v in zip(rows, values):
-            vals = list(row[5]) if v in row[5] else list(row[5]) + [v]  # keep a hand-edited value selectable
-            cb.vals = vals
-            cb.config(values=[value_text(row, x) for x in vals])
-            cb.current(vals.index(v))
+    def make_binds(page):
+        f = ttk.Frame(page)
+        b = ttk.Button(f, text="Change...", command=bindings_dialog)
+        b.pack(side="left")
+        return f, b
+    add_row(input_page, "Control bindings", make_binds,
+            "Choose the keyboard key and controller button for each PS1 button.")
+    ra_lbl = []
+
+    def make_ra(page):
+        f = ttk.Frame(page)
+        b = ttk.Button(f, text="Account...", command=ra_dialog)
+        b.pack(side="left")
+        ra_lbl.append(ui.label(f, "", "Muted.TLabel"))
+        ra_lbl[0].pack(side="left", padx=px(12))
+        return f, b
+    add_row(input_page, "RetroAchievements", make_ra,
+            "Log in to RetroAchievements to earn achievements while you play (casual mode).")
+
+    def ra_line():
+        user, logged, enabled = ra_state(ini_file())
+        ra_lbl[0].config(text=(f"{user}, " + ("on" if enabled else "off")) if logged else "Not logged in")
+
+    text_rows = []  # (row, StringVar)
+    for srow in TEXT_SETTINGS:
+        def make_text(page, srow=srow):
+            f, var = ttk.Frame(page), tk.StringVar()
+            ent = ttk.Entry(f, textvariable=var, width=26, font=(FONT, 10))
+            ent.pack()
+            text_rows.append((srow, var))
+            return f, ent
+        add_row(pages[srow[0]], srow[1], make_text, srow[5])
+    for p in pages.values():   # room under the last row
+        ttk.Frame(p, height=px(16)).grid(row=p.grid_size()[1], column=0)
+
+    set_msg = ui.label(sbar, style="Ok.TLabel")
+    set_msg.pack(side="left")
+
+    def settings_dirty():
+        """Shows how many settings differ from the saved ones; returns that number (0 when nothing is installed)"""
+        n = sum(s.get() != b for s, b in zip(rows, base))
+        ok = bool(ini_file())
+        undo_btn.config(state="normal" if n or text_rows else "disabled")
+        save_btn.config(state="normal" if ok and (n or text_rows) else "disabled")
+        set_msg.config(text="Install the game first." if not ok else
+                       "" if not n else "1 change not saved" if n == 1 else f"{n} changes not saved")
+        return n if ok else 0
+
+    def say_saved(text):
+        set_msg.config(text=text)
+        root.after(2500, settings_dirty)
 
     def settings_load():
         ini = ini_file()
-        settings_show([ini_int(ini, r[2], r[3], r[4]) if ini else r[4] for r in SETTINGS])
-        for row, var in text_rows:
-            var.set(ini_str(ini, row[2], row[3]) if ini else "")
-        set_msg.config(text="" if ini else "Install the game first.")
+        base[:] = [ini_int(ini, r[2], r[3], r[4]) if ini else r[4] for r in SETTINGS]
+        for s, v in zip(rows, base):
+            s.set(v)
+        for srow, var in text_rows:
+            var.set(ini_str(ini, srow[2], srow[3]) if ini else "")
+        ra_line()
+        settings_dirty()
 
     def settings_defaults():
-        settings_show([r[4] for r in SETTINGS])
-        for row, var in text_rows:
+        for s in rows:
+            s.set(s.row[4])
+        for srow, var in text_rows:
             var.set("")
+        settings_dirty()
 
     def settings_save():
+        """True when everything is in rugrats.ini"""
         ini = ini_file()
         if not ini:
-            return
-        for row, var in text_rows:
+            return False
+        for srow, var in text_rows:
             v = var.get().strip()
-            if v and not re.fullmatch(row[4], v):
-                messagebox.showerror(APP, f"{row[1]}: '{v}' is not valid. {row[5]}")
-                return
+            if v and not re.fullmatch(srow[4], v):
+                messagebox.showerror(APP, f"{srow[1]}: '{v}' is not valid. {srow[5]}")
+                return False
         try:
-            for row, var in text_rows:
+            for srow, var in text_rows:
                 v = var.get().strip()
-                if v != ini_str(ini, row[2], row[3]):
-                    ini_set(ini, row[2], row[3], v)
-            for row, var, cb in rows:
-                v = cb.vals[cb.current()]
-                if ini_has(ini, row[2], row[3]) or v != row[4]:
-                    if ini_int(ini, row[2], row[3], row[4]) != v or not ini_has(ini, row[2], row[3]):
-                        ini_set(ini, row[2], row[3], v)
+                if v != ini_str(ini, srow[2], srow[3]):
+                    ini_set(ini, srow[2], srow[3], v)
+            for s in rows:
+                srow, v = s.row, s.get()
+                if ini_has(ini, srow[2], srow[3]) or v != srow[4]:
+                    if ini_int(ini, srow[2], srow[3], srow[4]) != v or not ini_has(ini, srow[2], srow[3]):
+                        ini_set(ini, srow[2], srow[3], v)
         except OSError as e:
             messagebox.showerror(APP, str(e))
-            return
-        set_msg.config(text="Saved.")
-        root.after(2500, lambda: set_msg.config(text=""))
+            return False
+        base[:] = [s.get() for s in rows]
+        settings_dirty()
+        say_saved("Saved.")
+        return True
+
+    def settings_ask(before):
+        """Changed settings that are not saved: save them, drop them or stay. False = stay."""
+        if not settings_dirty():
+            return True
+        ans = messagebox.askyesnocancel(APP, f"You changed settings and did not save them.\n\nSave them before {before}?")
+        if ans:
+            return settings_save()
+        return ans is not None
 
     save_btn = ttk.Button(sbar, text="Save", command=settings_save, style="Go.TButton")
-    save_btn.pack(side="right", padx=4)
-    ttk.Button(sbar, text="Undo changes", command=settings_load).pack(side="right", padx=4)
-    ttk.Button(sbar, text="Defaults", command=settings_defaults).pack(side="right", padx=4)
+    save_btn.pack(side="right")
+    undo_btn = ttk.Button(sbar, text="Undo changes", command=settings_load)
+    undo_btn.pack(side="right", padx=px(8))
+    ttk.Button(sbar, text="Defaults", command=settings_defaults, style="Quiet.TButton").pack(side="right")
 
-    # -- Mods tab: list in load order (later wins), on/off, add / remove. Saved to rugrats.ini right away.
-    ttk.Label(mod_tab, wraplength=660, justify="left", style="Muted.TLabel", text=(
-        "Mods change the game: cheats, memory patches, replaced game files and texture packs. Turn one on with a double-click or Space; "
-        "mods lower in the list win over the ones above. Changes to mods with files apply at the next game start. "
-        "In game: F1 > Game/Input > Mods."
-    )).pack(fill="x", padx=12, pady=(14, 6))
-    mbox = ttk.Frame(mod_tab)
-    mbox.pack(fill="both", expand=True, padx=8)
-    tree = ttk.Treeview(mbox, columns=("on", "name", "ver", "author", "what"), show="headings", selectmode="browse",
-                        height=8)
-    for col, txt, w, st in (("on", "On", 60, False), ("name", "Mod", 210, True), ("ver", "Version", 70, False),
-                            ("author", "Author", 150, True), ("what", "Contents", 200, True)):
-        tree.heading(col, text=txt, anchor="w")
-        tree.column(col, width=w, stretch=st, anchor="w")
-    tree.tag_configure("off", foreground=C["muted"])
-    tree.tag_configure("bad", foreground="#ff8fa3")
-    tree.pack(side="left", fill="both", expand=True)
-    msb = ttk.Scrollbar(mbox, orient="vertical", command=tree.yview)
-    msb.pack(side="right", fill="y")
-    tree.config(yscrollcommand=msb.set)
-    mod_info = ttk.Label(mod_tab, wraplength=660, justify="left", text="")
-    mod_info.pack(fill="x", padx=12, pady=(8, 2))
-    mod_warn = ttk.Label(mod_tab, wraplength=660, justify="left", style="Ok.TLabel", text="")
-    mod_warn.pack(fill="x", padx=12, pady=(0, 4))
+    # -- Mods page: list in load order (later wins), on/off, add / remove. Saved to rugrats.ini right away.
+    ui.label(mod_tab, (
+        "Mods change the game: cheats, memory patches, replaced game files and texture packs. Turn one on with its switch, "
+        "a double-click or Space; mods lower in the list win over the ones above. Changes to mods with files apply at the "
+        "next game start. In game: F1 > Game/Input > Mods."), "Muted.TLabel", wrap=True).pack(fill="x", pady=(px(18), px(10)))
+    hdf = ttk.Frame(mod_tab)   # packed from the bottom up: the list gets what is left
+    hdf.pack(side="bottom", fill="x", pady=(0, px(16)))
+    ui.line(mod_tab).pack(side="bottom", fill="x", pady=px(14))
+    mod_info = ui.label(mod_tab, style="Muted.TLabel", wrap=True)
+    mod_info.pack(side="bottom", fill="x", pady=(px(2), 0))
+    mod_name = ui.label(mod_tab, wrap=True)
+    mod_name.pack(side="bottom", fill="x", pady=(px(12), 0))
     mbar = ttk.Frame(mod_tab)
-    mbar.pack(fill="x", padx=8, pady=(4, 10))
+    mbar.pack(side="bottom", fill="x", pady=(px(10), 0))
+    mod_warn = ui.label(mod_tab, style="Bad.TLabel", wrap=True)
+    mbox = ttk.Frame(mod_tab)
+    mbox.pack(fill="both", expand=True)
+    tree = ttk.Treeview(mbox, columns=("name", "ver", "author", "what"), show="tree headings", selectmode="browse", height=3)
+    tree.column("#0", width=px(64), stretch=False, anchor="w")
+    for col, txt, w, st in (("name", "Mod", 220, True), ("ver", "Version", 70, False),
+                            ("author", "Author", 150, True), ("what", "Contents", 190, True)):
+        tree.heading(col, text=txt, anchor="w")
+        tree.column(col, width=px(w), stretch=st, anchor="w")
+    tree.tag_configure("off", foreground=C["muted"])
+    tree.tag_configure("bad", foreground=C["bad"])
+    msb = ttk.Scrollbar(mbox, orient="vertical", command=tree.yview)
+
+    def tree_bar(a, b):   # the bar shows only when the list is longer than its place
+        if float(a) > 0 or float(b) < 1:
+            msb.pack(side="right", fill="y", before=tree)
+        else:
+            msb.pack_forget()
+        msb.set(a, b)
+    tree.pack(side="left", fill="both", expand=True)
+    tree.config(yscrollcommand=tree_bar)
     mstate = {"list": []}
 
     def mods_refresh(keep=None):
@@ -2419,20 +2957,20 @@ def gui():
         mstate["list"] = list_mods(d) if d else []
         for m in mstate["list"]:
             tree.insert("", "end", iid=m["id"], tags=("bad" if m["error"] else "on" if m["on"] else "off",),
-                        values=("Error" if m["error"] else "On" if m["on"] else "Off", m["name"] or m["id"],
-                                m["version"], m["author"], mod_summary(m)))
-        if keep and tree.exists(keep):
+                        text="Error" if m["error"] else "", image="" if m["error"] else ui.switch(m["on"]),
+                        values=(m["name"] or m["id"], m["version"], m["author"], mod_summary(m)))
+        if not (keep and tree.exists(keep)):
+            keep = mstate["list"][0]["id"] if mstate["list"] else None
+        if keep:
             tree.selection_set(keep)
+            tree.focus(keep)   # the arrow keys go on from here
             tree.see(keep)
-        elif mstate["list"]:
-            tree.selection_set(mstate["list"][0]["id"])
-        for b in mod_btns:
-            b.config(state="normal" if d else "disabled")
-        mod_warn.config(text="\n".join(mod_conflicts(mstate["list"])))
-        if not d:
-            mod_info.config(text="Install the game first.")
-        elif not mstate["list"]:
-            mod_info.config(text="No mods installed. Add one from a .zip or a folder.")
+        warn = "\n".join(mod_conflicts(mstate["list"]))
+        mod_warn.config(text=warn)
+        if warn:
+            mod_warn.pack(side="bottom", fill="x", pady=(px(8), 0), after=mbar)
+        else:
+            mod_warn.pack_forget()
         mods_select()
 
     def mods_cur():
@@ -2440,10 +2978,21 @@ def gui():
         return next((m for m in mstate["list"] if m["id"] == sel[0]), None) if sel else None
 
     def mods_select(e=None):
-        m = mods_cur()
+        d, m = installed_dir(), mods_cur()
         if m:
-            head = f"{m['name'] or m['id']} {m['version']}".strip() + (f"  by {m['author']}" if m["author"] else "")
-            mod_info.config(text=head + "\n" + (("Not loaded: " + m["error"]) if m["error"] else m["description"]))
+            mod_name.config(text=f"{m['name'] or m['id']} {m['version']}".strip() + (f"  by {m['author']}" if m["author"] else ""))
+            mod_info.config(text=("Not loaded: " + m["error"]) if m["error"] else m["description"])
+        else:
+            mod_name.config(text="No mods installed" if d else "The game is not installed")
+            mod_info.config(text="Add one from a .zip or a folder." if d else "Install it on the Play page first.")
+        lst = mstate["list"]
+        i = lst.index(m) if m else -1
+        on_btn.config(text="Turn off" if m and m["on"] else "Turn on", state="normal" if m else "disabled")
+        up_btn.config(state="normal" if m and m["on"] and i > 0 else "disabled")
+        down_btn.config(state="normal" if m and m["on"] and i + 1 < len(lst) and lst[i + 1]["on"] else "disabled")
+        rem_btn.config(state="normal" if m else "disabled")
+        for b in (zip_btn, dir_btn, open_btn):
+            b.config(state="normal" if d else "disabled")
 
     def mods_save(keep):
         ini = ini_file()
@@ -2464,6 +3013,16 @@ def gui():
         mstate["list"].remove(m)  # on: last of the enabled ones (end of the load order); off: back among the rest
         mstate["list"].insert(sum(1 for x in mstate["list"] if x["on"]), m)
         mods_save(m["id"])
+
+    def mods_click(e, double=False):
+        """A click on a row's switch flips it, a double-click anywhere on the row too"""
+        r = tree.identify_row(e.y)
+        if not r or not (double or tree.identify_column(e.x) == "#0"):
+            return None
+        tree.selection_set(r)
+        tree.focus_set()
+        mods_toggle()
+        return "break"
 
     def mods_move(dirn):
         m = mods_cur()
@@ -2518,45 +3077,54 @@ def gui():
             os.makedirs(mods_folder(d), exist_ok=True)
             os.startfile(mods_folder(d))
 
-    mod_btns = [ttk.Button(mbar, text="On / off", command=mods_toggle, style="Go.TButton"),
-                ttk.Button(mbar, text="Up", command=lambda: mods_move(-1)),
-                ttk.Button(mbar, text="Down", command=lambda: mods_move(+1)),
-                ttk.Button(mbar, text="Add .zip...", command=lambda: mods_add(False)),
-                ttk.Button(mbar, text="Add folder...", command=lambda: mods_add(True)),
-                ttk.Button(mbar, text="Remove", command=mods_remove),
-                ttk.Button(mbar, text="Open folder", command=mods_open)]
-    for b in mod_btns:
-        b.pack(side="left", padx=3)
+    on_btn = ttk.Button(mbar, text="Turn on", command=mods_toggle, width=8)
+    up_btn = ttk.Button(mbar, text="Move up", command=lambda: mods_move(-1))
+    down_btn = ttk.Button(mbar, text="Move down", command=lambda: mods_move(+1))
+    rem_btn = ttk.Button(mbar, text="Remove...", command=mods_remove, style="Quiet.TButton")
+    zip_btn = ttk.Button(mbar, text="Add .zip...", command=lambda: mods_add(False))
+    dir_btn = ttk.Button(mbar, text="Add folder...", command=lambda: mods_add(True))
+    open_btn = ttk.Button(mbar, text="Open folder", command=mods_open, style="Quiet.TButton")
+    for b in (on_btn, up_btn, down_btn, rem_btn):   # the selected mod
+        b.pack(side="left", padx=(0, px(6)))
+    for b in (dir_btn, zip_btn, open_btn):          # the whole list
+        b.pack(side="right", padx=(px(6), 0))
+    tree.bind("<<TreeviewSelect>>", mods_select)
+    tree.bind("<Button-1>", mods_click)
+    tree.bind("<Double-1>", lambda e: mods_click(e, True))
+    tree.bind("<space>", mods_toggle)
 
     # -- HD textures: a texture pack made from the player's own disc, quick (no AI) or with an AI model they pick
-    hdf = ttk.LabelFrame(mod_tab, text="  HD textures  ", padding=(6, 4))
-    hdf.pack(fill="x", padx=8, pady=(0, 10))
-    ttk.Label(hdf, wraplength=640, justify="left", style="Muted.TLabel", text=(
+    ui.label(hdf, "HD textures", "Head.TLabel").pack(anchor="w")
+    ui.label(hdf, (
         "Every texture of the game at 4 times the detail, made from your own disc. Quick: ready in under a minute, "
         "nothing to download. With AI: sharper, with an upscaling model you pick; downloads PyTorch once and takes "
         "longer. Either one is added to the list above and switched on (GPU renderer). Textures you dumped "
-        "(Settings > Game/Input > Dump textures) are included too.")).pack(fill="x", padx=6, pady=(2, 6))
+        "(Settings > Game/Input > Dump textures) are included too."), "Muted.TLabel", wrap=True).pack(fill="x", pady=(px(4), px(10)))
     hrow = ttk.Frame(hdf)
-    hrow.pack(fill="x", padx=2)
-    hd_quick_btn = ttk.Button(hrow, text="Make HD textures (quick)", style="Go.TButton")
+    hrow.pack(fill="x")
+    hd_quick_btn = ttk.Button(hrow, text="Make HD textures (quick)")
     hd_ai_btn = ttk.Button(hrow, text="Make HD textures with AI...")
-    hd_stop_btn = ttk.Button(hrow, text="Stop", state="disabled")
-    for b in (hd_quick_btn, hd_ai_btn, hd_stop_btn):
-        b.pack(side="left", padx=3)
+    hd_stop_btn = ttk.Button(hrow, text="Stop")
+    for b in (hd_quick_btn, hd_ai_btn):
+        b.pack(side="left", padx=(0, px(8)))
+    hd_msg = ui.label(hrow, "", "Muted.TLabel", wrap=True)
+    hd_msg.pack(side="left", fill="x", expand=True, padx=(px(8), 0))
     hd_bar = ttk.Progressbar(hdf, maximum=1.0)
-    hd_bar.pack(fill="x", padx=6, pady=(8, 2))
-    hd_msg = ttk.Label(hdf, wraplength=640, justify="left", style="Muted.TLabel", text="")
-    hd_msg.pack(fill="x", padx=6, pady=(0, 4))
     hd = {"on": False, "proc": {}}
 
     def hd_state():
         d = installed_dir()
         for b in (hd_quick_btn, hd_ai_btn):
             b.config(state="normal" if d and not hd["on"] else "disabled")
-        hd_stop_btn.config(state="normal" if hd["on"] else "disabled")
+        if hd["on"]:   # Stop and the bar are there only while something runs
+            hd_stop_btn.pack(side="left", padx=(0, px(8)), before=hd_msg)
+            hd_bar.pack(fill="x", pady=(px(12), 0))
+        else:
+            hd_stop_btn.pack_forget()
+            hd_bar.pack_forget()
         if d and not hd["on"]:
-            have = [f"{name}: {n} textures" for name, mid in (("quick", HD_QUICK), ("AI", HD_AI))
-                    if (n := hd_count(d, mid))]
+            have = [f"{name}: {n} textures" for name, mid_ in (("quick", HD_QUICK), ("AI", HD_AI))
+                    if (n := hd_count(d, mid_))]
             hd_msg.config(text=("Made so far: " + ", ".join(have)) if have else "")
 
     def hd_start(job, first=""):
@@ -2672,29 +3240,47 @@ def gui():
     hd_quick_btn.config(command=hd_quick)
     hd_ai_btn.config(command=hd_ai)
     hd_stop_btn.config(command=hd_stop)
-    tree.bind("<<TreeviewSelect>>", mods_select)
-    tree.bind("<Double-1>", mods_toggle)
-    tree.bind("<space>", mods_toggle)
 
     # -- shared
     def refresh():
         d = installed_dir()
         ok = bool(d)
         if ok:
-            disc = ini_str(os.path.join(d, "rugrats.ini"), "game", "disc")
-            text = f"Installed in {d}"
-            if not os.path.isfile(disc):
-                text += "\n\nThe disc image is missing (moved or deleted?). Play will ask for it."
-            elif not disc_var.get():
-                disc_var.set(disc)
+            exe, disc = os.path.join(d, "Rugrats.exe"), ini_str(os.path.join(d, "rugrats.ini"), "game", "disc")
+            found = os.path.isfile(disc)
+            region = built_for(exe)
+            for w in (fact_name["Game version"], fact["Game version"]):   # a build from before the regions has no name
+                (w.grid if region else w.grid_remove)()
+            fact["Game version"].config(text=region.name if region else "")
+            fact["Disc image"].config(text=disc if found else (disc or "None") + "  (not found)",
+                                      style="TLabel" if found else "Bad.TLabel")
+            fact["Installed in"].config(text=d)
+            if found:
+                status.config(text="Ready to play")
+                status2.config(text="The launcher comes back when you quit the game.")
+                if not disc_var.get():
+                    disc_var.set(disc)
+            else:
+                status.config(text="The disc image is missing")
+                status2.config(text="It was moved or deleted. Play will ask you where it is now.")
         else:
-            text = "Not installed yet. Pick your own disc image of the game below, then press Install."
-        status.config(text=text)
+            status.config(text="Not installed yet")
+            status2.config(text="Pick your own disc image of the game below, then press Install.")
+        for w in (facts, acts, tos_row, inst_head, inst_title, fold_btn, bar):
+            w.pack_forget()
+        prev = top   # what the page shows, in order
+        for w, gap, show in ((facts, 22, ok), (acts, 18, ok), (tos_row, 10, ok and tos_btns), (inst_head, 26, True)):
+            if show:
+                w.pack(fill="x", pady=(px(gap), 0), after=prev)
+                prev = w
+        (fold_btn if ok else inst_title).pack(side="left")
+        fold_set(True if not ok else bool(fold["open"]) if fold["was"] else False)
+        fold["was"] = ok
         play_btn.config(text="Play" if ok else "Install", state="normal")
         for b in [folder_btn, lnk_btn, steam_btn, unin_btn] + tos_btns:
             b.config(state="normal" if ok else "disabled")
-        save_btn.config(state="normal" if ok else "disabled")
-        inst_btn.config(text="Check disc and reinstall / update" if ok else "Check disc and install", state="normal")
+        inst_btn.config(state="normal")
+        (inst_btn.grid if ok else inst_btn.grid_remove)()   # not installed: the big button is Install
         settings_load()
         mods_refresh()
         hd_state()
@@ -2829,6 +3415,8 @@ def gui():
         if not d:
             start_install()
             return
+        if not settings_ask("playing"):
+            return
         ini = os.path.join(d, "rugrats.ini")
         if not os.path.isfile(ini_str(ini, "game", "disc")) and not relocate_disc(ini):
             refresh()
@@ -2839,6 +3427,7 @@ def gui():
             messagebox.showerror(APP, f"Can't start the game: {e}")
             return
         busy["on"] = True
+        working("The game is running", "The launcher comes back when you quit it.")
         root.iconify()
 
         def wait():
@@ -2864,8 +3453,7 @@ def gui():
                      "from templeos.org.\n\nThe commands are typed for you: leave the keyboard and mouse alone until the game shows up."):
             return
         busy["on"] = True
-        for b in [play_btn, inst_btn] + tos_btns:
-            b.config(state="disabled")
+        working("Starting the TempleOS version", "The first time it is built from your disc. The steps show below.")
         cc = cc_var.get().strip()
 
         def work():
@@ -2891,13 +3479,13 @@ def gui():
                     bar.config(value=val)
                 elif kind == "done":
                     busy["on"] = False
-                    bar.config(value=1.0)
+                    fold["open"] = False   # installed: fold the options away again
                     refresh()
-                    nb.select(play_tab)
+                    show_page("Play")
+                    hooks["show"]()
                     messagebox.showinfo(APP, "Installed. Press Play to start the game.")
                 elif kind == "fail":
                     busy["on"] = False
-                    bar.config(value=0)
                     log("FAILED: " + val)
                     refresh()
                     messagebox.showerror(APP, val)
@@ -2907,7 +3495,6 @@ def gui():
                     hd_bar.config(value=val)
                 elif kind in ("hd_done", "hd_stopped", "hd_fail"):
                     hd["on"] = False
-                    hd_bar.config(value=1.0 if kind == "hd_done" else 0)
                     mods_refresh()
                     hd_state()
                     if kind == "hd_done":
@@ -2927,15 +3514,98 @@ def gui():
             pass
         root.after(80, pump)
 
+    def select(page, cat=None):
+        show_page(list(tab_pages)[page])
+        if cat is not None:
+            show_cat(TABS[cat])
+    hooks.update(select=select, ra=ra_dialog, leaving=lambda: settings_ask("closing"))
+    show_page("Play")
+    show_cat(TABS[0])
     refresh()
+    pump()
+
+
+def soon_page(ui, parent, hooks):
+    """The page of a game that is not ready yet"""
+    high, letters = wordmark("Coming soon!", 420, "#ffffff", C["accent"])
+    ui.label(parent, image=ui.pic(420, high, *letters)).pack(expand=True)
+
+
+# The games in the rail, in order. "page" fills a frame with everything that game needs (its own installer, settings and
+# mods); it runs the first time the game is opened. "disc" is the colour of the game's mark. A new game = a new row.
+GAMES = [{"id": "reptar", "name": "Search for Reptar", "disc": "#6fae45", "page": reptar_page},
+         {"id": "studio", "name": "Studio Tour", "disc": "#d9822b", "page": soon_page}]
+
+
+def gui():
+    import tkinter as tk
+    from tkinter import ttk
+
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except (AttributeError, OSError):
+        pass
+    root = tk.Tk()
+    root.withdraw()
+    root.title(LAUNCHER)
+    ui = Ui(root, tk, ttk)
+    px = ui.px
+    root.iconphoto(True, *ui.icons())
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight() - px(80)   # the taskbar and the title bar
+    w, h = min(px(1160), sw), min(px(780), sh)
+    root.minsize(min(px(1064), sw), min(px(640), sh))
+    root.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 2)}")
+
+    rail = ttk.Frame(root, style="Rail.TFrame", width=px(236))
+    rail.pack(side="left", fill="y")
+    rail.pack_propagate(False)
+    name, sub = LAUNCHER.split(": ")
+    ui.label(rail, "", "Brand.TLabel", image=ui.pic(72, 72, *block(72))).pack(pady=(px(20), px(10)))
+    for text, *look, gap in ((name, "#ffffff", C["accent"], 0), (sub, C["rail_text"], 2)):
+        high, letters = wordmark(text, 196, *look)
+        ui.label(rail, "", "Brand.TLabel", image=ui.pic(196, high, *letters)).pack(pady=(px(gap), 0))
+    ui.label(rail, "Games", "Rail.TLabel").pack(anchor="w", padx=px(20), pady=(px(28), px(6)))
+    glist = ttk.Frame(rail, style="Rail.TFrame")
+    glist.pack(fill="x", padx=px(10))
+    host = ttk.Frame(root)
+    host.pack(side="left", fill="both", expand=True, padx=(px(28), px(16)), pady=(px(20), 0))
+    host.columnconfigure(0, weight=1)
+    host.rowconfigure(0, weight=1)
+    frames, hooks = {}, {}
+
+    def open_game(gid):
+        game_var.set(gid)
+        if gid not in frames:
+            frames[gid], hooks[gid] = ttk.Frame(host), {"show": lambda: open_game(gid)}
+            next(g for g in GAMES if g["id"] == gid)["page"](ui, frames[gid], hooks[gid])
+        for i, f in frames.items():
+            if i == gid:
+                f.grid(row=0, column=0, sticky="nswe")
+            else:
+                f.grid_remove()
+        c = cfg_load()
+        soon = next(g for g in GAMES if g["id"] == gid)["page"] is soon_page
+        if len(GAMES) > 1 and c.get("game") != gid and not soon:   # open on the same game next time
+            cfg_save(dict(c, game=gid))
+    game_var, btns = ui.tab_row(glist, "Game.TRadiobutton", [(g["id"], "  " + g["name"]) for g in GAMES], open_game,
+                                side="top", gap=px(4), compound="left")
+    for g, b in zip(GAMES, btns):
+        b.config(image=ui.disc(g["disc"]))
+
+    def close():
+        if all(h["leaving"]() for h in hooks.values() if "leaving" in h):
+            root.destroy()
+    root.protocol("WM_DELETE_WINDOW", close)
+
+    ids = [g["id"] for g in GAMES]
+    last = cfg_load().get("game")
+    open_game(last if last in ids else ids[0])
+    now = hooks[game_var.get()]
     if os.environ.get("RUGRATS_LAUNCHER_RA_TEST") is not None:   # testing: open the RetroAchievements dialog
-        root.after(600, ra_dialog)
+        root.after(600, now["ra"])
     tab = os.environ.get("RUGRATS_LAUNCHER_TAB")  # testing: open on a given tab (0 play, 1 settings, 2 mods, "1,3" = settings page 3)
     if tab:
-        nb.select(int(tab.split(",")[0]))
-        if "," in tab:
-            snb.select(int(tab.split(",")[1]))
-    pump()
+        now["select"](*(int(t) for t in tab.split(",")[:2]))
     root.update_idletasks()
     dark_titlebar(root)
     root.deiconify()
@@ -3071,7 +3741,7 @@ def main():
         gui()
     except Exception:  # under pythonw (Launcher.bat) there is no console to show a crash
         import traceback
-        ctypes.windll.user32.MessageBoxW(None, traceback.format_exc()[-1500:], APP + " - Launcher error", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, traceback.format_exc()[-1500:], LAUNCHER + " - error", 0x10)
         raise
 
 
