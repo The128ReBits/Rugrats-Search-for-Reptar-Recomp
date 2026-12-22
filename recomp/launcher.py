@@ -609,7 +609,7 @@ def built_for(exe):
             data = f.read()
     except OSError:
         return None
-    return next((r for r in regions.REGIONS if r.boot.encode() + b";1" in data), None)
+    return next((r for r in regions.REGIONS if r.boot.encode() + b"\0" in data), None)
 
 
 def find_cc(hint=""):
