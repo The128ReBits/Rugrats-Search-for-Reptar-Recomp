@@ -195,9 +195,24 @@ palette. Keep only the ones you change; a picture without the palette part cover
 Files with other names in the folder are ignored, and the launcher counts them as wrong names. When two enabled
 packs have a picture with the same name, the later mod in the list wins.
 
-Limits: the textures in use share an atlas of up to 8 slices of 4096 x 4096 pixels on the graphics card (512 MB).
-A picture is loaded the first time it is drawn, which can make that frame a little late. Textures the game draws
-into itself (render-to-texture) are never replaced.
+Limits: the textures in use share an atlas of up to 8 slices of 4096 x 4096 pixels on the graphics card (up to
+700 MB with their smaller copies for the distance). A pack can be bigger than that: the atlas is emptied when a level
+starts and it is more than half full, or when it is full. Pictures are loaded in the background the first time they are
+drawn; the original texture shows for the few frames until then. Textures the game draws into itself
+(render-to-texture) are never replaced.
+
+**A whole pack from your own disc.** Two tools do the work (Python; the second one also needs PyTorch and spandrel):
+
+```bat
+python recomp\tools\textures.py my_textures                              :: every level texture, with its pack name
+python recomp\tools\hdpack.py my_hd_mod --model 4xTextureDAT2_otf.safetensors --extra build\textures_dump
+```
+
+`hdpack.py` enlarges every level texture 4 times with an AI upscaling model (any 4x model spandrel reads; none is
+included) and writes a ready mod folder. `--grain-model` gives it a second model, mixed with plain smoothing and used
+only in speckled spots (carpet, grass, sand) and soft shades (water, cloth, light), where some models invent patterns.
+`--extra` adds what the level files don't hold (menus, letters, faces) from the game's own dump. The result is made of
+the game's pictures: keep it to yourself.
 
 ### [text]: menu and message texts
 

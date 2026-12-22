@@ -177,8 +177,8 @@ int texb_grow(int n) {
     return 1;
 }
 /* texpack.c backend: an RGBA8 rect (pitch w * 4) into slice sl at x, y */
-int texb_put(int sl, int x, int y, int w, int h, const uint8_t *rgba) {
-    if (!atlas || w <= 0 || h <= 0) return 0;
+int texb_put(int lv, int sl, int x, int y, int w, int h, const uint8_t *rgba) {
+    if (lv || !atlas || w <= 0 || h <= 0) return 0;   /* one mip level here */
     SDL_GPUTransferBufferCreateInfo ti = { 0 };
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD; ti.size = (Uint32)w * (Uint32)h * 4u;
     SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &ti);

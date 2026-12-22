@@ -47,6 +47,8 @@ int tex_add_folder(const char *dir) {
 void tex_init(int dump) { if (dump) rt_logf("textures: dump mode needs the D3D11 renderer, not in this build\n"); }
 void tex_set_dump(int on) { (void)on; }
 int tex_count(void) { return 0; }
+void tex_level(void) {}
+void tex_frame(void) {}
 void tex_upload(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void tex_fill(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void tex_copy(int sx, int sy, int dx, int dy, int w, int h) { (void)sx; (void)sy; (void)dx; (void)dy; (void)w; (void)h; }

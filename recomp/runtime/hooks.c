@@ -1074,6 +1074,7 @@ int rt_hook_80018c38(void) {
     hooks_level_vbl = hooks_frame();
     if (hooks_level != 0) { void hooks_db0_check(void); hooks_db0_check(); }   /* db 0's stand-ins after a state load */
     if (hooks_level == 8) { int icm_restore(void); icm_restore(); }   /* again: a reload or quick load of db 8 */
+    { void tex_level(void); tex_level(); }   /* texpack.c */
     rt_logf("level: run db %d (mode %u) at vblank %u\n", hooks_level, cpu.r[4], hooks_level_vbl);
     if (level_want == -2) {
         const char *e = getenv("RUGRATS_LEVEL");

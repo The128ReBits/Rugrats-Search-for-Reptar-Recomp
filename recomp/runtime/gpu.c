@@ -1654,7 +1654,7 @@ static void hq_wait_until(int64_t mark) {
 /* the display rect (native) to show now; returns the shadow buffer. *late = 1 when the previous frame is shown */
 const uint16_t *gpu_present_hr(int *x, int *y, int *w, int *h, int *late) {
     *late = 0;
-    if (hw_s) { hw_flush(); late_mark = -1; return NULL; } /* the host shows the GPU target (hw_present) */
+    if (hw_s) { void tex_frame(void); hw_flush(); tex_frame(); late_mark = -1; return NULL; } /* the host shows the GPU target (hw_present) */
     if (!hr.buf || !hq_nw) { late_mark = -1; return gpu_vram_hr(); }
     int cur[4] = { *x, *y, *x + *w - 1, *y + *h - 1 };
     int same_size = late_mark >= 0 && late_r[2] - late_r[0] == cur[2] - cur[0] && late_r[3] - late_r[1] == cur[3] - cur[1];
