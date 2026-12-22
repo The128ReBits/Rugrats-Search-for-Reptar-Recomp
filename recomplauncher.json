@@ -1474,7 +1474,7 @@
     {
       "id": "game_egg_fixes",
       "label": "Egg Hunt Fixes",
-      "help": "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, and the toys that can be picked up in the house (and the alphabet block) can be picked up too. Applies when Egg Hunt starts. Original: as on the disc.",
+      "help": "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, the lamp over the kitchen table hangs as high as in the house, and the toys that can be picked up in the house (and the alphabet block) can be picked up too. Applies when Egg Hunt starts. Original: as on the disc.",
       "group": "Enhancements",
       "choices": [
         {
