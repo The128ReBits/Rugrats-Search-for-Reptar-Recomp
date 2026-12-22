@@ -476,8 +476,9 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   stricter rule that hides it: the object pixel must also not be nearer than the whole room polygon (nearest
   corner + room gap), since only polygons whose depth ranges overlap can tie in the sort. Where a room pixel
   paints, the object depth gets a room mark (model id 0, blend MAX with the room depth; with the span rule also
-  MIN with the polygon's near limit) instead of a clear; `RUGRATS_ROOMOBJGAP` = extra gap in camera units
-  (default 0). Back-facing object faces (props drawn without face culling; some faces are wound backwards, e.g. a
+  MIN with the polygon's near limit) instead of a clear; `RUGRATS_ROOMOBJGAP` = its gap in camera units
+  (default: the room gap `RUGRATS_DEPTHGAP`, 96, so an object face running into a wall shows the same strip whichever
+  of the two is drawn first; with 0, the old value, pieces along the wall edge of the Mirrorland shelves blinked). Back-facing object faces (props drawn without face culling; some faces are wound backwards, e.g. a
   Mirrorland wall shelf's top) take part too (`RUGRATS_BACKSTORE=0` = off): they store their depth with the reserved
   model id 4089, which hides no object face, so a back-wall tile sorted after the shelf no longer paints over its
   end (it blinked in at the right screen edge while the stick camera turned). GP0 log: `backstore`; D3D11 / SDL_GPU

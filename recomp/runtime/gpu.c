@@ -186,8 +186,11 @@ static inline float objsort_store(float iz) {   /* depth value a DM_TW pixel sto
    table and is painted over by the floor and then by the stand's own faces (the first version, without this
    condition, showed it; the user had already rejected that lid once). It also leaves far scenery as the game
    draws it (a doghouse behind a brick porch in the trike level).
-   No gap on the first condition (RUGRATS_ROOMOBJGAP=<camera units> to try one); the slope bias alone keeps things
-   standing on a floor: the armchair's bottom edge is ~1% deeper than the floor under it, the bias is ~1.6% there.
+   The first condition uses the room gap (gpu_depth_k), the same as when the object is drawn after the room piece, so
+   the draw order no longer changes the result (2026-12-22, user: small pieces along the wall edge of the Mirrorland
+   shelves blinked while the stick camera turned: the shelves run into the wall, drawn after a wall tile they showed
+   up to 96 units inside it, a tile drawn after them cut them at the wall plane; each tile's order changed with the
+   camera). RUGRATS_ROOMOBJGAP=<camera units> overrides it, 0 = no gap (old).
    Where the room pixel does paint, the object depth is replaced by "room marks": depths as an object would have
    stored them, model id 0 (hides nothing: every object depth check needs an id): MAX with the room depth, then MIN
    with zl. D3D11 can do that in two draws (it cannot read and clear oz in one); the CPU path does the same. What
@@ -233,7 +236,7 @@ int gpu_room_obj_wnt(void) {
 }
 float gpu_room_obj_k(void) {   /* objsort_k - gap / 4096: takes the stored push back out (and adds a test gap) */
     static float k = -1e9f;
-    if (k < -1e8f) { const char *e = getenv("RUGRATS_ROOMOBJGAP"); k = gpu_objsort_k() - (e ? (float)atof(e) : 0.0f) / 4096.0f; }
+    if (k < -1e8f) { const char *e = getenv("RUGRATS_ROOMOBJGAP"); k = gpu_objsort_k() - (e ? (float)atof(e) / 4096.0f : gpu_depth_k()); }
     return k;
 }
 static inline float oz_reach(float oz) {   /* stored object depth (objsort_store) -> that object pixel's depth (+ gap) */
