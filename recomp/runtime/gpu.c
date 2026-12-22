@@ -1753,13 +1753,16 @@ static int sq_veil(const uint32_t *f) {
     else return 0;
     return x0 + g.offx <= g.dx1 && x1 + g.offx >= g.dx2;
 }
-static void sq_set(const uint32_t *f) {
+static void sq_set(const uint32_t *f, int after_fill) {
     extern int gpu_layer;
     extern uint32_t gpu_frame_tok;
     sq_on = gpu_sq_mode() && gpu_src_addr != 0xFFFFFFFF && gpu_layer >= 0 &&
             (gpu_layer == 2 || gpu_layer == 3 || !gpu_world_frame) && !(gpu_world_frame && sq_veil(f));
     static uint32_t bars_tok;
-    if (sq_on && !gpu_world_frame && bars_tok != gpu_frame_tok) {
+    /* The frame's own background clear (0x02, first command of layer 4) puts the level's background colour over the
+       whole width: the bars go on top of it, so exec() calls again with after_fill = 1 once the clear is done. */
+    if (f[0] >> 24 == 0x02 && !after_fill) return;
+    if (sq_on && !gpu_world_frame && (after_fill || bars_tok != gpu_frame_tok)) {
         /* whole frame squeezed: black side bars in the hi-res picture (else old pixels show there) */
         bars_tok = gpu_frame_tok;
         int64_t ws_hud_num(void), ws_hud_den(void);
@@ -3738,7 +3741,7 @@ static void exec(uint32_t *f, int n) {
                 g.tpx, g.tpy, g.semi);
     }
     if (glass_n && op >= 0x40 && op < 0x80) gpu_glass_flush();   /* glass before a squeezed sprite/line (Stretch 2D) */
-    sq_set(f);
+    sq_set(f, 0);
     if (op >= 0x20 && op < 0x40) { exec_poly(f); glass_cur = 0; lens_post(); sq_on = 0; return; }
     if (glass_n && (op == 0x02 || op >= 0x40 && op < 0xE0)) gpu_glass_flush();   /* line / sprite / fill / VRAM transfer: glass first */
     if (op >= 0x40 && op < 0x60) {
@@ -3767,7 +3770,7 @@ static void exec(uint32_t *f, int n) {
     if (op >= 0x60 && op < 0x80) { exec_rect(f); sq_on = 0; return; }
     sq_on = 0;
     switch (op) {
-    case 0x02: exec_fill(f); break;
+    case 0x02: exec_fill(f); sq_set(f, 1); sq_on = 0; break;
     case 0x80: case 0x81: case 0x82: case 0x83: case 0x84: case 0x85: case 0x86: case 0x87:
     case 0x88: case 0x89: case 0x8A: case 0x8B: case 0x8C: case 0x8D: case 0x8E: case 0x8F:
     case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97:
