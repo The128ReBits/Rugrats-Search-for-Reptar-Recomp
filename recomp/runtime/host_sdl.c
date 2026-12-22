@@ -1708,10 +1708,11 @@ static void on_key(const SDL_KeyboardEvent *k) {
     }
     if (c == SDLK_F9) { opt.widescreen = !opt.widescreen; return; }
     if (c == SDLK_F8) {   /* cycle frame rate; 60/75/100/150 give perfectly even motion */
-        static const int rates[] = { 60, 75, 100, 120, 144, 150, 240 };
+        static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
+        const int n = (int)(sizeof rates / sizeof *rates);
         int i = 0;
-        while (i < 7 && rates[i] != opt.fps) i++;
-        opt.fps = rates[(i + 1) % 7];
+        while (i < n && rates[i] != opt.fps) i++;
+        opt.fps = rates[(i + 1) % n];
         return;
     }
     if (c == SDLK_ESCAPE) {   /* no Yes/No prompt yet: a second Esc within 2 s quits */
@@ -2111,7 +2112,18 @@ void host_present(void) {
     /* pace to opt.fps (NTSC 59.94 Hz scaled the same way) unless fast-forward (Tab held) or VSync paced it */
     const bool *ks = SDL_GetKeyboardState(NULL);
     if (sync) {
+        /* the present waited for the display, unless it didn't (minimized, or a driver that forces VSync off): then the
+           clock is the floor, at most 2 frames ahead (vsync_floor in host_win32.c) */
+        static uint64_t due;
+        const uint64_t per = pf * 1001 / ((uint64_t)PRESENT_FPS * 1000);
         last_frame = SDL_GetPerformanceCounter();
+        due += per - per / 32;
+        if (due < last_frame) due = last_frame;
+        while (due > last_frame + 2 * per) {
+            uint64_t left_ns = (due - 2 * per - last_frame) * 1000000000ull / pf;
+            if (left_ns > 2000000) SDL_DelayNS(left_ns - 1500000);
+            last_frame = SDL_GetPerformanceCounter();
+        }
     } else if (!(has_focus() && ks[SDL_SCANCODE_TAB])) {
         uint64_t target = last_frame + pf * 1001 / ((uint64_t)PRESENT_FPS * 1000), now;
         for (;;) {

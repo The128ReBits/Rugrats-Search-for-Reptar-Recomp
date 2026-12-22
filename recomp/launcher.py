@@ -247,7 +247,7 @@ SETTINGS = [
     ("Display", "Widescreen", "video", "widescreen", 1, BOOL, OFF_ON, "16:9 view of the 3D world. Stretch 2D picks how menus, HUD and text are shown."),
     ("Display", "Stretch 2D", "video", "stretch2d", 1, BOOL, OFF_ON,
      "On: menus, HUD and text fill the 16:9 screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer)."),
-    ("Display", "Frame rate", "video", "fps", 60, [60, 75, 100, 120, 144, 150, 240], lambda v: f"{v} fps",
+    ("Display", "Frame rate", "video", "fps", 60, [60, 75, 100, 120, 144, 150, 165, 240], lambda v: f"{v} fps",
      "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion."),
     ("Display", "VSync", "video", "vsync", 1, BOOL, OFF_ON,
      "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync."),

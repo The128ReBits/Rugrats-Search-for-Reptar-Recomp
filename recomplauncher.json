@@ -235,6 +235,12 @@
           }
         },
         {
+          "label": "165 fps",
+          "set": {
+            "video/fps": "165"
+          }
+        },
+        {
           "label": "240 fps",
           "set": {
             "video/fps": "240"

@@ -63,7 +63,7 @@ static const int v_ws[] = { 0, 1, 2 };
 static const char *const ws_names[] = { "Off", "16:9", "Fill screen" };
 #endif
 static const int v_scale[] = { 1, 2, 3, 4, 5, 6 };
-static const int v_fps[] = { 60, 75, 100, 120, 144, 150, 240 };
+static const int v_fps[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
 static const int v_vol[] = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
 static const int v_oc[] = { 1, 2, 3, 4, 6, 8 };
 static const int v_res[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };

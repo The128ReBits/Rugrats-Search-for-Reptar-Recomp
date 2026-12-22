@@ -557,10 +557,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         if (wp == VK_F9) { opt.widescreen = !opt.widescreen; return 0; }
         if (wp == VK_F8) { /* cycle frame rate; 60/75/100/150 give perfectly even motion */
-            static const int rates[] = { 60, 75, 100, 120, 144, 150, 240 };
+            static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
+            const int n = (int)(sizeof rates / sizeof *rates);
             int i = 0;
-            while (i < 7 && rates[i] != opt.fps) i++;
-            opt.fps = rates[(i + 1) % 7];
+            while (i < n && rates[i] != opt.fps) i++;
+            opt.fps = rates[(i + 1) % n];
             update_title();
             return 0;
         }
@@ -1027,10 +1028,30 @@ void host_lstick(float *x, float *y) {
    VSync on: if the display refresh equals the frame rate (59/60 Hz counts as 60), Present(1) paces
    the game; otherwise frames are timed by the clock and shown without tearing. (Present(2+) does not
    throttle reliably in windowed flip mode, so multiples like 72 fps on 144 Hz use the clock.)
-   VSync off: clock pacing, tearing allowed (lowest latency, works with G-Sync / FreeSync). */
+   VSync off: clock pacing, tearing allowed (lowest latency, works with G-Sync / FreeSync).
+   vsync_miss: Present(1) didn't hold the rate (auto_rate), so the clock paces, still without tearing. */
+static int vsync_miss;
 static int vsync_interval(void) {
+    if (vsync_miss) return 0;
     if (!d3d_ok() || !opt.vsync || keys[VK_TAB] || (test_frames && !test_paced) || display_hz <= 0 || PRESENT_FPS <= 0) return 0;
     return abs(display_hz - PRESENT_FPS) <= 1 ? 1 : 0;
+}
+/* VSync paces the game when the rate matches the display, unless Present() doesn't wait: for a minimized window (or a
+   driver that forces VSync off) it returns at once, and the game ran as fast as the PC could (440 fps, 2.7x speed, at
+   165 fps on a 165 Hz screen). So the clock is the floor: up to 2 frames ahead is normal jitter, more waits. The 1/32
+   lets a display slightly faster than the rate (60 on 61 Hz) keep pacing on its own. Returns the ticks waited. */
+static LONGLONG vsync_floor(LARGE_INTEGER *now) {
+    static LONGLONG due;
+    const LONGLONG per = qpf.QuadPart * 1001 / ((LONGLONG)PRESENT_FPS * 1000);
+    QueryPerformanceCounter(now);
+    const LONGLONG t0 = now->QuadPart;
+    due += per - per / 32;
+    if (due < t0) due = t0;
+    while (due - now->QuadPart > 2 * per) {
+        if ((due - 2 * per - now->QuadPart) * 1000 / qpf.QuadPart > 2) Sleep(1);
+        QueryPerformanceCounter(now);
+    }
+    return now->QuadPart - t0;
 }
 
 /* the normal case: 15-bit (shadow) VRAM goes straight to a GPU texture, no 32-bit frame on the CPU */
@@ -2542,7 +2563,7 @@ static void menu_run(void) {
                 if (left * 1000 / qpf.QuadPart > 2) Sleep(1);
             }
             if (now.QuadPart - mnext.QuadPart > qpf.QuadPart / 10) mnext = now; /* fell behind: resync */
-        }                                   /* vsync on: Present() already waits for the display */
+        } else vsync_floor(&mnext);         /* vsync on: Present() already waits for the display */
         {   /* debug: RUGRATS_MENULOG=1 logs the menu frame rate once a second */
             static int ml = -1; static LARGE_INTEGER t0; static int n;
             if (ml < 0) ml = getenv("RUGRATS_MENULOG") != NULL;
@@ -2590,6 +2611,7 @@ static void auto_rate(LONGLONG slept) {
         if (present_fps) { present_fps = 0; update_title(); }
         last_opt = opt.fps;
         last_hz = display_hz;
+        vsync_miss = 0;
         hz_cap = 0;
         n = 0;
     }
@@ -2623,6 +2645,18 @@ static void auto_rate(LONGLONG slept) {
     avg_dt = n ? avg_dt * 0.96 + dt * 0.04 : dt;
     avg_busy = n ? avg_busy * 0.96 + busy * 0.04 : busy;
     n++;
+    /* A frame that misses the display's refresh waits for the next one, and the game runs that much slower. Measured on
+       a 165 Hz screen in a window: 7.5-12 ms per frame instead of 6.06 with the PC's own work at 2-4 ms, against 6.06
+       with the clock. So when VSync is behind for ~1 s the clock takes over, until the rate or the display changes; if
+       the PC really is too slow, the ladder below still lowers the rate. */
+    static int late;
+    late = vsync_interval() > 0 && n > 1 && avg_dt > frame * 1.06 ? late + 1 : 0;
+    if (late > cur) {
+        rt_logf("fps: VSync doesn't hold %d (frame %.2f ms), the clock paces instead\n", cur, avg_dt * 1000.0);
+        vsync_miss = 1;
+        late = n = 0;
+        return;
+    }
     /* Refresh-rate ladder (2026-11-16, user: still rough at 4K / 120 Hz). When the target is the display's refresh
        rate (fps = Hz, or above it once hz_cap found the display holds presents to its refresh), the old steps (120 ->
        115 -> 99 -> 82) could not line up with a fixed 120 Hz display: frames came 8 / 10 / 16 ms apart (judder), and
@@ -2859,7 +2893,7 @@ void host_present(void) {
     /* pace to 59.94 Hz unless fast-forward (Tab held) */
     LONGLONG slept = 0;
     if (synced) {
-        QueryPerformanceCounter(&last_frame); /* Present() waited for the display */
+        slept = vsync_floor(&last_frame); /* Present() waited for the display */
     } else if (!keys[VK_TAB]) {
         /* NTSC vblank is 59.94 Hz; presentation rate is opt.fps scaled the same way */
         LONGLONG target = last_frame.QuadPart + qpf.QuadPart * 1001 / ((LONGLONG)PRESENT_FPS * 1000);
