@@ -29,6 +29,7 @@ HOOKS = {
     0x8001ceb4: "frame pacing: wait until >= a1 vblanks since a0, clamp to a2",
     0x8008b398: "movie player cleanup (debug log)",
     0x8009fd08: "ReadGeomScreen (widescreen: squeeze portal corners before the CPU projection in 80033278)",
+    0x8002e67c: "draw a text object ([text] mods: keep longer texts on the screen and off the button icons)",
     0x80031834: "object visibility test (native; widescreen: squeeze the CPU-projected centre/radius)",
     0x8001eb4c: "object camera matrix, returns its camera z (object draws: widescreen near-cull relaxed for the side bands)",
     0x80032cf4: "room geometry chunk visibility test (bbox corners through the GTE vs rect): RUGRATS_CHUNKLOG debug log",
@@ -160,12 +161,21 @@ LOAD_HOOKS = {
     0x800614ec: "movement 80061448: d-pad y axis (Analog Movement, same)",
 }
 
-# `addiu rt, rs, imm` instructions whose constant step is replaced by a native function (runtime/hooks.c):
-# rt = rs + rt_step_XXXXXXXX(imm). Used for per-game-frame steps that must follow real time at high fps.
+# `addiu rt, rs, imm` instructions whose constant is replaced by a native function (runtime/hooks.c, mods.c):
+# rt = rs + rt_step_XXXXXXXX(imm); `sltiu` compares with it. Used for per-game-frame steps that must follow real time
+# at high fps, and for the glyph table of the mods' texts.
 STEP_HOOKS = {
     0x80058b34: "power meter (80058a78) falling step -6 per game frame",
     0x80058b64: "power meter rising step +6 per game frame",
     0x80058ba8: "power meter second phase step +6 per game frame",
+    # The text functions 8002e144 (size) and 8002e67c (draw) hold the place and size of the glyph table.
+    0x8002e1b8: "text size: first glyph of font 1",
+    0x8002e1c0: "text size: first glyph of font 2",
+    0x8002e1dc: "text size: glyph table (low half)",
+    0x8002e208: "text size: glyphs per font (sltiu)",
+    0x8002e73c: "text draw: first glyph of font 1",
+    0x8002e750: "text draw: first glyph of font 2",
+    0x8002e818: "text draw: glyph table (low half)",
 }
 
 
@@ -519,6 +529,8 @@ class Emitter:
             setr(rt, f"{R(rs)} + {x.simm & 0xFFFFFFFF:#x}u")
         elif n == "slti":
             setr(rt, f"(int32_t){R(rs)} < {x.simm}")
+        elif n == "sltiu" and x.addr in STEP_HOOKS:
+            setr(rt, f"{R(rs)} < (uint32_t)rt_step_{x.addr:08x}({x.simm})")
         elif n == "sltiu":
             setr(rt, f"{R(rs)} < {x.simm & 0xFFFFFFFF:#x}u")
         elif n == "andi":

@@ -1082,7 +1082,9 @@ def uninstall(d, purge=False, log=print):
 
 
 # ---- mods (spec: recomp/MODDING.md; the game's loader is runtime/mods.c and accepts exactly the same files) -------
-MOD_API = 3
+MOD_API = 4
+MOD_TEXTS = (*range(232), *range(236, 272))   # texts a mod can replace, and the longest (TEXT_* in mods.c)
+MOD_TEXT_LEN = 159
 TEX_NAME = re.compile(r"[0-9a-fA-F]{16}(-[0-9a-fA-F]{16})?\.png", re.I)
 MOD_INI_MAX = 256 * 1024
 MOD_FILES_MAX = 100000   # texture packs can hold many pictures
@@ -1116,7 +1118,7 @@ def parse_mod(folder):
     """Read mods/<id>/mod.ini. Returns a dict; 'error' is set when the game would refuse the mod."""
     mid = os.path.basename(os.path.normpath(folder))
     m = {"id": mid, "name": "", "version": "", "author": "", "description": "", "api": 0, "ram": 0, "gs": 0,
-         "writes": [], "files": [], "textures": [], "texdir": "", "tex_bad": 0, "error": "", "path": folder}
+         "writes": [], "files": [], "texts": {}, "textures": [], "texdir": "", "tex_bad": 0, "error": "", "path": folder}
     try:
         if not MOD_ID.fullmatch(mid):
             raise ModError("folder name may use only letters, digits, _ - .")
@@ -1139,7 +1141,7 @@ def parse_mod(folder):
                 if "]" not in s:
                     raise ModError(f"line {ln}: bad section")
                 sec = s[1:s.index("]")].strip().lower()
-                if sec not in ("mod", "ram", "gameshark", "files", "patch", "textures"):
+                if sec not in ("mod", "ram", "gameshark", "files", "patch", "textures", "text", "glyphs"):
                     raise ModError(f"section [{sec}] needs a newer build")
                 continue
             if sec == "mod":
@@ -1151,8 +1153,28 @@ def parse_mod(folder):
                     elif k in ("name", "version", "author", "description"):
                         m[k] = v
                 continue
+            if sec == "text":
+                k, eq, v = (x.strip() for x in s.partition("="))
+                if not eq or not k.isdigit() or int(k) not in MOD_TEXTS:
+                    raise ModError(f"line {ln}: want <number 0 to 231 or 236 to 271> = <text>")
+                if len(v) >= 2 and v[0] == v[-1] == '"':
+                    v = v[1:-1]
+                v = re.sub(r"\\([n\\])", lambda g: "\n" if g.group(1) == "n" else "\\", v)
+                if not v or len(v) > MOD_TEXT_LEN:
+                    raise ModError(f"line {ln}: a text has 1 to {MOD_TEXT_LEN} characters")
+                if any(ord(c) > 0xFF or (ord(c) < 32 and c != "\n") for c in v):
+                    raise ModError(f"line {ln}: a character the game's fonts can't show")
+                if int(k) in m["texts"]:
+                    raise ModError(f"line {ln}: text {int(k)} is given twice")
+                m["texts"][int(k)] = v
+                continue
             s = s.split(";", 1)[0].strip()
             if not s:
+                continue
+            if sec == "glyphs":
+                g = re.fullmatch(r"([0-2])\s+([2-9a-f][0-9a-f])\s*=\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", s, re.I)
+                if not g or any(int(n) > top for n, top in zip(g.groups()[2:], (255, 255, 64, 32))):
+                    raise ModError(f"line {ln}: want <font 0 to 2> <character 20 to ff> = <u> <v> <width> <drop>")
                 continue
             if sec == "ram":
                 f = s.split()
@@ -1308,6 +1330,8 @@ def mod_summary(m):
         kinds.append(f"{len(m['textures'])} texture" + ("s" if len(m["textures"]) != 1 else ""))
     if m["files"]:
         kinds.append(f"{len(m['files'])} file" + ("s" if len(m["files"]) != 1 else ""))
+    if m["texts"]:
+        kinds.append(f"{len(m['texts'])} text" + ("s" if len(m["texts"]) != 1 else ""))
     if m["ram"]:
         kinds.append(f"{m['ram']} RAM write" + ("s" if m["ram"] != 1 else ""))
     if m["gs"]:

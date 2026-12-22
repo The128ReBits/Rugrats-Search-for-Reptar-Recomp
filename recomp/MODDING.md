@@ -1,11 +1,12 @@
 # Modding Rugrats: Search for Reptar (native port)
 
-Mods change the running game. This version (mod API 3) supports:
+Mods change the running game. This version (mod API 4) supports:
 
 - **RAM patches** and **GameShark codes** (API 1)
 - **game file replacement**: any file the game loads from the disc, as a whole new file or as a **BPS patch**
   (API 2)
 - **texture packs**: hi-res (or just different) pictures for the game's textures (API 3)
+- **menu and message texts**, for example a translation (API 4)
 
 Build-time code mods are planned for a later API version.
 
@@ -79,7 +80,7 @@ folder = textures
 ```
 
 - `api` is the mod API version the mod needs: `1` for RAM and GameShark only, `2` when it has `[files]` or
-  `[patch]`, `3` when it has `[textures]`. A build with a lower version refuses the mod and says why.
+  `[patch]`, `3` when it has `[textures]`, `4` when it has `[text]` or `[glyphs]`. A build with a lower version refuses the mod and says why.
 - Unknown sections (for example from a newer API) make this build refuse the mod.
 - **Anything that can't be used refuses the whole mod**: a bad line, a missing file, a disc path that doesn't
   exist, a patch made for a different file. A mod is never half-applied. The error shows in the launcher, in F1
@@ -198,6 +199,40 @@ Limits: the textures in use share an atlas of up to 8 slices of 4096 x 4096 pixe
 A picture is loaded the first time it is drawn, which can make that frame a little late. Textures the game draws
 into itself (render-to-texture) are never replaced.
 
+### [text]: menu and message texts
+
+```ini
+[text]
+; <number> = <text>
+0 = Pausa
+12 = Cargar juego
+203 = Hoyo %d
+```
+
+Replaces the texts the game keeps in its program: menus, memory card messages, level and character names (0 to 231)
+and the tips shown while playing (236 to 271). The number is the text's place in the game's own table.
+`modkit.py texts` prints them all, ready to edit.
+
+- Save `mod.ini` as UTF-8. The game's fonts have the Western European letters (Latin-1): `é ñ ü ß ¿ ¡` work.
+- Up to 159 characters. `\n` is a new line, `\\` a backslash; put the text in `"..."` to keep spaces at its ends.
+- `%d` and `%s` are filled in by the game: keep them, in the same order as in the original.
+- Texts change at once when the mod is switched in F1. Texts in pictures and in files on the disc need `[files]`,
+  `[patch]` or `[textures]`.
+- A text that is longer than the English one is moved left where it would leave the screen, and texts with a button
+  icon in them (a row of spaces) keep the row where the icon is.
+
+### [glyphs]: letters of the game's fonts
+
+```ini
+[glyphs]
+; <font> <character, hex> = <u> <v> <width> <drop>
+0 e9 = 119 169 11 0
+```
+
+For a mod that brings its own font picture (`DATA/FONTS/PHOUSE.FNT`), says where a letter is in it. Fonts: 0 small
+(16 lines high), 1 big (24), 2 tiny capitals (12). The character is its Latin-1 code, `20` to `ff`; `drop` moves the
+letter down. An accented letter without a glyph is drawn as the plain letter. `modkit.py language` writes this section.
+
 ## The modder's kit: `recomp/tools/modkit.py`
 
 It works on **your** disc image: the one in the installed game's `rugrats.ini`, or `--disc <your .bin>`.
@@ -210,6 +245,8 @@ python -I recomp\tools\modkit.py png2tim STRIP.TIM strip.png new.tim   :: edited
 python -I recomp\tools\modkit.py diff DATA/MENU/TIMS/STRIP.TIM new.tim strip.bps   :: BPS from the disc file
 python -I recomp\tools\modkit.py bps original edited out.bps     :: BPS between any two files
 python -I recomp\tools\modkit.py apply patch.bps original out    :: apply a BPS (to check one)
+python -I recomp\tools\modkit.py texts                           :: menu and message texts, as a [text] section
+python -I recomp\tools\modkit.py language <other .bin> my_lang   :: language mod out of your European disc
 python -I recomp\tools\modkit.py pack my_mod my_mod.zip          :: check a mod folder and zip it
 ```
 
@@ -217,6 +254,12 @@ TIM pictures: 4- and 8-bit TIMs become palette PNGs. Keep them in palette (index
 colours when you edit them; changing a palette colour changes the TIM's first palette. 16-bit TIMs become RGBA
 PNGs. A pixel that is fully transparent in the PNG becomes the PlayStation's see-through colour (0). The picture
 must keep its size. An unedited PNG turns back into exactly the same TIM.
+
+### Playing in another language
+
+`modkit.py language` makes a mod out of a French, German, Italian, Dutch or Spanish disc that you own: its voices,
+movies, hints, fonts and menu texts, for the USA game. Put the folder in `mods` and switch it on. It holds files of
+your disc, so it is for you only: never share it.
 
 ### Sharing edits of game files
 
