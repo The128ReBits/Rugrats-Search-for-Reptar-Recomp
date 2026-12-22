@@ -74,6 +74,7 @@ def manifest():
         "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
         "format": 1,
         "name": "Rugrats: Search for Reptar",
+        "handles_discord_presence": True,
         # no "repo": optional, and the owner's handle stays out of published files (release_private_patterns.txt)
         "inputs": [{
             "id": "game",
