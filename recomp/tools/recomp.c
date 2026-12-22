@@ -28,6 +28,7 @@ static const Hook HOOKS[] = {
     { 0x8001ceb4u, "frame pacing: wait until >= a1 vblanks since a0, clamp to a2" },
     { 0x8008b398u, "movie player cleanup (debug log)" },
     { 0x8009fd08u, "ReadGeomScreen (widescreen: squeeze portal corners before the CPU projection in 80033278)" },
+    { 0x8002e67cu, "draw a text object ([text] mods: keep longer texts on the screen and off the button icons)" },
     { 0x80031834u, "object visibility test (native; widescreen: squeeze the CPU-projected centre/radius)" },
     { 0x8001eb4cu, "object camera matrix, returns its camera z (object draws: widescreen near-cull relaxed for the side bands)" },
     { 0x80032cf4u, "room geometry chunk visibility test (bbox corners through the GTE vs rect): RUGRATS_CHUNKLOG debug log" },
@@ -129,6 +130,13 @@ static const Hook STEP_HOOKS[] = {
     { 0x80058b34u, "power meter (80058a78) falling step -6 per game frame" },
     { 0x80058b64u, "power meter rising step +6 per game frame" },
     { 0x80058ba8u, "power meter second phase step +6 per game frame" },
+    { 0x8002e1b8u, "text size: first glyph of font 1" },
+    { 0x8002e1c0u, "text size: first glyph of font 2" },
+    { 0x8002e1dcu, "text size: glyph table (low half)" },
+    { 0x8002e208u, "text size: glyphs per font (sltiu)" },
+    { 0x8002e73cu, "text draw: first glyph of font 1" },
+    { 0x8002e750u, "text draw: first glyph of font 2" },
+    { 0x8002e818u, "text draw: glyph table (low half)" },
 };
 static const Hook LOAD_HOOKS[] = {
     { 0x8005c7ecu, "player movement 8005be24: ticks for the turn step (high fps: turn target spun instead of snapping)" },
@@ -577,7 +585,10 @@ static void emit_ins(const Ins *x, Buf *out, const char *ind) {
         else SETR(rt, "%s + 0x%xu", R(rs), sim);
         break;
     case I_SLTI: SETR(rt, "(int32_t)%s < %d", R(rs), x->simm); break;
-    case I_SLTIU: SETR(rt, "%s < 0x%xu", R(rs), sim); break;
+    case I_SLTIU:
+        if (hook_of(STEP_HOOKS, NHOOK(STEP_HOOKS), x->addr)) SETR(rt, "%s < (uint32_t)rt_step_%08x(%d)", R(rs), x->addr, x->simm);
+        else SETR(rt, "%s < 0x%xu", R(rs), sim);
+        break;
     case I_ANDI: SETR(rt, "%s & 0x%xu", R(rs), x->imm); break;
     case I_ORI: SETR(rt, "%s | 0x%xu", R(rs), x->imm); break;
     case I_XORI: SETR(rt, "%s ^ 0x%xu", R(rs), x->imm); break;

@@ -7,6 +7,8 @@
   python -I recomp/tools/modkit.py apply <patch.bps> <original> <out>    apply a BPS patch (to check one)
   python -I recomp/tools/modkit.py tim2png <file.tim> <out.png>          picture out of a TIM (first palette)
   python -I recomp/tools/modkit.py png2tim <orig.tim> <edited.png> <out.tim>   edited picture back into the TIM
+  python -I recomp/tools/modkit.py texts                                 menu and message texts, as a [text] section
+  python -I recomp/tools/modkit.py language <other disc .bin> <mod folder>   language mod out of YOUR European disc
   python -I recomp/tools/modkit.py pack <mod folder> <out.zip>           check a mod and zip it for sharing
 
 The disc image is the one in the installed game's rugrats.ini (or --disc <.bin>). Format of mods: recomp/MODDING.md.
@@ -23,9 +25,10 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
+import regions  # noqa: E402
 from psxdisc import SECTOR, Disc  # noqa: E402
 
-FILE_TAB, FILE_TAB_N = 0x800B2C40, 714
+FILE_TAB, FILE_TAB_N = 0x800B2C40, 714   # addresses here are the USA game's: Region.move finds them on the others
 
 
 def find_disc(arg):
@@ -43,14 +46,22 @@ def norm(p):
     return "/" + p.replace("\\", "/").strip("/").split(";")[0].upper()
 
 
+def region_of(disc):
+    r = regions.by_boot(disc.boot_exe_name())
+    if not r:
+        sys.exit(f"this is not a disc of the game. Supported: {regions.supported()}")
+    return r
+
+
 class Game:
     def __init__(self, path):
         self.disc = Disc(path)
         self.stream = {}
         exe = self.disc.read_file(self.disc.boot_exe_name())
+        self.region = region_of(self.disc)
         taddr = struct.unpack_from("<I", exe, 24)[0]
-        o = 0x800 + FILE_TAB - taddr
-        self.tab = [struct.unpack_from("<II", exe, o + 8 * i) for i in range(FILE_TAB_N)]
+        o = 0x800 + self.region.move(FILE_TAB) - taddr
+        self.tab = [struct.unpack_from("<II", exe, o + 8 * i) for i in range(FILE_TAB_N + self.region.pal)]
 
     def is_stream(self, name):
         """Same rule as mods.c: real-time / form-2 sectors among the first 8 = movie or XA audio."""
@@ -61,7 +72,7 @@ class Game:
         return self.stream[name]
 
     def ids(self, name):
-        lba = self.disc.files[name][0]
+        lba = self.disc.files[name][0] - self.region.lba
         return [i for i, (s, _) in enumerate(self.tab) if s == lba]
 
     def get(self, name):
@@ -330,12 +341,192 @@ def png2tim(tim, png):
     raise ValueError("24-bit TIMs are not supported")
 
 
+# ---- texts and languages ----------------------------------------------------------------------------------------
+TEXT_N, TEXT_TAB, TEXT_LEN = 232, 0x800BB4EC, 159   # as in mods.c
+TIPS, TIPS_N = 236, 36     # the tips shown while playing: number of the first one
+LANGUAGES = {   # boot file of the disc -> (mod id, name)
+    "/SLES_016.69": ("french", "Français", "à"),
+    "/SLES_016.70": ("german", "Deutsch", "Ö"),
+    "/SLES_016.71": ("italian", "Italiano", "à"),
+    "/SLES_016.72": ("dutch", "Nederlands", ""),
+    "/SLES_020.49": ("spanish", "Español", "á"),
+}
+# texts the European discs have wrong, or use for something else than the USA game
+TEXT_FIXES = {
+    "italian": {219: "Medio"},
+    "spanish": {13: "Guardar juego", 219: "Normal"},
+}
+# the glyph table: 3 fonts of characters 0x20..0x7A, 4 bytes each
+GLYPH_TAB, GLYPHS = 0x800B78C8, 91
+SMALL_DIGITS = bytes.fromhex("54980d00 60990600 67980b00")   # "0", "1", "2" of the first font
+BIG_CAPITALS = bytes.fromhex("0000120012001200240113003701110048001200")       # "A" to "E" of the second
+LANGUAGE_DIRS = ("/DATA/HINTS/", "/DATA/FONTS/", "/DATA/CINEMAT/", "/DATA/SOUND/XA/", "/DATA/OPEN/", "/DATA/MENU/")
+
+
+def exe_words(disc):
+    """The boot EXE as (load address, bytes, 32-bit words)."""
+    exe = disc.read_file(disc.boot_exe_name())
+    body = exe[2048:]
+    n = len(body) // 4
+    return struct.unpack_from("<I", exe, 24)[0], body, struct.unpack_from(f"<{n}I", body)
+
+
+def exe_text(base, body, ptr):
+    """The Latin-1 text at ptr, or None when there is none."""
+    o = ptr - base
+    end = body.find(b"\0", o, o + 200) if 0 <= o < len(body) else -1
+    if end < 0 or any(c < 32 and c != 10 for c in body[o:end]):
+        return None
+    return body[o:end].decode("latin-1")
+
+
+def text_index(region, n):
+    """Place of text n in a game's table, None = not there: text_id() of runtime/region.h."""
+    if region.glyphs == GLYPHS or n < 82:
+        return n
+    return n + 1 if n < 231 else None if n < TIPS else n + 2
+
+
+def game_texts(disc):
+    """{number: text}: the menus' and messages', then the tips. The numbers are the USA game's on every disc."""
+    base, body, words = exe_words(disc)
+    region = region_of(disc)
+    i = (region.move(TEXT_TAB) - base) // 4
+    at = {n: text_index(region, n) for n in (*range(TEXT_N), *range(TIPS, TIPS + TIPS_N))}
+    return {n: exe_text(base, body, words[i + k]) for n, k in at.items() if k is not None}
+
+
+def european_texts(disc):
+    """(menu texts, tips) of a European disc. The menu texts are its longest run of pointers to texts, whose entry 0 is
+    empty and not used. The tips are the end of that run, or the run after it."""
+    base, body, words = exe_words(disc)
+    runs, run = [], []
+    for p in words + (0,):
+        t = exe_text(base, body, p) if p else None
+        if t is not None:
+            run.append(t)
+        elif run:
+            runs.append(run)
+            run = []
+    k = max(range(len(runs)), key=lambda i: len(runs[i]))
+    menus, tips = runs[k], runs[k][-TIPS_N:]
+    if len(menus) < TEXT_N + TIPS_N:
+        tips = runs[k + 1] if k + 1 < len(runs) else []
+    if len(menus) < TEXT_N or len(tips) != TIPS_N:
+        raise ValueError("no text table found on this disc")
+    return menus[1:], tips
+
+
+def text_specs(s):
+    return re.findall(r"%(.?)", s)
+
+
+def match_texts(usa, other, fixes):
+    """{USA number: translated text}. The European tables have one text more, at 82, and no "Try Again" (231)."""
+    out = {}
+    menus, tips = other
+    for i, u in usa.items():
+        if i == TEXT_N - 1:
+            continue
+        t = fixes.get(i) or (tips[i - TIPS] if i >= TIPS else menus[i if i < 82 else i + 1])
+        t = t.replace("s%", "%s").replace("/n", "")            # typos of the Spanish disc
+        if u.startswith("%s - ") and not t.startswith("%s"):   # the German game leaves the level's name out
+            t = "%s - " + t
+        if t and t != u and len(t) <= TEXT_LEN and text_specs(t) == text_specs(u):
+            out[i] = t
+    return out
+
+
+def usa_glyphs(disc):
+    """[font][char - 0x20] = (u, v, width, drop) from the USA EXE."""
+    base, body, _ = exe_words(disc)
+    o = GLYPH_TAB - base
+    return [[tuple(body[o + (f * GLYPHS + c) * 4:][:4]) for c in range(GLYPHS)] for f in range(3)]
+
+
+def european_glyphs(disc, first):
+    """{(font, char): (u, v, width, drop)} of a European disc. Its fonts go on after "z" with the accented letters,
+    in Latin-1 order from `first`, then (Spanish) the two opening marks. The small digits and the big capitals are
+    where the USA game has them, which finds the table and the number of glyphs per font."""
+    _, body, _ = exe_words(disc)
+    digits, capitals = body.find(SMALL_DIGITS), body.find(BIG_CAPITALS)
+    if digits < 0 or capitals < digits:
+        raise ValueError("no glyph table found on this disc")
+    start = digits - 16 * 4
+    per_font = (capitals - start) // 4 - 33
+    chars = {c: chr(0x20 + c) for c in range(GLYPHS)}
+    if first:
+        chars.update({GLYPHS + c - ord(first): chr(c) for c in range(ord(first), 0xFD)})
+        if first == "á":
+            chars.update({117: "¿", 118: "¡"})
+        elif chars[100] == "é":
+            chars[92] = "É"                     # French
+    out = {}
+    for f in range(3):
+        for i, c in chars.items():
+            if i < per_font and (i < GLYPHS or f < 2 or c.isupper()):   # the last font has only capitals
+                g = tuple(body[start + (f * per_font + i) * 4:][:4])
+                if f == 1 and first and c in "#%*+/":
+                    g = (0, 0, 0, 0)            # still in the table, but the accented letters took their place
+                if any(g) or f == 1 and c in "#%":
+                    out[f, c] = g
+    return out
+
+
+def text_line(i, t):
+    t = t.replace("\\", "\\\\").replace("\n", "\\n")
+    return f'{i} = "{t}"' if t != t.strip() else f"{i} = {t}"
+
+
+def make_language(usa, disc, folder):
+    """Write a language mod: the files that differ on the other disc, and its menu texts."""
+    boot = disc.boot_exe_name()
+    if boot not in LANGUAGES:
+        sys.exit(f"{boot[1:]} is not a French, German, Italian, Dutch or Spanish Rugrats disc")
+    if not usa.region.usa:
+        sys.exit(f"language mods are for the USA game, and yours is from the {usa.region.name} disc. To play in another "
+                 "language, build the game from that disc.")
+    ident, name, first = LANGUAGES[boot]
+    other = Game.__new__(Game)
+    other.disc, other.stream = disc, {}
+    os.makedirs(os.path.join(folder, "files"), exist_ok=True)
+    lines, skipped = [], []
+    for n in sorted(usa.disc.files):
+        if not usa.disc.files[n][1] or not n.startswith(LANGUAGE_DIRS) and not n.endswith("SPEECHTB.DAT"):
+            continue
+        if not disc.files.get(n, (0, 0))[1] or usa.is_stream(n) != other.is_stream(n):
+            skipped.append(n)
+            continue
+        data = other.data(n)
+        if usa.is_stream(n):   # the sector headers hold the place on the disc: compare what follows
+            if usa.disc.files[n][1] == disc.files[n][1]:
+                a = usa.data(n)
+                if all(a[k + 16:k + SECTOR] == data[k + 16:k + SECTOR] for k in range(0, len(a), SECTOR)):
+                    continue
+        elif data == usa.data(n):
+            continue
+        out = "files/" + n[1:].replace("/", "_").lower()
+        with open(os.path.join(folder, out), "wb") as f:
+            f.write(data)
+        lines.append(f"{n[1:]} = {out}")
+    old = usa_glyphs(usa.disc)
+    glyphs = [f"{f} {ord(c):02x} = {' '.join(map(str, g))}" for (f, c), g in european_glyphs(disc, first).items()
+              if ord(c) - 0x20 >= GLYPHS or old[f][ord(c) - 0x20] != g]
+    texts = match_texts(game_texts(usa.disc), european_texts(disc), TEXT_FIXES.get(ident, {}))
+    with open(os.path.join(folder, "mod.ini"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"[mod]\nname={name}\nversion=1.0\ndescription=Made from your own disc. For you only: do not share it.\n"
+                "api=4\n\n[text]\n" + "\n".join(text_line(i, t) for i, t in texts.items())
+                + "\n\n[glyphs]\n" + "\n".join(glyphs) + "\n\n[files]\n" + "\n".join(lines) + "\n")
+    print(f"wrote {folder}: {name}, {len(texts)} texts, {len(lines)} files; {len(skipped)} files stay English"
+          + "".join("\n  " + n[1:] for n in skipped))
+
+
 # ---- commands ---------------------------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], usage=__doc__)
     ap.add_argument("cmd")
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--disc", help="your Rugrats (USA) .bin")
+    ap.add_argument("--disc", help="your Rugrats .bin")
     a = ap.parse_args()
     c, x = a.cmd, a.args
 
@@ -395,6 +586,14 @@ def main():
             wr(x[2], png2tim(rd(x[0]), rd(x[1])))
         except ValueError as e:
             sys.exit(str(e))
+    elif c == "texts":
+        sys.stdout.reconfigure(encoding="utf-8")
+        print("[text]")
+        for i, t in game_texts(Disc(find_disc(a.disc))).items():
+            print(text_line(i, t or ""))
+    elif c == "language":
+        need(2)
+        make_language(Game(find_disc(a.disc)), Disc(x[0]), x[1])
     elif c == "pack":
         need(2)
         import launcher

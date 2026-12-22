@@ -31,7 +31,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "tools"))
-from psxdisc import EXPECTED_SHA1  # noqa: E402
+import regions  # noqa: E402
 # The TempleOS Edition is a download of its own (make_bundle.py --templeos writes this file into it). Without the file,
 # in the normal download and in a source checkout, the launcher shows nothing of it.
 TOS_EDITION = os.path.isfile(os.path.join(HERE, "templeos", "edition.txt"))
@@ -40,7 +40,7 @@ if TOS_EDITION:
     import tos_play  # noqa: E402
 
 APP = "Rugrats: Search for Reptar"
-DISC_BYTES = 608424768
+DISC_BYTES = max(r.size for r in regions.REGIONS)
 TOOLCHAIN_URL = "https://github.com/mstorsjo/llvm-mingw/releases"
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
 
@@ -196,7 +196,7 @@ def ra_state(ini):
 
 
 INI_TEMPLATE = """[game]
-; Your Rugrats: Search for Reptar (USA) disc image. Only read, never written.
+; Your Rugrats: Search for Reptar disc image. Only read, never written.
 disc=
 
 [video]
@@ -251,10 +251,12 @@ SETTINGS = [
     ("Display", "Window size", "video", "scale", 3, [1, 2, 3, 4, 5, 6], lambda v: f"{v}x  ({240 * v} lines)",
      "Window size in windowed mode (multiple of the PS1's 320x240)."),
     ("Display", "Fullscreen", "video", "fullscreen", 0, BOOL, OFF_ON, "Borderless fullscreen. In game: F11 or Alt+Enter."),
-    ("Display", "Widescreen", "video", "widescreen", 1, BOOL, OFF_ON, "16:9 view of the 3D world. Stretch 2D picks how menus, HUD and text are shown."),
+    ("Display", "Widescreen", "video", "widescreen", 1, [0, 1, 3, 2], ["Off", "16:9", "21:9", "Fill screen"],
+     "A wider view of the 3D world, not a stretched one. Fill screen matches the screen's shape, up to 21:9. "
+     "Stretch 2D picks how menus, HUD and text are shown (Off looks best at 21:9)."),
     ("Display", "Stretch 2D", "video", "stretch2d", 1, BOOL, OFF_ON,
-     "On: menus, HUD and text fill the 16:9 screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer)."),
-    ("Display", "Frame rate", "video", "fps", 60, [60, 75, 100, 120, 144, 150, 240], lambda v: f"{v} fps",
+     "On: menus, HUD and text fill the wide screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer)."),
+    ("Display", "Frame rate", "video", "fps", 60, [60, 75, 100, 120, 144, 150, 165, 240], lambda v: f"{v} fps",
      "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion."),
     ("Display", "VSync", "video", "vsync", 1, BOOL, OFF_ON,
      "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync."),
@@ -271,6 +273,8 @@ SETTINGS = [
      "Far and slanted floors and walls stop shimmering: squeezed textures are averaged. Close-up texels stay sharp. GPU renderer."),
     ("Video", "MSAA", "video", "msaa", 1, [1, 2, 4, 8], ["Off", "2x", "4x", "8x"],
      "Smooth polygon edges by multisampling (GPU renderer). Uses a lot of video memory at high internal resolution (4x at 9x: ~2 GB)."),
+    ("Video", "Ambient occlusion", "video", "ao", 0, [0, 1, 2], ["Off", "Soft", "Strong"],
+     "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes."),
     ("Video", "Dithering", "video", "dither", 1, [1, 0, 2], ["Original", "Off", "Off + full colour"],
      "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer)."),
     ("Video", "Sub-pixel 3D", "video", "subpixel", 1, [0, 1, 2], ["Off", "Near only", "On"],
@@ -309,6 +313,8 @@ SETTINGS = [
      "How fast left/right turns the aim in the golf holes, same at any frame rate. Uncorrected: faster at higher fps."),
     ("Game/Input", "Skip intro", "game", "skip_intro", 0, BOOL, OFF_ON,
      "Boot straight to the title: skips the legal screen and logo movies."),
+    ("Game/Input", "Skip scenes with", "game", "skip_scenes", 1, BOOL, ["Triangle", "Triangle, X, Start"],
+     "The buttons that end a story scene. The original only takes Triangle."),
     ("Game/Input", "Discord status", "discord", "enabled", 1, BOOL, OFF_ON,
      "Shows the game and the current level in your Discord profile (Discord desktop app must be running)."),
     ("Game/Input", "Save slot", "game", "slot", 1, [1, 2, 3, 4], None, "Slot for quick save / quick load. In game: F6 next slot."),
@@ -542,14 +548,14 @@ def unpack_chd(chd, dest, ccp, log=print, progress=None):
         reason = (err[7:] if err.startswith("error: ") else err or f"exit code {rc}").replace("this CHD is", "it is")
         if rc == 3:
             raise InstallError(f"This CHD can't be used: {reason}.\n\nThe supported disc is one data track: make the "
-                               "CHD from the Redump .cue of Rugrats: Search for Reptar (USA), or pick the .bin / .cue.")
+                               "CHD from the Redump .cue of Rugrats: Search for Reptar, or pick the .bin / .cue.")
         raise InstallError(f"Couldn't unpack the CHD: {reason}.")
     log("Checking the unpacked disc image (SHA1)...")
     try:
         verify_disc(part, (lambda f: progress(0.5 + 0.5 * f)) if progress else None)
     except InstallError as e:
         os.remove(part)
-        raise InstallError("Your CHD unpacks to a disc image that is not the supported one (the unpacked copy was "
+        raise InstallError("Your CHD unpacks to a disc image that is not a supported one (the unpacked copy was "
                            "removed; your .chd is untouched).\n\n" + str(e))
     os.replace(part, target)
     return target
@@ -573,7 +579,7 @@ def resolve_disc(path):
 
 
 def verify_disc(path, progress=None):
-    """Raises InstallError unless the file is the supported disc image."""
+    """The region (regions.py) of the disc image; raises InstallError unless it is one of the supported ones."""
     size = os.path.getsize(path)
     h = hashlib.sha1()
     done = 0
@@ -590,17 +596,27 @@ def verify_disc(path, progress=None):
     except OSError as e:
         raise InstallError(f"Can't read the disc image: {e}")
     got = h.hexdigest()
-    if got != EXPECTED_SHA1:
-        hint = ""
-        if size != DISC_BYTES:
-            hint = f"\nIts size is {size:,} bytes; the supported image is {DISC_BYTES:,} bytes."
+    region = regions.by_sha1(got)
+    if not region:
+        same = next((r for r in regions.REGIONS if r.size == size), None)
+        hint = f"\nIt has the size of the {same.name} disc, so it may be a bad or changed copy of it." if same else ""
         raise InstallError(
-            "This is not the supported disc image.\n\n"
-            "Needed: Rugrats: Search for Reptar (USA), SLUS-00650, as a single-track .bin (2352-byte sectors), "
-            "or a CHD made from it.\n"
-            f"SHA1 wanted: {EXPECTED_SHA1}\nSHA1 of your file: {got}{hint}\n\n"
-            "Other regions, other revisions, and converted images (PBP, ISO, ECM) won't work.")
-    return got
+            "This is not a supported disc image.\n\n"
+            "Needed: Rugrats: Search for Reptar as a single-track .bin (2352-byte sectors), or a CHD made from it, "
+            f"of one of these discs:\n{regions.supported()}\n\n"
+            f"SHA1 of your file: {got}{hint}\n\n"
+            "Other revisions and converted images (PBP, ISO, ECM) won't work.")
+    return region
+
+
+def built_for(exe):
+    """The region (regions.py) an installed game was built from: its boot program's name is in it (cdrom.c)."""
+    try:
+        with open(exe, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    return next((r for r in regions.REGIONS if r.boot.encode() + b"\0" in data), None)
 
 
 def find_cc(hint=""):
@@ -729,7 +745,7 @@ RL_MARK = ".recomplauncher-build"   # build key of the finished build; removed b
 
 def build_key():
     """Changes whenever anything that goes into the build changes: every file of recomp/ (the recompiler, the
-    runtime, the example mods). The disc is fixed (one SHA1), so it needs no part in the key."""
+    runtime, the example mods). The disc is not in it: prepare() keeps its size next to the key."""
     h = hashlib.sha256()
     for d, dirs, names in os.walk(HERE):
         dirs[:] = sorted(x for x in dirs if x != "__pycache__")
@@ -764,8 +780,14 @@ def prepare(game, dest):
     if os.path.exists(kept + ".part"):
         os.remove(kept + ".part")
     key = build_key()
+    if game and os.path.isfile(game):   # another disc = another language: every region's image has its own size
+        try:
+            key += f" {os.path.getsize(resolve_disc(game))}"
+        except InstallError:
+            pass   # reported below
     try:
-        done = open(mark, encoding="ascii").read().strip() == key
+        was = open(mark, encoding="ascii").read().strip()
+        done = was == key or was.split(" ")[0] == key   # no disc given: the one it was built from stays
     except OSError:
         done = False
     if done and os.path.isfile(os.path.join(dest, "Rugrats.exe")) and os.path.isfile(kept):
@@ -773,7 +795,7 @@ def prepare(game, dest):
         return 0
     disc = game or kept
     if not os.path.isfile(disc):
-        return wrong("Your disc image is needed to build the game: pick your Rugrats: Search for Reptar (USA) "
+        return wrong("Your disc image is needed to build the game: pick your Rugrats: Search for Reptar "
                      ".bin, .cue or .chd.")
     say(0, "Checking your disc image")
     lines = [0]
@@ -798,8 +820,8 @@ def prepare(game, dest):
         if not game:
             print(e, flush=True)
             return 1
-        return wrong(str(e), "This isn't the supported disc image: Rugrats: Search for Reptar (USA), SLUS-00650, "
-                             "as its single-track .bin (or the .cue beside it) or a CHD made from it. Other versions, "
+        return wrong(str(e), "This isn't a supported disc image: Rugrats: Search for Reptar, any of its seven releases, "
+                             "as its single-track .bin (or the .cue beside it) or a CHD made from it. Changed copies, "
                              "PBP and ISO don't work.")
     if os.path.exists(mark):   # from here on a cut-short build must not look finished
         os.remove(mark)
@@ -1179,7 +1201,9 @@ def uninstall(d, purge=False, log=print):
 
 
 # ---- mods (spec: recomp/MODDING.md; the game's loader is runtime/mods.c and accepts exactly the same files) -------
-MOD_API = 3
+MOD_API = 4
+MOD_TEXTS = (*range(232), *range(236, 272))   # texts a mod can replace, and the longest (TEXT_* in mods.c)
+MOD_TEXT_LEN = 159
 TEX_NAME = re.compile(r"[0-9a-fA-F]{16}(-[0-9a-fA-F]{16})?\.png", re.I)
 MOD_INI_MAX = 256 * 1024
 MOD_FILES_MAX = 100000   # texture packs can hold many pictures
@@ -1213,7 +1237,7 @@ def parse_mod(folder):
     """Read mods/<id>/mod.ini. Returns a dict; 'error' is set when the game would refuse the mod."""
     mid = os.path.basename(os.path.normpath(folder))
     m = {"id": mid, "name": "", "version": "", "author": "", "description": "", "api": 0, "ram": 0, "gs": 0,
-         "writes": [], "files": [], "textures": [], "texdir": "", "tex_bad": 0, "error": "", "path": folder}
+         "writes": [], "files": [], "texts": {}, "textures": [], "texdir": "", "tex_bad": 0, "error": "", "path": folder}
     try:
         if not MOD_ID.fullmatch(mid):
             raise ModError("folder name may use only letters, digits, _ - .")
@@ -1236,7 +1260,7 @@ def parse_mod(folder):
                 if "]" not in s:
                     raise ModError(f"line {ln}: bad section")
                 sec = s[1:s.index("]")].strip().lower()
-                if sec not in ("mod", "ram", "gameshark", "files", "patch", "textures"):
+                if sec not in ("mod", "ram", "gameshark", "files", "patch", "textures", "text", "glyphs"):
                     raise ModError(f"section [{sec}] needs a newer build")
                 continue
             if sec == "mod":
@@ -1248,8 +1272,28 @@ def parse_mod(folder):
                     elif k in ("name", "version", "author", "description"):
                         m[k] = v
                 continue
+            if sec == "text":
+                k, eq, v = (x.strip() for x in s.partition("="))
+                if not eq or not k.isdigit() or int(k) not in MOD_TEXTS:
+                    raise ModError(f"line {ln}: want <number 0 to 231 or 236 to 271> = <text>")
+                if len(v) >= 2 and v[0] == v[-1] == '"':
+                    v = v[1:-1]
+                v = re.sub(r"\\([n\\])", lambda g: "\n" if g.group(1) == "n" else "\\", v)
+                if not v or len(v) > MOD_TEXT_LEN:
+                    raise ModError(f"line {ln}: a text has 1 to {MOD_TEXT_LEN} characters")
+                if any(ord(c) > 0xFF or (ord(c) < 32 and c != "\n") for c in v):
+                    raise ModError(f"line {ln}: a character the game's fonts can't show")
+                if int(k) in m["texts"]:
+                    raise ModError(f"line {ln}: text {int(k)} is given twice")
+                m["texts"][int(k)] = v
+                continue
             s = s.split(";", 1)[0].strip()
             if not s:
+                continue
+            if sec == "glyphs":
+                g = re.fullmatch(r"([0-2])\s+([2-9a-f][0-9a-f])\s*=\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", s, re.I)
+                if not g or any(int(n) > top for n, top in zip(g.groups()[2:], (255, 255, 64, 32))):
+                    raise ModError(f"line {ln}: want <font 0 to 2> <character 20 to ff> = <u> <v> <width> <drop>")
                 continue
             if sec == "ram":
                 f = s.split()
@@ -1405,6 +1449,8 @@ def mod_summary(m):
         kinds.append(f"{len(m['textures'])} texture" + ("s" if len(m["textures"]) != 1 else ""))
     if m["files"]:
         kinds.append(f"{len(m['files'])} file" + ("s" if len(m["files"]) != 1 else ""))
+    if m["texts"]:
+        kinds.append(f"{len(m['texts'])} text" + ("s" if len(m["texts"]) != 1 else ""))
     if m["ram"]:
         kinds.append(f"{m['ram']} RAM write" + ("s" if m["ram"] != 1 else ""))
     if m["gs"]:
@@ -1738,12 +1784,13 @@ def gui():
     cc_var = tk.StringVar(value=cfg_load().get("cc") or find_cc() or "")
     copy_var = tk.IntVar(value=0)
     ttk.Label(inst_tab, wraplength=640, justify="left", style="Muted.TLabel", text=(
-        "The game itself is not included. Pick your own disc image of Rugrats: Search for Reptar (USA, SLUS-00650). "
+        "The game itself is not included. Pick your own disc image of Rugrats: Search for Reptar: the American, "
+        "European, French, German, Italian, Dutch or Spanish one. The game is in the language of the disc. "
         "It is checked (SHA1), then the PC version is built from it. The disc image is only read, never changed.")
     ).grid(row=0, column=0, columnspan=3, sticky="w", **pad)
 
     def pick_disc():
-        p = filedialog.askopenfilename(title="Your Rugrats: Search for Reptar (USA) disc image",
+        p = filedialog.askopenfilename(title="Your Rugrats: Search for Reptar disc image",
                                        filetypes=[("PS1 disc image", "*.bin *.cue *.chd"), ("All files", "*.*")])
         if p:
             disc_var.set(os.path.normpath(p))
@@ -2305,7 +2352,11 @@ def gui():
                                    "Install / update: it is unpacked into the install folder.")
             root.config(cursor="watch")
             root.update()
-            verify_disc(p)
+            region, built = verify_disc(p), built_for(os.path.join(installed_dir(), "Rugrats.exe"))
+            if built and region is not built:
+                raise InstallError(f"This is the {region.name} disc, and the installed game was built from the "
+                                   f"{built.name} one.\n\nTo change the game's language, pick this disc in "
+                                   "Install / update.")
         except InstallError as e:
             messagebox.showerror(APP, str(e))
             return False

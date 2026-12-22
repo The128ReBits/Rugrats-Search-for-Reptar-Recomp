@@ -233,11 +233,12 @@ int gpu_layer = -1;
 uint32_t gte_world_n;
 int gpu_world_frame = 1;
 uint32_t gpu_frame_tok;   /* +1 per frame (layer 4 env): the side bars are painted once per frame (gpu.c sq_set) */
+enum { RAM = 0x1FFFFF };
 static const uint32_t layer_env[2][6] = {
-    { 0x0cdbf8, 0x0cdcd4, 0x0cdda4, 0x0cde74, 0x0cdf44, 0x0ce014 },
-    { 0x0cdc68, 0x0cdd30, 0x0cde00, 0x0cded0, 0x0cdfa0, 0x0ce070 } };
+    { 0x800CDBF8u & RAM, 0x800CDCD4u & RAM, 0x800CDDA4u & RAM, 0x800CDE74u & RAM, 0x800CDF44u & RAM, 0x800CE014u & RAM },
+    { 0x800CDC68u & RAM, 0x800CDD30u & RAM, 0x800CDE00u & RAM, 0x800CDED0u & RAM, 0x800CDFA0u & RAM, 0x800CE070u & RAM } };
 static void layer_note(uint32_t addr, int n) {
-    if (n < 2 || addr < 0x0cdbf8 || addr > 0x0ce070) return;
+    if (n < 2 || addr < layer_env[0][0] || addr > layer_env[1][5]) return;
     uint32_t w0;
     memcpy(&w0, ram + ((addr + 4) & 0x7FFFFC), 4);
     if ((w0 >> 24) != 0xE3) return;

@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = os.path.join(ROOT, "recomplauncher.json")
 sys.path.insert(0, os.path.dirname(HERE))
 import launcher  # noqa: E402
+import regions  # noqa: E402  (launcher.py put tools on the path)
 
 GAME = "{data}/game"
 # rows that make no sense on the launcher's page (quick-save slot is picked in game with F6)
@@ -79,12 +80,12 @@ def manifest():
         "inputs": [{
             "id": "game",
             "role": "game",
-            "label": "Your disc image of Rugrats: Search for Reptar (USA), SLUS-00650: the .bin (or its .cue), or a .chd.",
-            "help": "Only this release works (Redump, single-track .bin, or a CHD made from it). Other regions, PBP and ISO don't.",
+            "label": "Your disc image of Rugrats: Search for Reptar, any region: the .bin (or its .cue), or a .chd.",
+            "help": "The game is in the language of the disc. Redump, single-track .bin, or a CHD made from it; PBP and ISO don't work.",
             "formats": [{"type": "file", "extensions": ["bin", "cue", "chd"]}],
-            "check": {"ids": ["SLUS-00650"]},
-            # Redump disc 6228 (http://redump.org/disc/6228/), same SHA1 as psxdisc.EXPECTED_SHA1
-            "dumps": [{"name": "USA", "size": launcher.DISC_BYTES, "crc32": "f7bbe7de"}],
+            "check": {"ids": [r.serial for r in regions.REGIONS]},
+            # the Redump images (the USA one is http://redump.org/disc/6228/), as in regions.txt
+            "dumps": [{"name": r.name, "size": r.size, "crc32": r.crc32} for r in regions.REGIONS],
         }],
         "prepare": {
             "program": ["RecompLauncher.cmd"],
@@ -102,7 +103,7 @@ def manifest():
         # 2: launcher.py play(); 10 / 11: RT_EXIT_* in runtime/hw.h
         "exit_codes": {"2": "The game hasn't been built yet. Press Set Up Again on its page.",
                        "10": "The game doesn't know where your disc image is. Press Set Up Again on its page.",
-                       "11": "The game couldn't open its copy of your disc image. Press Set Up Again on its page "
+                       "11": "The game couldn't use its copy of your disc image. Press Set Up Again on its page "
                              "and pick your .bin again."},
         "system": {"windows": {"version": "10", "graphics": {"d3d11": "10_0"}}},
         # the game signs in to RetroAchievements itself (casual), through the library's RetroAchievements part (ra.c)

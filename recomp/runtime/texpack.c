@@ -16,10 +16,17 @@
    (cached per block; uploads / fills / copies bump a generation counter per 16x16-word cell, which invalidates the
    cache), the pack entry is found (exact palette first), and the vertex gets the record id + block rect. The pixel
    shader maps the texel position inside the block onto the record's rect in a texture atlas (Texture2DArray of
-   4096x4096 RGBA8 slices, shelf packed, never evicted) and samples it bilinear. Blocks inside the current drawing
-   area are never replaced (render-to-texture). CPU renderer: no replacements. PNGs are decoded the first time they
-   are drawn, with Windows' WIC (D3D11 builds) or SDL's own PNG reader (SDL_GPU builds; no image library in the
-   repo).
+   4096x4096 RGBA8 slices, shelf packed) and samples it. D3D11: the slices have mip levels and the shader takes the
+   level and the anisotropic taps from the texel gradient, so big pictures don't shimmer in the distance; SDL_GPU:
+   bilinear only. Blocks inside the current drawing area are never replaced (render-to-texture). CPU renderer: no
+   replacements.
+
+   Loading: the first draw of a picture queues it; a worker thread decodes the PNG (Windows' WIC in D3D11 builds,
+   SDL's own reader in SDL_GPU builds; no image library in the repo) and tex_frame uploads what is ready, so nothing
+   waits for a file: the original texture shows for the few frames until then. RUGRATS_TEXSYNC=1, and unpaced test
+   runs, load at once (same pictures every run).
+   A pack can be far bigger than the atlas: when the atlas is full, or more than half full at a level change,
+   tex_frame empties it between two frames and what is on screen is loaded again.
 
    Renderers: D3D11 (gpu_d3d11.c, the atlas code at the end of this file) and SDL_GPU (gpu_sdl.c, which owns the
    atlas texture and record buffer there). Both draw with the same record layout; the backend is texb_grow (atlas
@@ -72,7 +79,7 @@ static uint64_t hash_clut(int cx, int cy, int n) {
 }
 
 /* ---- pack index ---- */
-typedef struct { uint64_t hash, clut; int any, order, rec; char *path; } Entry;   /* rec: 0 not loaded, -1 failed */
+typedef struct { uint64_t hash, clut; int any, order, rec; char *path; } Entry;   /* rec: 0 not loaded, -1 failed, -2 loading */
 static Entry *ent;
 static int n_ent, cap_ent, order_n;
 static int dump_on;
@@ -170,13 +177,13 @@ int tex_count(void) { return n_ent; }
 
 /* atlas backend (D3D11: below; SDL_GPU: gpu_sdl.c) */
 int texb_grow(int n);
-int texb_put(int sl, int x, int y, int w, int h, const uint8_t *rgba);
+int texb_put(int lv, int sl, int x, int y, int w, int h, const uint8_t *rgba);
 
 #ifdef PLAT_D3D11
 /* ---- WIC (PNG read / write) ---- */
-static IWICImagingFactory *wic;
+static _Thread_local IWICImagingFactory *wic;   /* the workers read, the main thread writes dumps */
 static int wic_init(void) {
-    static int tried;
+    static _Thread_local int tried;
     if (wic || tried) return wic != NULL;
     tried = 1;
     HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -262,11 +269,18 @@ static int png_save(const char *path, const uint8_t *bgra, UINT w, UINT h) {
 #define ATLAS 4096
 #define SLICES_MAX 8
 #define REC_MAX 4096
+#ifdef PLAT_D3D11
+#define MIPS 3                       /* a 4x picture down to the original's size */
+#else
+#define MIPS 1
+#endif
+#define CELL (1 << (MIPS - 1))       /* pictures start on multiples of this and have a border this wide, so no mip
+                                        level mixes two of them and bilinear never reaches a neighbour */
 static int slices;
 static struct { int x, y, h; } shelf[SLICES_MAX];   /* open shelf per slice: cursor x, its top, its height */
 static float recs[REC_MAX * 2][4];                  /* per record: atlas rect (normalized), {slice, half texel} */
 static int n_rec = 1;                               /* 0 = no replacement */
-static int rec_dirty, atlas_full_logged;
+static int rec_dirty;
 
 /* SDL_GPU (gpu_sdl.c, before its draws): the records when they changed since the last call, else NULL */
 const float *tex_recs(size_t *size) {
@@ -296,14 +310,14 @@ int texb_grow(int n) {
     ID3D11DeviceContext *ctx = d3d_context();
     if (!dev || !ctx) return 0;
     D3D11_TEXTURE2D_DESC t = { 0 };
-    t.Width = t.Height = ATLAS; t.MipLevels = 1; t.ArraySize = (UINT)n;
+    t.Width = t.Height = ATLAS; t.MipLevels = MIPS; t.ArraySize = (UINT)n;
     t.Format = DXGI_FORMAT_R8G8B8A8_UNORM; t.SampleDesc.Count = 1;
     t.Usage = D3D11_USAGE_DEFAULT; t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     ID3D11Texture2D *nt = NULL;
     ID3D11ShaderResourceView *ns = NULL;
     if (FAILED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &nt))) return 0;
     if (FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)nt, NULL, &ns))) { ID3D11Texture2D_Release(nt); return 0; }
-    for (int s = 0; s < n - 1; s++)
+    for (int s = 0; s < (n - 1) * MIPS; s++)   /* subresource = slice * MIPS + level */
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)nt, (UINT)s, 0, 0, 0, (ID3D11Resource *)atlas, (UINT)s, NULL);
     if (atlas_srv) ID3D11ShaderResourceView_Release(atlas_srv);
     if (atlas) ID3D11Texture2D_Release(atlas);
@@ -326,9 +340,9 @@ int texb_grow(int n) {
     }
     return samp && rec_srv;
 }
-int texb_put(int sl, int x, int y, int w, int h, const uint8_t *rgba) {
+int texb_put(int lv, int sl, int x, int y, int w, int h, const uint8_t *rgba) {
     D3D11_BOX box = { (UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1 };
-    ID3D11DeviceContext_UpdateSubresource(d3d_context(), (ID3D11Resource *)atlas, (UINT)sl, &box, rgba, (UINT)w * 4, 0);
+    ID3D11DeviceContext_UpdateSubresource(d3d_context(), (ID3D11Resource *)atlas, (UINT)(sl * MIPS + lv), &box, rgba, (UINT)w * 4, 0);
     return 1;
 }
 
@@ -343,15 +357,15 @@ void tex_bind(void *context) {
 }
 #endif
 
+/* a free w x h cell (multiples of CELL) */
 static int atlas_alloc(int w, int h, int *sl, int *x, int *y) {
-    w += 2; h += 2;   /* 1 px border: bilinear never reaches a neighbour */
     for (int pass = 0; pass < 2; pass++) {
         for (int s = 0; s < slices; s++) {
-            if (shelf[s].x + w <= ATLAS && h <= shelf[s].h) { *sl = s; *x = shelf[s].x + 1; *y = shelf[s].y + 1; shelf[s].x += w; return 1; }
+            if (shelf[s].x + w <= ATLAS && h <= shelf[s].h) { *sl = s; *x = shelf[s].x; *y = shelf[s].y; shelf[s].x += w; return 1; }
             int ny = shelf[s].y + shelf[s].h;   /* new shelf below the open one */
             if (ny + h <= ATLAS && w <= ATLAS) {
                 shelf[s].y = ny; shelf[s].h = h; shelf[s].x = w;
-                *sl = s; *x = 1; *y = ny + 1;
+                *sl = s; *x = 0; *y = ny;
                 return 1;
             }
         }
@@ -360,39 +374,164 @@ static int atlas_alloc(int w, int h, int *sl, int *x, int *y) {
     return 0;
 }
 
-static void load_entry(Entry *e) {
-    if (e->rec) return;
-    e->rec = -1;
-    if (n_rec >= REC_MAX || !e->path) return;
+/* ---- loading ---- */
+typedef struct { uint8_t *px; int w, h, cw, ch; } Pic;   /* a cell with all its levels, one after the other */
+
+/* reads a picture into a cell: the border repeats the edge pixels. Any thread. */
+static Pic pic_read(const char *path) {
+    Pic p = { 0 };
     UINT w, h;
-    uint8_t *px = png_load(e->path, &w, &h);
-    if (!px) { rt_logf("textures: can't read %s (PNG up to 4096 x 4096)\n", e->path); return; }
+    uint8_t *px = png_load(path, &w, &h);
+    if (!px) { rt_logf("textures: can't read %s (PNG up to 4096 x 4096)\n", path); return p; }
+    const int cw = ((int)w + 3 * CELL - 1) / CELL * CELL, ch = ((int)h + 3 * CELL - 1) / CELL * CELL;
+    uint8_t *b = malloc((size_t)cw * ch * 4 * 2);
+    if (!b) { free(px); return p; }
+    for (int y = 0; y < ch; y++) {
+        int sy = y - CELL;
+        sy = sy < 0 ? 0 : sy >= (int)h ? (int)h - 1 : sy;
+        const uint8_t *s = px + (size_t)sy * w * 4;
+        uint8_t *d = b + (size_t)y * cw * 4;
+        for (int x = 0; x < CELL; x++) memcpy(d + x * 4, s, 4);
+        memcpy(d + CELL * 4, s, (size_t)w * 4);
+        for (int x = CELL + (int)w; x < cw; x++) memcpy(d + x * 4, s + (w - 1) * 4, 4);
+    }
+    free(px);
+    /* next levels: averages of 2 x 2; the colour comes from the opaque pixels only (no dark edges) */
+    const uint8_t *s = b;
+    for (int l = 1, lw = cw, lh = ch; l < MIPS; l++, lw /= 2, lh /= 2) {
+        uint8_t *d = (uint8_t *)s + (size_t)lw * lh * 4;
+        for (int y = 0; y < lh / 2; y++)
+            for (int x = 0; x < lw / 2; x++) {
+                const uint8_t *q[4];
+                q[0] = s + ((size_t)y * 2 * lw + (size_t)x * 2) * 4; q[1] = q[0] + 4; q[2] = q[0] + (size_t)lw * 4; q[3] = q[2] + 4;
+                const int a = q[0][3] + q[1][3] + q[2][3] + q[3][3];
+                uint8_t *o = d + ((size_t)y * (lw / 2) + x) * 4;
+                for (int c = 0; c < 3; c++) {
+                    int v = 0;
+                    for (int k = 0; k < 4; k++) v += q[k][c] * (a ? q[k][3] : 1);
+                    o[c] = (uint8_t)(a ? (v + a / 2) / a : (v + 2) / 4);
+                }
+                o[3] = (uint8_t)((a + 2) / 4);
+            }
+        s = d;
+    }
+    p.px = b; p.w = (int)w; p.h = (int)h; p.cw = cw; p.ch = ch;
+    return p;
+}
+
+static int want_empty;   /* 1 = empty the atlas at the next tex_frame */
+
+/* a read picture into the atlas (main thread); frees it */
+static void pic_place(Entry *e, Pic *p) {
+    e->rec = -1;
+    if (!p->px) return;
     int sl, x, y;
-    if (!atlas_alloc((int)w, (int)h, &sl, &x, &y)) {
-        if (!atlas_full_logged++) rt_logf("textures: atlas full (%d x %d x %d), further textures are left out\n", ATLAS, ATLAS, SLICES_MAX);
-        free(px);
+    if (n_rec >= REC_MAX || !atlas_alloc(p->cw, p->ch, &sl, &x, &y)) {
+        e->rec = 0;   /* the original this time, again after the atlas was emptied */
+        want_empty = 1;
+        free(p->px);
         return;
     }
-    /* border: repeat the edge pixels, so clamped bilinear samples stay inside this picture */
-    uint8_t *b = malloc((size_t)(w + 2) * (h + 2) * 4);
-    if (!b) { free(px); return; }
-    for (UINT r = 0; r < h + 2; r++) {
-        UINT sr = r == 0 ? 0 : r > h ? h - 1 : r - 1;
-        uint8_t *d = b + (size_t)r * (w + 2) * 4;
-        memcpy(d + 4, px + (size_t)sr * w * 4, (size_t)w * 4);
-        memcpy(d, d + 4, 4);
-        memcpy(d + (size_t)(w + 1) * 4, d + (size_t)w * 4, 4);
+    const uint8_t *px = p->px;
+    for (int l = 0; l < MIPS; l++) {
+        texb_put(l, sl, x >> l, y >> l, p->cw >> l, p->ch >> l, px);
+        px += (size_t)(p->cw >> l) * (p->ch >> l) * 4;
     }
-    texb_put(sl, x - 1, y - 1, (int)w + 2, (int)h + 2, b);
-    free(b);
-    free(px);
-    int r = n_rec++;
-    recs[r * 2][0] = (float)x / ATLAS; recs[r * 2][1] = (float)y / ATLAS;
-    recs[r * 2][2] = (float)w / ATLAS; recs[r * 2][3] = (float)h / ATLAS;
+    free(p->px);
+    const int r = n_rec++;
+    recs[r * 2][0] = (float)(x + CELL) / ATLAS; recs[r * 2][1] = (float)(y + CELL) / ATLAS;
+    recs[r * 2][2] = (float)p->w / ATLAS; recs[r * 2][3] = (float)p->h / ATLAS;
     recs[r * 2 + 1][0] = (float)sl; recs[r * 2 + 1][1] = 0.5f / ATLAS; recs[r * 2 + 1][2] = 0.5f / ATLAS; recs[r * 2 + 1][3] = 0;
     rec_dirty = 1;
     e->rec = r;
-    rt_logf("textures: loaded %s (%ux%u) -> atlas slice %d\n", strrchr(e->path, PLAT_SEPC) ? strrchr(e->path, PLAT_SEPC) + 1 : e->path, w, h, sl);
+    if (getenv("RUGRATS_TEXLOG")) {
+        const char *n = strrchr(e->path, PLAT_SEPC);
+        rt_logf("textures: loaded %s (%dx%d) -> atlas slice %d\n", n ? n + 1 : e->path, p->w, p->h, sl);
+    }
+}
+
+/* the queue between the main thread and the workers: slots todo -> (worker) busy -> done -> (tex_frame) free */
+#define JOBS 256
+enum { JOB_FREE, JOB_TODO, JOB_BUSY, JOB_DONE };
+static struct { int state; Entry *e; Pic pic; } job[JOBS];
+static int job_put, job_take;   /* next slot to fill / to read (in order) */
+static plat_mutex job_lock = PLAT_MUTEX_INIT;
+static plat_cond job_cond = PLAT_COND_INIT;
+
+static int load_worker(void *arg) {
+    (void)arg;
+    plat_lock(&job_lock);
+    for (;;) {
+        if (job[job_take].state != JOB_TODO) { plat_cond_wait(&job_cond, &job_lock); continue; }
+        const int j = job_take;
+        job_take = (job_take + 1) % JOBS;
+        job[j].state = JOB_BUSY;
+        plat_unlock(&job_lock);
+        Pic p = pic_read(job[j].e->path);
+        plat_lock(&job_lock);
+        job[j].pic = p;
+        job[j].state = JOB_DONE;
+    }
+    return 0;
+}
+
+static int load_now(void) {   /* 1 = no workers: load where it is drawn */
+    static int now = -1;
+    if (now < 0) {
+        const char *e = getenv("RUGRATS_TEXSYNC");
+        now = e ? atoi(e) != 0 : getenv("RUGRATS_TEST") && !getenv("RUGRATS_PACED");
+        int n = 0;
+        while (!now && n < 2 && plat_thread_start(load_worker, NULL, 1)) n++;
+        if (!n) now = 1;
+    }
+    return now;
+}
+
+static void load_entry(Entry *e) {
+    if (e->rec || want_empty) return;
+    if (!e->path) { e->rec = -1; return; }
+    if (load_now()) { Pic p = pic_read(e->path); pic_place(e, &p); return; }
+    plat_lock(&job_lock);
+    if (job[job_put].state == JOB_FREE) {   /* full: asked again the next time it is drawn */
+        job[job_put].state = JOB_TODO; job[job_put].e = e;
+        job_put = (job_put + 1) % JOBS;
+        e->rec = -2;
+        plat_cond_broadcast(&job_cond);
+    }
+    plat_unlock(&job_lock);
+}
+
+/* a level starts (hooks.c): the pictures of the last one are not needed any more */
+void tex_level(void) { if (slices > SLICES_MAX / 2) want_empty = 1; }
+
+/* once per shown frame, with no draws queued (gpu.c gpu_present_hr) */
+void tex_frame(void) {
+    static uint32_t frame, last_empty;
+    if (!n_ent) return;
+    frame++;
+    if (want_empty && (!last_empty || frame - last_empty > 600)) {   /* one scene too big for the atlas: not every frame */
+        rt_logf("textures: atlas emptied (%d textures in %d slices)\n", n_rec - 1, slices);
+        for (int i = 0; i < n_ent; i++) if (ent[i].rec > 0) ent[i].rec = 0;
+        memset(shelf, 0, sizeof shelf);
+        n_rec = 1;
+        want_empty = 0;
+        last_empty = frame;
+    }
+    if (load_now()) return;
+    size_t bytes = 0;
+    static int job_done;   /* next slot to place */
+    while (bytes < (8u << 20)) {   /* upload limit per frame */
+        plat_lock(&job_lock);
+        const int done = job[job_done].state == JOB_DONE;
+        Pic p = job[job_done].pic;
+        Entry *e = job[job_done].e;
+        if (done) job[job_done].state = JOB_FREE;
+        plat_unlock(&job_lock);
+        if (!done) break;
+        job_done = (job_done + 1) % JOBS;
+        bytes += (size_t)p.cw * p.ch * 4;
+        pic_place(e, &p);
+    }
 }
 
 /* ---- VRAM change tracking: a generation counter per 16x16-word cell, bumped by uploads, fills, copies ---- */

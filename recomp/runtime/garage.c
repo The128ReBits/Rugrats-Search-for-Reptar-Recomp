@@ -14,7 +14,6 @@
 #include <string.h>
 #include "hw.h"
 
-int cd_disc_read(uint32_t lba, uint8_t *out);
 extern const unsigned char game_exe[];
 
 #define GR_LBA   453000u      /* virtual sectors (icecream 440000.., hubrooms 442000.., crbath 446000.., db 0 452000..) */
@@ -29,7 +28,7 @@ static struct { uint8_t *d; uint32_t n, nsect; uint8_t sub[4]; int state, last; 
 
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static void exe_entry(uint32_t id, uint32_t *lba, uint32_t *size) {
-    const unsigned char *p = game_exe + 0x800 + (FILE_TAB - 0x80010000u) + id * 8;
+    const unsigned char *p = game_exe + 0x800 + (FILE_TAB - 0x80010000u) + FID(id) * 8;
     *lba = rd32(p); *size = rd32(p + 4);
 }
 static int build(int k) {
@@ -39,7 +38,7 @@ static int build(int k) {
     uint8_t *b = calloc(1, size + 96), sec[2352];
     if (!b) return 0;
     for (uint32_t s = 0; s * 2048 < size; s++) {
-        if (!cd_disc_read(lba + s, sec)) { free(b); return 0; }
+        if (!cd_table_read(lba + s, sec)) { free(b); return 0; }
         if (s == 0) memcpy(G[k].sub, sec + 16, 4);
         const uint32_t m = size - s * 2048 < 2048 ? size - s * 2048 : 2048;
         memcpy(b + s * 2048, sec + 24, m);
@@ -68,7 +67,7 @@ static void apply(int k) {
     int on = want();
     if (on && G[k].state == 0) G[k].state = build(k) ? 1 : -1;
     if (G[k].state < 0) on = 0;
-    const uint32_t id = LP_ID(gr_db[k]), a = FILE_TAB + id * 8u, l = mem_r32(a), n = mem_r32(a + 4);
+    const uint32_t id = LP_ID(gr_db[k]), a = FILE_TAB + FID(id) * 8u, l = mem_r32(a), n = mem_r32(a + 4);
     const uint32_t my = GR_LBA + (uint32_t)k * GR_NSECT;
     if (l < my || l >= my + GR_NSECT) { G[k].orig[0] = l; G[k].orig[1] = n; G[k].orig_ok = 1; }   /* the table's own (or a mod's) */
     if (!G[k].orig_ok) { exe_entry(id, &G[k].orig[0], &G[k].orig[1]); G[k].orig_ok = 1; }

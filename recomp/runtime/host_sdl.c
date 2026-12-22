@@ -417,7 +417,6 @@ static void ac_quit(void) { quit = 1; }
 #define MENU_NO_WINDOW
 #define MENU_NO_DISCORD
 #endif
-#define MENU_WS_FILL   /* Widescreen: Off / 16:9 / Fill screen */
 #define RA_LOGIN_PAGE  /* the RetroAchievements row leads to the login page (MP_RA) */
 #include "menu_items.h"
 #define MENU_N ((int)(sizeof menu_items / sizeof menu_items[0]))
@@ -1654,8 +1653,8 @@ static void query_hz(void) {
 }
 
 static void window_size(int *w, int *h) {
-    *w = opt.widescreen ? 320 * opt.scale * 4 / 3 : 320 * opt.scale;
     *h = 240 * opt.scale;
+    *w = window_width(*h);
     const char *e = test_frames ? getenv("RUGRATS_WINSIZE") : NULL;   /* test: WxH, other screen shapes (Fill screen) */
     int ew, eh;
     if (e && sscanf(e, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0) { *w = ew; *h = eh; }
@@ -1706,12 +1705,13 @@ static void on_key(const SDL_KeyboardEvent *k) {
         say(m);
         return;
     }
-    if (c == SDLK_F9) { opt.widescreen = !opt.widescreen; return; }
+    if (c == SDLK_F9) { widescreen_toggle(); return; }
     if (c == SDLK_F8) {   /* cycle frame rate; 60/75/100/150 give perfectly even motion */
-        static const int rates[] = { 60, 75, 100, 120, 144, 150, 240 };
+        static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
+        const int n = (int)(sizeof rates / sizeof *rates);
         int i = 0;
-        while (i < 7 && rates[i] != opt.fps) i++;
-        opt.fps = rates[(i + 1) % 7];
+        while (i < n && rates[i] != opt.fps) i++;
+        opt.fps = rates[(i + 1) % n];
         return;
     }
     if (c == SDLK_ESCAPE) {   /* no Yes/No prompt yet: a second Esc within 2 s quits */
@@ -1841,17 +1841,9 @@ static int want_vsync(void) {
     return abs(display_hz - PRESENT_FPS) <= 1;
 }
 
-/* the letterboxed picture rect in a cw x ch window; widescreen=2 (Fill screen) takes the window's own shape, kept
-   between 4:3 and 21:9 (wider shows what the game never staged at the edges), and sets the GTE squeeze to match */
-void gte_set_aspect(double a);
+/* the letterboxed picture rect in a cw x ch window */
 static SDL_FRect frame_dst(int cw, int ch) {
-    double ws = 16.0 / 9.0;
-    if (opt.widescreen == 2 && cw > 0 && ch > 0) {
-        ws = (double)cw / ch;
-        ws = ws < 4.0 / 3.0 ? 4.0 / 3.0 : ws > 21.0 / 9.0 ? 21.0 / 9.0 : ws;
-    }
-    gte_set_aspect(ws);
-    double aspect = opt.widescreen && !frame_43() ? ws : 4.0 / 3.0;
+    double aspect = frame_aspect(cw, ch);
     float w = (float)cw, h = (float)(cw / aspect);
     if (h > ch) { h = (float)ch; w = (float)(ch * aspect); }
     SDL_FRect dst = { (cw - w) / 2, (ch - h) / 2, w, h };
@@ -2111,7 +2103,18 @@ void host_present(void) {
     /* pace to opt.fps (NTSC 59.94 Hz scaled the same way) unless fast-forward (Tab held) or VSync paced it */
     const bool *ks = SDL_GetKeyboardState(NULL);
     if (sync) {
+        /* the present waited for the display, unless it didn't (minimized, or a driver that forces VSync off): then the
+           clock is the floor, at most 2 frames ahead (vsync_floor in host_win32.c) */
+        static uint64_t due;
+        const uint64_t per = pf * 1001 / ((uint64_t)PRESENT_FPS * 1000);
         last_frame = SDL_GetPerformanceCounter();
+        due += per - per / 32;
+        if (due < last_frame) due = last_frame;
+        while (due > last_frame + 2 * per) {
+            uint64_t left_ns = (due - 2 * per - last_frame) * 1000000000ull / pf;
+            if (left_ns > 2000000) SDL_DelayNS(left_ns - 1500000);
+            last_frame = SDL_GetPerformanceCounter();
+        }
     } else if (!(has_focus() && ks[SDL_SCANCODE_TAB])) {
         uint64_t target = last_frame + pf * 1001 / ((uint64_t)PRESENT_FPS * 1000), now;
         for (;;) {

@@ -174,6 +174,8 @@ void config_load(void) {
     if (opt.aa < 0 || opt.aa > 2) opt.aa = 1;
     opt.aniso = ini_int("video", "aniso", 16);   /* 1 off, 2 / 4 / 8 / 16 (default) */
     if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 16;
+    opt.ao = ini_int("video", "ao", 0);   /* 0 off (default), 1 soft, 2 strong */
+    if (opt.ao < 0 || opt.ao > 2) opt.ao = 0;
     opt.msaa = ini_int("video", "msaa", 1);   /* 1 off (default), 2 / 4 / 8 */
     if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1;
     opt.internal = ini_int("video", "internal", 2);
@@ -226,6 +228,7 @@ void config_load(void) {
     if (opt.golf_aim < 0) opt.golf_aim = 0;
     if (opt.golf_aim > 400) opt.golf_aim = 400;
     opt.skip_intro = ini_int("game", "skip_intro", 0) != 0;
+    opt.skip_scenes = ini_int("game", "skip_scenes", 1) != 0;
     opt.tex_dump = ini_int("textures", "dump", 0) != 0;
     opt.discord = ini_int("discord", "enabled", 1) != 0;
     opt.ra = ini_int("retroachievements", "enabled", 0) != 0;
@@ -332,6 +335,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_OBJSORT"))) opt.objsort = atoi(e) != 0;
     if ((e = getenv("RUGRATS_PERSP"))) opt.perspective = atoi(e) != 0;
     if ((e = getenv("RUGRATS_MSAA"))) { opt.msaa = atoi(e); if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1; }
+    if ((e = getenv("RUGRATS_AO"))) { opt.ao = atoi(e); if (opt.ao < 0 || opt.ao > 2) opt.ao = 0; }
     if ((e = getenv("RUGRATS_ANISO"))) { opt.aniso = atoi(e); if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 1; }
     if ((e = getenv("RUGRATS_AA"))) { opt.aa = atoi(e); if (opt.aa < 0 || opt.aa > 2) opt.aa = 1; }
     if ((e = getenv("RUGRATS_DITHER"))) { opt.dither = atoi(e); if (opt.dither < 0 || opt.dither > 2) opt.dither = 1; }
@@ -377,11 +381,32 @@ void config_env(void) {
 
 /* ---- frame ---------------------------------------------------------------- */
 void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off);
-int hooks_movie_active(void);
 
-/* Movie frames are MDEC pictures uploaded straight into VRAM, which the layer squeeze (gpu.c sq_*) can't reach; the
-   picture fills the display area, so showing it 4:3 (black bars) is exact. */
-int frame_43(void) { return opt.widescreen && !opt.stretch2d && hooks_movie_active(); }
+/* The shape of the picture in a cw x ch window; the GTE squeeze is set to match, so the 3D world is wider, never
+   stretched. Fill screen takes the window's own shape, kept between 4:3 and 21:9: wider still shows what the game
+   never staged at the edges. The game can ask for less (hooks_max_aspect). */
+void gte_set_aspect(double a);
+double hooks_max_aspect(void);
+double frame_aspect(int cw, int ch) {
+    const double narrow = 4.0 / 3.0, wide = 21.0 / 9.0, most = hooks_max_aspect();
+    double a = opt.widescreen == WS_OFF ? narrow : opt.widescreen == WS_21_9 ? wide : 16.0 / 9.0;
+    if (opt.widescreen == WS_FILL && cw > 0 && ch > 0) a = (double)cw / ch;
+    if (a > wide) a = wide;
+    if (a > most) a = most;
+    if (a < narrow) a = narrow;
+    gte_set_aspect(a);
+    return a;
+}
+
+/* width of a windowed picture ch lines high (Fill screen starts as 16:9; the window can then take any shape) */
+int window_width(int ch) { return opt.widescreen == WS_21_9 ? ch * 21 / 9 : opt.widescreen ? ch * 16 / 9 : ch * 4 / 3; }
+
+/* F9: widescreen off, and back to the shape it had */
+void widescreen_toggle(void) {
+    static int last = WS_16_9;
+    if (opt.widescreen) { last = opt.widescreen; opt.widescreen = WS_OFF; }
+    else opt.widescreen = last;
+}
 
 void host_frame_rgb32(uint32_t **fbp, size_t *cap, int *fb_w, int *fb_h) {
     int x, y, w, h, is24, off;
@@ -411,6 +436,7 @@ void host_frame_rgb32(uint32_t **fbp, size_t *cap, int *fb_w, int *fb_h) {
     if (!is24 && (s > 1 || gpu_hw_on())) { /* the GPU renderer's target also at 1x (native VRAM is not kept) */
         int hw = 1024 * s, hh = 512 * s;
         *fb_w = w * s; *fb_h = h * s;
+        if (gpu_read_rgb32(x * s, y * s, *fb_w, *fb_h, fb)) return;
         const uint16_t *hv = gpu_vram_hr();
         for (int yy = 0; yy < *fb_h; yy++) {
             uint32_t *d = fb + (size_t)yy * *fb_w;

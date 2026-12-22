@@ -177,8 +177,8 @@ int texb_grow(int n) {
     return 1;
 }
 /* texpack.c backend: an RGBA8 rect (pitch w * 4) into slice sl at x, y */
-int texb_put(int sl, int x, int y, int w, int h, const uint8_t *rgba) {
-    if (!atlas || w <= 0 || h <= 0) return 0;
+int texb_put(int lv, int sl, int x, int y, int w, int h, const uint8_t *rgba) {
+    if (lv || !atlas || w <= 0 || h <= 0) return 0;   /* one mip level here */
     SDL_GPUTransferBufferCreateInfo ti = { 0 };
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD; ti.size = (Uint32)w * (Uint32)h * 4u;
     SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &ti);
@@ -1158,6 +1158,11 @@ const uint16_t *hw_readback(void) {
     for (size_t i = 0, n = (size_t)WS * HS; i < n; i++) rb_buf[i] = to15(m + i * 4);
     SDL_UnmapGPUTransferBuffer(dev, down);
     return rb_buf;
+}
+
+int hw_read_rgb32(int x, int y, int w, int h, uint32_t *out) {   /* not here yet: the caller uses hw_readback */
+    (void)x; (void)y; (void)w; (void)h; (void)out;
+    return 0;
 }
 
 /* native rect x0..x1, y0..y1 as native 15-bit pixels (the top-left hi-res pixel of each S x S block), pitch 1024 */

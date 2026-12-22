@@ -127,7 +127,6 @@ static const struct { int32_t x, z; uint64_t see[2]; } er_node[ER_NNODE] = {
     { 41408, -4800, { 0x08000000c0000000ull, 0x0000000000008000ull } },
 };
 
-int cd_disc_read(uint32_t lba, uint8_t *out);
 int hooks_cutscene_running(void);
 uint32_t hooks_frame(void);
 extern const unsigned char game_exe[];
@@ -169,13 +168,13 @@ static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static int sxn(uint32_t v, int bits) { v &= (1u << bits) - 1; return v >> (bits - 1) & 1 ? (int)v - (1 << bits) : (int)v; }
 static const uint8_t *exe_at(uint32_t a) { return game_exe + 0x800 + (a - 0x80010000u); }
 static uint8_t *disc_file(uint32_t id, uint32_t *size) {   /* file id -> the game's own table {lba, size} */
-    const uint8_t *e = exe_at(0x800B2C40u + id * 8);
+    const uint8_t *e = exe_at(0x800B2C40u + FID(id) * 8);
     const uint32_t lba = rd32(e), n = rd32(e + 4);
     if (!lba || !n || n > (1u << 20)) return NULL;
     uint8_t *b = malloc(n + 2352), sec[2352];
     if (!b) return NULL;
     for (uint32_t o = 0, s = 0; o < n; o += 2048, s++) {
-        if (!cd_disc_read(lba + s, sec)) { free(b); return NULL; }
+        if (!cd_table_read(lba + s, sec)) { free(b); return NULL; }
         memcpy(b + o, sec + 24, n - o < 2048 ? n - o : 2048);
     }
     *size = n;

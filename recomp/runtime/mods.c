@@ -8,6 +8,8 @@
        [files]      <disc path> = <file in the mod>    replaces that disc file
        [patch]      <disc path> = <file.bps>           BPS patch applied to the disc file (data files only)
        [textures]   folder = <folder in the mod>       texture pack (texpack.c; api 3)
+       [text]       <n> = <text>                       menu / message text n of the game's string table (api 4)
+       [glyphs]     <font> <char> = <u> <v> <w> <drop>  where a character is in the font picture (api 4)
    Enabled mods and their order: rugrats.ini [mods] enabled=id1,id2 (later mods win: they are applied after).
    RAM codes run once per vblank (60 Hz), like a cheat cartridge. With no mod enabled nothing runs and no sector or
    table changes, so the game is bit-identical to a build without this file.
@@ -30,7 +32,7 @@
 #include "plat.h"
 #include "savestate.h"
 
-#define MOD_API 3
+#define MOD_API 4
 #define MAX_MODS 64
 #define MAX_OPS 4096
 #define MAX_FILES 256
@@ -40,9 +42,30 @@
 #define LAST_LBA (440000u - 1)   /* icecream.c serves its files from LBA 440000 */
 
 #define FILE_TAB 0x800B2C40u
-#define FILE_TAB_N 714
+#define FILE_TAB_N (714 + REGION_PAL)
 #define MOVIE_TAB 0x800BAE4Cu
 #define MOVIE_TAB_N 7
+
+/* [text]: the EXE's table of pointers to its menu and message texts (Latin-1, zero terminated). A replaced text goes to
+   a fixed slot in the RAM extension (free there: hubrooms.c ends at 0x80780000, hooks.c starts at 0x807FF000) and its
+   pointer is changed, so a translation may be longer than the English. */
+#define TEXT_TAB 0x800BB4ECu
+#define TEXT_N 272                      /* 0..231 menus and messages, 236..271 the tips shown while playing */
+#define TEXT_GAP 232                    /* 232..235: debug words and a pointer that is not a text */
+#define TEXT_TIPS 236
+#define TEXT_MAX 160                    /* bytes with the zero */
+#define TEXT_BUF 0x80790000u
+/* where a text's pointer is; 0 = this game version doesn't have it (the numbers are the USA game's, region.h) */
+static uint32_t text_at(int id) { return text_id(id) < 0 ? 0 : TEXT_TAB + (uint32_t)text_id(id) * 4; }
+/* The EXE's glyph table: 3 fonts x 91 characters (0x20..0x7A) of {u, v, width, drop} in DATA/FONTS/PHOUSE.FNT. While a
+   mod with [text] or [glyphs] runs, the two text functions read this larger one instead (rt_step_8002e*): 224 per
+   font, up to 0xFF, so accented letters have a place of their own. */
+#define GLYPH_ORG 0x800B78C8u
+#define GLYPH_ORG_N REGION_GLYPHS
+#define GLYPH_TAB 0x8079C000u
+#define GLYPH_N 224
+#define GLYPH_FONTS 3
+#define GLYPH_UNSET 0xFFFFFFFFu
 
 enum { OP_W8, OP_W16, OP_W32, OP_ADD8, OP_ADD16, OP_IF8, OP_IF16 };
 enum { CMP_EQ, CMP_NE, CMP_LT, CMP_GT };
@@ -53,10 +76,12 @@ typedef struct {
     char id[64], name[64], version[32], author[64], desc[512], err[160];
     int enabled;   /* wanted: saved to the ini, switched in F1 */
     int live;      /* running now (a mod with files only changes on restart) */
-    int n_ram, n_gs, nops, nfiles, ntex;
+    int n_ram, n_gs, nops, nfiles, ntex, ntext;
     char texdir[200];   /* [textures] folder, "" = none */
     ModOp *ops;
     ModFile *files;
+    char (*text)[TEXT_MAX];   /* TEXT_N texts, "" = not replaced */
+    uint32_t (*glyph)[GLYPH_N];   /* GLYPH_FONTS fonts, GLYPH_UNSET = not replaced */
 } Mod;
 
 static Mod mods[MAX_MODS];
@@ -90,6 +115,7 @@ void mods_summary(int i, char *out, int n) {
     out[0] = 0;
     plural(out, n, m->nfiles, "file");
     if (m->texdir[0]) { if (m->ntex) plural(out, n, m->ntex, "texture"); else plural(out, n, 1, "texture pack"); }
+    plural(out, n, m->ntext, "text");
     plural(out, n, m->n_ram, "RAM write");
     plural(out, n, m->n_gs, "GameShark code");
     if (!out[0]) snprintf(out, n, "empty");
@@ -132,13 +158,14 @@ static void norm_disc(char *p) {
     for (; *r && *r != ';'; r++) *w++ = (char)(*r == '\\' ? '/' : toupper((unsigned char)*r));
     *w = 0;
 }
-/* guest address -> ram[] offset, or -1. Accepts KUSEG/KSEG0/KSEG1 views of the 2 MB of main RAM */
+/* guest address of the USA game -> ram[] offset (this disc's, region.h), or -1. Accepts KUSEG/KSEG0/KSEG1 views of the 2 MB of main RAM */
 static long ram_off(uint32_t a, int align) {
     uint32_t seg = a >> 24;
     if (seg != 0x00 && seg != 0x80 && seg != 0xA0) return -1;
     a &= 0xFFFFFF;
     if (a >= 0x200000 || (a & (align - 1))) return -1;
-    return (long)a;
+    long off = region_addr((long)a);
+    return off < 0 || (off & (align - 1)) ? -1 : off;
 }
 static int parse_num(const char *s, uint32_t *out) {
     char *e;
@@ -175,7 +202,7 @@ static int parse_ram(Mod *m, char *line, int ln) {
     char *e;
     uint32_t a = (uint32_t)strtoul(as, &e, 16);
     long off = *e ? -1 : ram_off(a, al);
-    if (off < 0) FAIL("line %d: address %s is not in main RAM (or not aligned)", ln, as);
+    if (off < 0) FAIL("line %d: address %s is not in this game version's main RAM (or not aligned)", ln, as);
     uint32_t v;
     if (!parse_num(vs, &v)) FAIL("line %d: bad value %s", ln, vs);
     m->n_ram++;
@@ -218,7 +245,7 @@ static int parse_gs(Mod *m, char **lines, int nl, int *i, int ln) {
     default:
         FAIL("line %d: GameShark code type %02X is not supported", ln, type);
     }
-    FAIL("line %d: address %06X is not in main RAM (or not aligned)", ln, a & 0xFFFFFF);
+    FAIL("line %d: address %06X is not in this game version's main RAM (or not aligned)", ln, a & 0xFFFFFF);
 }
 
 /* [files] / [patch]: <disc path> = <file in the mod folder>. The disc path is checked later (mods_disc_init). */
@@ -242,7 +269,69 @@ static int parse_file(Mod *m, char *line, int ln, int patch) {
     return 1;
 }
 
+/* [text]: <n> = <text>. The file is UTF-8, the game's fonts are Latin-1. \n = new line, \\ = backslash, "..." keeps
+   spaces at the ends. The %d / %s of the original must stay, in the same order: the game fills them in. */
+static int exe_copy(uint32_t addr, uint8_t *out, size_t n);
+static void text_specs(const char *s, char *out, int n) {
+    int k = 0;
+    for (; *s; s++) if (*s == '%') { if (!s[1]) { if (k < n - 1) out[k++] = '?'; break; } s++; if (k < n - 1) out[k++] = *s; }
+    out[k] = 0;
+}
+static int parse_text(Mod *m, char *line, int ln) {
+    char *eq = strchr(line, '=');
+    if (!eq) FAIL("line %d: want <number> = <text>", ln);
+    *eq = 0;
+    char *k = trim(line), *v = trim(eq + 1), *e;
+    long id = strtol(k, &e, 10);
+    if (!*k || *e || id < 0 || id >= TEXT_N || (id >= TEXT_GAP && id < TEXT_TIPS))
+        FAIL("line %d: text number must be 0 to %d or %d to %d", ln, TEXT_GAP - 1, TEXT_TIPS, TEXT_N - 1);
+    size_t l = strlen(v);
+    if (l >= 2 && v[0] == '"' && v[l - 1] == '"') { v[l - 1] = 0; v++; }
+    if (!*v) FAIL("line %d: empty text", ln);
+    if (!m->text && !(m->text = calloc(TEXT_N, TEXT_MAX))) FAIL("out of memory");
+    char *o = m->text[id];
+    if (*o) FAIL("line %d: text %ld is given twice", ln, id);
+    int n = 0;
+    for (const unsigned char *s = (const unsigned char *)v; *s; s++) {
+        unsigned c = *s;
+        if (c == '\\' && (s[1] == 'n' || s[1] == '\\')) c = *++s == 'n' ? '\n' : '\\';
+        else if ((c == 0xC2 || c == 0xC3) && (s[1] & 0xC0) == 0x80) c = (c & 3) << 6 | (*++s & 0x3F);
+        else if (c >= 0x80 || c < 32) FAIL("line %d: a character the game's fonts can't show", ln);
+        if (n >= TEXT_MAX - 1) { *o = 0; FAIL("line %d: longer than %d characters", ln, TEXT_MAX - 1); }
+        o[n++] = (char)c;
+    }
+    o[n] = 0;
+    uint32_t p;
+    char org[TEXT_MAX * 2 + 1] = "", a[16], b[16];
+    if (!text_at((int)id)) { m->text[id][0] = 0; return 1; }   /* the other texts still work */
+    if (!exe_copy(text_at((int)id), (uint8_t *)&p, 4) || !exe_copy(p, (uint8_t *)org, sizeof org - 1))
+        FAIL("line %d: this game version has no text %ld", ln, id);
+    text_specs(org, a, sizeof a);
+    text_specs(o, b, sizeof b);
+    if (strcmp(a, b)) FAIL("line %d: text %ld must keep the original's %%d and %%s, in the same order", ln, id);
+    m->ntext++;
+    return 1;
+}
+
+/* [glyphs]: <font 0-2> <character, hex 20-ff> = <u> <v> <width> <drop> */
+static int parse_glyph(Mod *m, const char *line, int ln) {
+    unsigned f, c, u, v, w, d;
+    char rest;
+    if (sscanf(line, "%u %x = %u %u %u %u %c", &f, &c, &u, &v, &w, &d, &rest) != 6)
+        FAIL("line %d: want <font> <character> = <u> <v> <width> <drop>", ln);
+    if (f >= GLYPH_FONTS || c < 0x20 || c > 0xFF) FAIL("line %d: fonts are 0 to 2, characters 20 to ff", ln);
+    if (u > 255 || v > 255 || w > 64 || d > 32) FAIL("line %d: u and v are 0 to 255, width up to 64, drop up to 32", ln);
+    if (!m->glyph) {
+        if (!(m->glyph = malloc(GLYPH_FONTS * sizeof *m->glyph))) FAIL("out of memory");
+        memset(m->glyph, 0xFF, GLYPH_FONTS * sizeof *m->glyph);
+    }
+    m->glyph[f][c - 0x20] = u | v << 8 | w << 16 | d << 24;
+    return 1;
+}
+
 static void free_mod(Mod *m) {
+    free(m->glyph); m->glyph = NULL;
+    free(m->text); m->text = NULL; m->ntext = 0;
     free(m->ops); m->ops = NULL; m->nops = 0;
     free(m->files); m->files = NULL; m->nfiles = 0;
 }
@@ -281,7 +370,7 @@ static int load_mod(Mod *m, const char *dir) {
             *e = 0;
             snprintf(sec, sizeof sec, "%s", trim(s + 1));
             if (plat_stricmp(sec, "mod") && plat_stricmp(sec, "ram") && plat_stricmp(sec, "gameshark") && plat_stricmp(sec, "files") &&
-                plat_stricmp(sec, "patch") && plat_stricmp(sec, "textures")) {
+                plat_stricmp(sec, "patch") && plat_stricmp(sec, "textures") && plat_stricmp(sec, "text") && plat_stricmp(sec, "glyphs")) {
                 snprintf(m->err, sizeof m->err, "section [%s] needs a newer build", sec); ok = 0;
             }
             continue;
@@ -298,9 +387,11 @@ static int load_mod(Mod *m, const char *dir) {
             else if (!plat_stricmp(k, "api")) api = atoi(v);
             continue;
         }
+        if (!plat_stricmp(sec, "text")) { ok = parse_text(m, s, i + 1); continue; }   /* a ; belongs to the text */
         char *c = strchr(s, ';');   /* code and file lines may carry a trailing comment */
         if (c) { *c = 0; s = trim(s); }
         if (!*s) continue;
+        if (!plat_stricmp(sec, "glyphs")) { ok = parse_glyph(m, s, i + 1); continue; }
         if (!plat_stricmp(sec, "ram")) ok = parse_ram(m, s, i + 1);
         else if (!plat_stricmp(sec, "gameshark")) { lines[i] = s; ok = parse_gs(m, lines, nl, &i, i + 1); }
         else if (!plat_stricmp(sec, "files")) ok = parse_file(m, s, i + 1, 0);
@@ -396,11 +487,12 @@ void mods_save(void) {
 }
 /* F1 switch. RAM/GameShark-only mods take effect at the next vblank; a mod with files only after a restart
    (the game may already hold the old file in RAM). Returns 1 if it changed. */
+static void mods_text_apply(int force);
 int mods_toggle(int i) {
     if (i < 0 || i >= n_mods || mods[i].err[0]) return 0;
     Mod *m = &mods[i];
     m->enabled = !m->enabled;
-    if (!m->nfiles && !m->texdir[0]) m->live = m->enabled;
+    if (!m->nfiles && !m->texdir[0]) { m->live = m->enabled; if (m->ntext || m->glyph) mods_text_apply(0); }
     count_active();
     rt_logf("mods: %s %s%s\n", m->id, m->enabled ? "enabled" : "disabled", m->nfiles || m->texdir[0] ? " (at the next start)" : "");
     return 1;
@@ -734,7 +826,7 @@ void mods_disc_init(void) {
         if (r->lba < ov_lo) ov_lo = r->lba;
         if (r->lba + r->nsect > ov_hi) ov_hi = r->lba + r->nsect;
         int ids = 0;
-        for (int i = 0; i < FILE_TAB_N; i++) { uint32_t l; memcpy(&l, tab_orig + i * 8, 4); ids += l == r->f->lba; }
+        for (int i = 0; i < FILE_TAB_N; i++) { uint32_t l; memcpy(&l, tab_orig + i * 8, 4); ids += l + REGION_LBA == r->f->lba; }
         rt_logf("mods: %s: %s (%u sectors%s) %s LBA %u, %d table entr%s%s\n", mods[r->mod].id, r->f->path, r->nsect,
                 r->raw ? ", raw" : "", r->lba == r->f->lba ? "in place at" : "moved to", r->lba, ids, ids == 1 ? "y" : "ies",
                 r->frames ? ", movie" : "");
@@ -752,18 +844,19 @@ void mods_tables_apply(void) {
     memcpy(mv, movie_orig, sizeof movie_orig);
     for (int j = 0; j < n_repl; j++) {
         const Repl *r = &repl[j];
+        const uint32_t at = r->lba - REGION_LBA;   /* as the tables count */
         for (int i = 0; i < FILE_TAB_N; i++) {
             uint32_t l;
             memcpy(&l, tab_orig + i * 8, 4);
-            if (l != r->f->lba) continue;
-            memcpy(t + i * 8, &r->lba, 4);
+            if (l + REGION_LBA != r->f->lba) continue;
+            memcpy(t + i * 8, &at, 4);
             memcpy(t + i * 8 + 4, &r->tab_size, 4);
         }
         for (int i = 0; i < MOVIE_TAB_N; i++) {
             uint32_t l;
             memcpy(&l, movie_orig + i * 8 + 4, 4);
-            if (l != r->f->lba) continue;
-            memcpy(mv + i * 8 + 4, &r->lba, 4);
+            if (l + REGION_LBA != r->f->lba) continue;
+            memcpy(mv + i * 8 + 4, &at, 4);
             if (r->frames) memcpy(mv + i * 8, &r->frames, 4);
         }
     }
@@ -787,7 +880,114 @@ void mods_tex_init(int dump) {
     tex_init(dump);
 }
 
-void mods_boot(void) { if (n_repl) mods_tables_apply(); }
+/* The text functions' constants: the EXE's own while no text mod runs. */
+static int glyph_on;
+static int32_t glyph_first(int32_t imm) { return glyph_on ? imm / GLYPH_ORG_N * GLYPH_N : imm; }
+static int32_t glyph_table(int32_t imm) { return glyph_on ? (int32_t)(GLYPH_TAB - ((GLYPH_ORG + 0x8000u) & 0xFFFF0000u)) : imm; }
+int32_t rt_step_8002e1b8(int32_t imm) { return glyph_first(imm); }
+int32_t rt_step_8002e1c0(int32_t imm) { return glyph_first(imm); }
+int32_t rt_step_8002e208(int32_t imm) { return glyph_first(imm); }
+int32_t rt_step_8002e73c(int32_t imm) { return glyph_first(imm); }
+int32_t rt_step_8002e750(int32_t imm) { return glyph_first(imm); }
+int32_t rt_step_8002e1dc(int32_t imm) { return glyph_table(imm); }
+int32_t rt_step_8002e818(int32_t imm) { return glyph_table(imm); }
+
+/* build the large glyph table: the EXE's glyphs, the running mods' over them, and for a letter that a font lacks with
+   its accent the plain one */
+static void mods_glyphs_apply(void) {
+    static const char plain[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";   /* 0xC0..0xFF */
+    static uint32_t org[GLYPH_FONTS][GLYPH_ORG_N], tab[GLYPH_FONTS][GLYPH_N];
+    glyph_on = 0;
+    int want = 0;
+    for (int i = 0; i < n_mods; i++) want |= mods[i].live && (mods[i].ntext || mods[i].glyph);
+    if (!want || !exe_copy(GLYPH_ORG, (uint8_t *)org, sizeof org)) return;
+    memset(tab, 0, sizeof tab);
+    for (int f = 0; f < GLYPH_FONTS; f++) {
+        memcpy(tab[f], org[f], sizeof org[f]);
+        for (int i = 0; i < n_mods; i++) {
+            if (!mods[i].live || !mods[i].glyph) continue;
+            for (int c = 0; c < GLYPH_N; c++) if (mods[i].glyph[f][c] != GLYPH_UNSET) tab[f][c] = mods[i].glyph[f][c];
+        }
+        for (int c = 0; c < 64; c++) if (!tab[f][0xA0 + c]) tab[f][0xA0 + c] = tab[f][plain[c] - 0x20];
+    }
+    memcpy(ram + (GLYPH_TAB & 0x7FFFFF), tab, sizeof tab);
+    glyph_on = 1;
+}
+
+/* point the game's text table at the running mods' texts (later mods win), the rest at the originals */
+static void mods_text_apply(int force) {
+    static int used;   /* no text mod so far: leave the table alone (force: a state brought another set's table) */
+    mods_glyphs_apply();
+    used |= force;
+    for (int i = 0; i < n_mods && !used; i++) used = mods[i].live && mods[i].ntext;
+    if (!used || !exe_copy(TEXT_TAB, ram + (TEXT_TAB & 0x1FFFFF), TEXT_GAP * 4) ||
+        !exe_copy(text_at(TEXT_TIPS), ram + (text_at(TEXT_TIPS) & 0x1FFFFF), (TEXT_N - TEXT_TIPS) * 4)) return;
+    for (int i = 0; i < n_mods; i++) {
+        if (!mods[i].live || !mods[i].ntext) continue;
+        for (uint32_t t = 0; t < TEXT_N; t++) {
+            if (!mods[i].text[t][0] || !text_at((int)t)) continue;
+            const uint32_t p = TEXT_BUF + t * TEXT_MAX;
+            memcpy(ram + (p & 0x7FFFFF), mods[i].text[t], TEXT_MAX);
+            memcpy(ram + (text_at((int)t) & 0x1FFFFF), &p, 4);
+        }
+    }
+}
+
+/* A text object draws its string from a fixed left edge that suits the English words. For a string of a mod:
+   - ACCEPT has the X button right after it: end where the English word ends
+   - a row of spaces leaves room for a button icon: keep it where the English text has it
+   - whatever would still leave the picture moves left (positions count from its centre; the menus are 512 wide). */
+#define TEXT_ACCEPT 7
+#define TEXT_MARGIN 8
+void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off);
+static int text_width(const uint8_t *s, size_t n, int font, int gap) {
+    static const uint8_t space[GLYPH_FONTS] = { 8, 12, 6 };   /* half the line height */
+    int w = 0;
+    for (size_t i = 0; i < n && s[i]; i++) {
+        if (s[i] == ' ') w += space[font];
+        else if (s[i] > ' ') w += ram[((GLYPH_TAB + (uint32_t)(font * GLYPH_N + s[i] - 0x20) * 4) & 0x7FFFFF) + 2] + gap;
+    }
+    return w;
+}
+static int text_shift(uint32_t obj) {
+    const uint32_t p = mem_r32(obj + 0x14), t = (p - TEXT_BUF) / TEXT_MAX;
+    const int font = (int16_t)mem_r16(obj), gap = (int16_t)mem_r16(obj + 2), x = (int16_t)mem_r16(obj + 8);
+    if (p < TEXT_BUF || t >= TEXT_N || font < 0 || font >= GLYPH_FONTS) return 0;
+    const uint8_t *s = ram + (p & 0x7FFFFF);
+    if (strchr((const char *)s, '\n')) return 0;
+    uint32_t op;
+    uint8_t old[TEXT_MAX] = { 0 };
+    int dx = 0;
+    if (text_at((int)t) && exe_copy(text_at((int)t), (uint8_t *)&op, 4) && exe_copy(op, old, sizeof old - 1)) {
+        const char *hole = strstr((const char *)s, "   "), *old_hole = strstr((const char *)old, "   ");
+        if (t == TEXT_ACCEPT) dx = text_width(old, sizeof old, font, gap) - text_width(s, TEXT_MAX, font, gap);
+        else if (hole && old_hole) {
+            const size_t n = (size_t)(hole - (const char *)s), on = (size_t)(old_hole - (const char *)old);
+            dx = text_width(old, on + strspn(old_hole, " ") / 2, font, gap) - text_width(s, n + strspn(hole, " ") / 2, font, gap);
+        }
+    }
+    const int shadow = (mem_r32(obj + 4) & 0xFFFFFF) == 0;   /* drawn 2 to the right */
+    int px, py, width, height, is24, off;
+    gpu_display(&px, &py, &width, &height, &is24, &off);
+    const int over = x + dx + text_width(s, TEXT_MAX, font, gap) - (width / 2 - TEXT_MARGIN + 2 * shadow);
+    return over > 0 ? dx - over : dx;
+}
+void f_8002e67c(void);
+int rt_hook_8002e67c(void) {
+    static int inside;
+    const uint32_t obj = cpu.r[4];
+    const int dx = glyph_on && !inside ? text_shift(obj) : 0;
+    if (!dx) return 0;
+    const uint16_t x = mem_r16(obj + 8);
+    mem_w16(obj + 8, (uint16_t)(x + dx));
+    inside = 1;
+    f_8002e67c();
+    inside = 0;
+    mem_w16(obj + 8, x);
+    return 1;
+}
+
+void mods_boot(void) { if (n_repl) mods_tables_apply(); mods_text_apply(0); }
 
 static int bcd(int v) { return ((v / 10) << 4) | (v % 10); }
 static void sector_header(uint8_t *s, uint32_t lba) {
@@ -839,5 +1039,6 @@ void mods_state(StateIO *s) {
         }
         /* the state's RAM holds the tables of the mods it was saved with */
         if (n_repl || strcmp(saved, now)) mods_tables_apply();
+        mods_text_apply(strcmp(saved, now) != 0);
     }
 }

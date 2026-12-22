@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "cpu.h"
+#include "region.h"
 
 /* Virtual clock. clk_mul > 1 "overclocks" the guest CPU: every device timing is multiplied,
    so the game gets clk_mul times more CPU time per real second while video/audio/CD stay real-time. */
@@ -46,6 +47,7 @@ void gpu_vblank(void);
 /* sub-pixel vertices: the GTE records the fraction it drops from each projected X/Y, keyed by the packed
    SXY word the game copies into GPU packets; the GPU looks vertex words up for hi-res drawing */
 int16_t *gte_rot(void);                                /* GTE rotation matrix RT[3][3] (row major, 4.12) */
+enum { WS_OFF, WS_16_9, WS_FILL, WS_21_9 };          /* opt.widescreen (ini [video] widescreen) */
 int32_t gte_ws_x(int32_t x);                          /* widescreen squeeze of a camera-space x */
 /* also the vertex depth for the hi-res depth check (iz = 4096 / camera z, < 0 = none) and its kind (gte_dcls) */
 void subpx_put(uint32_t sxy, int has_fx, int fx, int fy, float iz, int cls); /* fractions in 1/256 pixel */
@@ -87,6 +89,7 @@ extern uint16_t vram[512 * 1024];
 void gpu_set_scale(int s);          /* internal resolution 1..4 (shadow VRAM, see gpu.c) */
 int gpu_scale(void);
 int gpu_hw_on(void);                /* 1 when the D3D11 renderer draws the hi-res picture */
+int gpu_read_rgb32(int x, int y, int w, int h, uint32_t *out);   /* part of the GPU renderer's picture in full colour; 0 = can't */
 const uint16_t *gpu_vram_hr(void);  /* (1024*s) x (512*s), == vram when s is 1 */
 
 void cd_init(const char *path);
@@ -141,7 +144,7 @@ void hooks_vblank(void);
 
 /* options */
 typedef struct {
-    int widescreen;      /* 1 = 16:9 GTE projection */
+    int widescreen;      /* a wider GTE projection: WS_* below */
     int stretch2d;       /* 1 = 2D (menus, HUD, text) stretched to 16:9 with the picture; 0 = kept at 4:3 (gpu.c sq_*) */
     int widecull;        /* 1 = widen the game's portal culling to the 16:9 view (needs widescreen) */
     int render_fixes;    /* Renderer Fixes (F1 Video, ini [video] render_fixes, default 1): sets depthfix, dupfix and
@@ -165,6 +168,7 @@ typedef struct {
     int smooth;          /* 1 = bilinear upscaling, 0 = sharp pixels */
     int aa;              /* anti-aliasing at present (D3D11): 0 off, 1 downsample (area filter), 2 downsample + FXAA */
     int aniso;           /* anisotropic filtering (GPU renderer): most texel taps per pixel, 1 off, 2 / 4 / 8 / 16 */
+    int ao;              /* ambient occlusion / contact shadows (D3D11 renderer): 0 off, 1 soft, 2 strong */
     int msaa;            /* MSAA samples on the GPU renderer's target: 1 off, 2 / 4 / 8 */
     int internal;        /* internal resolution multiplier for 3D/2D drawing, 1..MAX_INTERNAL */
     int late_present;    /* 1 = show each hi-res frame one present later so raster workers overlap the guest */
@@ -243,6 +247,7 @@ typedef struct {
                             8-bit shading in the hi-res target; CPU renderer = same as 0) */
     int golf_aim;        /* golf aiming turn speed in percent of the PS1's (frame-rate independent); 0 = uncorrected */
     int tex_dump;        /* 1 = texture dump mode (texpack.c: textures_dump\ next to the exe; [textures] dump) */
+    int skip_scenes;     /* 1 = X and Start skip an in-engine scene as Triangle does */
     int skip_intro;      /* 1 = boot straight to the title: no legal screen, no THQ / Nickelodeon / n-Space movies */
     int discord;         /* 1 = Discord Rich Presence on (discord.c; needs discord_id) */
     int ra;              /* 1 = RetroAchievements on, casual only (ra.c; ini [retroachievements] enabled, default 0) */

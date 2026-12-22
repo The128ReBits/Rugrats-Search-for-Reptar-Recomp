@@ -103,9 +103,9 @@ int bath_ceiling_on(void) {   /* also asked by hubrooms.c for the merged hub */
     return env >= 0 ? env : opt.bath_ceiling;
 }
 static void bath_ceiling(uint32_t lba, uint8_t *out) {
-    if (lba < 116258u || lba > 123372u || !bath_ceiling_on()) return;
+    if (lba < disc_lba(116258u) || lba > disc_lba(123372u) || !bath_ceiling_on()) return;
     for (unsigned i = 0; i < sizeof bath_fix / sizeof bath_fix[0]; i++) {
-        if (bath_fix[i].lba != lba) continue;
+        if (disc_lba(bath_fix[i].lba) != lba) continue;
         uint8_t *p = out + 24 + bath_fix[i].off;
         if (!memcmp(p, bath_fix[i].old, 8)) memcpy(p, bath_fix[i].neu, 8);
     }
@@ -122,7 +122,7 @@ static void db22_start(uint32_t lba, uint8_t *out) {
                                      0xda, 0xff, 0xff, 0xff, 0x69, 0x0b, 0, 0, 0xdb, 0xff, 0xff, 0xff };
     static const uint8_t neu[32] = { 0xe9, 0x03, 0, 0, 0x88, 0x29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                                      0x69, 0x0b, 0, 0, 0, 0, 0, 0, 0x36, 0x0b, 0, 0 };
-    if (lba != 124906u || !db22_lp_fix) return;
+    if (!db22_lp_fix || lba != disc_lba(124906u)) return;
     uint8_t *p = out + 24 + 324 + 12;          /* record 46 +12: y, z, 4 zero bytes, quaternion x, y, z, w */
     if (!memcmp(p, old, 28)) memcpy(p, neu, 28);
 }
@@ -147,7 +147,8 @@ void ltbl_golf_fix(uint8_t *d, uint32_t off, uint32_t n) {   /* d = n bytes of D
     memcpy(p, &kind, 4);
 }
 static void ltbl_golf(uint32_t lba, uint8_t *out) {
-    if (lba >= 120904u && lba < 120904u + 14u) ltbl_golf_fix(out + 24, (lba - 120904u) * 2048u, 2048u);   /* DB12LP.BIN */
+    const uint32_t lp = disc_lba(120904u);   /* DB12LP.BIN */
+    if (lba >= lp && lba < lp + 14u) ltbl_golf_fix(out + 24, (lba - lp) * 2048u, 2048u);
 }
 
 /* db 0, the "Animation Testing Database" (hooks.c db0_restore, 2026-12-07, user): its texture sheet slot (file id 499)
@@ -170,7 +171,7 @@ static int db0_build(void) {
     uint16_t *s = calloc(576 * 256, 2);
     if (!s) return 0;
     for (uint32_t k = 0; k < 128; k++) {   /* DB00A.RAW: 128 sectors at 115467 (USA disc), 512 halfwords a row */
-        if (!cd_disc_read(115467u + k, sec)) { free(s); return 0; }
+        if (!cd_disc_read(disc_lba(115467u) + k, sec)) { free(s); return 0; }
         if (k == 0) memcpy(db0_sub, sec + 16, 4);
         for (int i = 0; i < 1024; i++) {
             const uint32_t h = k * 1024u + (uint32_t)i;
@@ -217,15 +218,30 @@ static int db0_sector(uint32_t lba, uint8_t *out) {
 }
 uint32_t cd_db0_sheet_lba(void) { return DB0_LBA; }
 
-/* what the game reads: a mod's replacement file (mods.c) or the image */
-int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
-    int mods_sector(uint32_t lba, uint8_t *out), icm_sector(uint32_t lba, uint8_t *out), hub_sector(uint32_t lba, uint8_t *out);
+/* files the runtime makes itself, on sectors behind the disc */
+#define VIRTUAL_LBA 440000u
+static int virtual_sector(uint32_t lba, uint8_t *out) {
+    int icm_sector(uint32_t lba, uint8_t *out), hub_sector(uint32_t lba, uint8_t *out);
     int crbath_sector(uint32_t lba, uint8_t *out);
     if (icm_sector(lba, out)) return 1;   /* icecream.c: Ice Cream Mountain converted from this disc */
     if (hub_sector(lba, out)) return 1;   /* hubrooms.c: the house with the family room and garage (Hub World Enhancements) */
     if (crbath_sector(lba, out)) return 1;   /* crbath.c: Cookie Race's bathroom as in the house (Cookie Race Fixes) */
     { int garage_sector(uint32_t lba, uint8_t *out); if (garage_sector(lba, out)) return 1; }   /* garage.c: garage door opener (Minor Fixes) */
-    if (db0_sector(lba, out)) return 1;      /* db 0's texture sheet (above) */
+    return db0_sector(lba, out);             /* db 0's texture sheet (above) */
+}
+
+/* what the game reads: a mod's replacement file (mods.c) or the image */
+int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
+    int mods_sector(uint32_t lba, uint8_t *out);
+    if (lba >= VIRTUAL_LBA + REGION_LBA && virtual_sector(lba - REGION_LBA, out)) {
+        if (REGION_LBA) {   /* the game added it to the place in its table: the header must say the sector it asked for */
+            const uint32_t a = lba + 150;
+            out[12] = (uint8_t)((a / 4500 / 10) << 4 | (a / 4500 % 10));
+            out[13] = (uint8_t)((a / 75 % 60 / 10) << 4 | (a / 75 % 60 % 10));
+            out[14] = (uint8_t)((a % 75 / 10) << 4 | (a % 75 % 10));
+        }
+        return 1;
+    }
     if (mods_sector(lba, out)) return 1;
     if (!disc || lba >= disc_sectors) { memset(out, 0, 2352); return 0; }
     fseek(disc, (long)lba * 2352, SEEK_SET);
@@ -235,6 +251,27 @@ int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
     ltbl_golf(lba, out);
     return 1;
 }
+
+#ifndef RT_OVERLAYS
+/* The disc has the boot program this build was made from? Each region's program knows the places of its own disc only,
+   so another region's image would load rubbish. Looks for the name in the root directory (ISO 9660). */
+static int boot_file_there(void) {
+    static const char boot[] = REGION_BOOT ";1";
+    const uint32_t n = sizeof boot - 1;
+    uint8_t s[2352];
+    fseek(disc, 16L * 2352, SEEK_SET);
+    if (fread(s, 1, sizeof s, disc) != sizeof s || memcmp(s + 24 + 1, "CD001", 5)) return 0;
+    const uint8_t *root = s + 24 + 156;
+    const uint32_t lba = root[2] | root[3] << 8 | root[4] << 16, size = root[10] | root[11] << 8 | root[12] << 16;
+    for (uint32_t k = 0; k < size / 2048 && k < 16; k++) {
+        fseek(disc, (long)(lba + k) * 2352, SEEK_SET);
+        if (fread(s, 1, sizeof s, disc) != sizeof s) return 0;
+        for (uint32_t i = 24; i + n <= 24 + 2048; i++)
+            if (!memcmp(s + i, boot, n)) return 1;
+    }
+    return 0;
+}
+#endif
 
 void cd_init(const char *path) {
     memset(&c, 0, sizeof c);
@@ -246,6 +283,11 @@ void cd_init(const char *path) {
     fseek(disc, 0, SEEK_END);
     disc_sectors = (uint32_t)(ftell(disc) / 2352);
     rt_logf("disc: %s, %u sectors\n", path, disc_sectors);
+#ifndef RT_OVERLAYS
+    if (!boot_file_there())
+        rt_fatal_code(RT_EXIT_DISC_OPEN, "this game was built from the %s disc, and %s is another one: build it again "
+                      "from this disc, or set disc= in rugrats.ini to the right one", REGION_BOOT, path);
+#endif
 }
 
 static int bcd(int v) { return (v >> 4) * 10 + (v & 15); }

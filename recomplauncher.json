@@ -7,8 +7,8 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your disc image of Rugrats: Search for Reptar (USA), SLUS-00650: the .bin (or its .cue), or a .chd.",
-      "help": "Only this release works (Redump, single-track .bin, or a CHD made from it). Other regions, PBP and ISO don't.",
+      "label": "Your disc image of Rugrats: Search for Reptar, any region: the .bin (or its .cue), or a .chd.",
+      "help": "The game is in the language of the disc. Redump, single-track .bin, or a CHD made from it; PBP and ISO don't work.",
       "formats": [
         {
           "type": "file",
@@ -21,7 +21,13 @@
       ],
       "check": {
         "ids": [
-          "SLUS-00650"
+          "SLUS-00650",
+          "SLES-01538",
+          "SLES-01669",
+          "SLES-01670",
+          "SLES-01671",
+          "SLES-01672",
+          "SLES-02049"
         ]
       },
       "dumps": [
@@ -29,6 +35,36 @@
           "name": "USA",
           "size": 608424768,
           "crc32": "f7bbe7de"
+        },
+        {
+          "name": "Europe",
+          "size": 608476512,
+          "crc32": "454fbea5"
+        },
+        {
+          "name": "France",
+          "size": 544499760,
+          "crc32": "f7fac343"
+        },
+        {
+          "name": "Germany",
+          "size": 532424592,
+          "crc32": "c54a8354"
+        },
+        {
+          "name": "Italy",
+          "size": 554547504,
+          "crc32": "4d2b2d13"
+        },
+        {
+          "name": "Netherlands",
+          "size": 531048672,
+          "crc32": "3267489e"
+        },
+        {
+          "name": "Spain",
+          "size": 532791504,
+          "crc32": "fee75c8c"
         }
       ]
     }
@@ -147,7 +183,7 @@
     {
       "id": "video_widescreen",
       "label": "Widescreen",
-      "help": "16:9 view of the 3D world. Stretch 2D picks how menus, HUD and text are shown.",
+      "help": "A wider view of the 3D world, not a stretched one. Fill screen matches the screen's shape, up to 21:9. Stretch 2D picks how menus, HUD and text are shown (Off looks best at 21:9).",
       "group": "Display",
       "choices": [
         {
@@ -157,9 +193,21 @@
           }
         },
         {
-          "label": "On",
+          "label": "16:9",
           "set": {
             "video/widescreen": "1"
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "video/widescreen": "3"
+          }
+        },
+        {
+          "label": "Fill screen",
+          "set": {
+            "video/widescreen": "2"
           }
         }
       ],
@@ -170,7 +218,7 @@
     {
       "id": "video_stretch2d",
       "label": "Stretch 2D",
-      "help": "On: menus, HUD and text fill the 16:9 screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).",
+      "help": "On: menus, HUD and text fill the wide screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).",
       "group": "Display",
       "choices": [
         {
@@ -233,6 +281,12 @@
           "label": "150 fps",
           "set": {
             "video/fps": "150"
+          }
+        },
+        {
+          "label": "165 fps",
+          "set": {
+            "video/fps": "165"
           }
         },
         {
@@ -508,6 +562,35 @@
       ],
       "defaults": {
         "video/msaa": "1"
+      }
+    },
+    {
+      "id": "video_ao",
+      "label": "Ambient occlusion",
+      "help": "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/ao": "0"
+          }
+        },
+        {
+          "label": "Soft",
+          "set": {
+            "video/ao": "1"
+          }
+        },
+        {
+          "label": "Strong",
+          "set": {
+            "video/ao": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "video/ao": "0"
       }
     },
     {
@@ -1030,6 +1113,29 @@
       ],
       "defaults": {
         "game/skip_intro": "0"
+      }
+    },
+    {
+      "id": "game_skip_scenes",
+      "label": "Skip scenes with",
+      "help": "The buttons that end a story scene. The original only takes Triangle.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Triangle",
+          "set": {
+            "game/skip_scenes": "0"
+          }
+        },
+        {
+          "label": "Triangle, X, Start",
+          "set": {
+            "game/skip_scenes": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/skip_scenes": "1"
       }
     },
     {
@@ -1617,7 +1723,7 @@
   "exit_codes": {
     "2": "The game hasn't been built yet. Press Set Up Again on its page.",
     "10": "The game doesn't know where your disc image is. Press Set Up Again on its page.",
-    "11": "The game couldn't open its copy of your disc image. Press Set Up Again on its page and pick your .bin again."
+    "11": "The game couldn't use its copy of your disc image. Press Set Up Again on its page and pick your .bin again."
   },
   "system": {
     "windows": {

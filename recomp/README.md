@@ -1,6 +1,6 @@
 # Rugrats: Search for Reptar — native PC build (static recompilation)
 
-Turns the USA disc image (SLUS-00650, SHA1 `b547ef42310a5b04ccfd62d12aa9c41af1c5d6f5`)
+Turns a disc image of the game (any of the seven in `tools/regions.txt`; Linux and Android: the USA one)
 into `Rugrats.exe`, a native x86-64 Windows program. No emulator core: the game's MIPS
 code is translated to C and compiled. A small native runtime stands in for the PS1 hardware
 (GPU, GTE, SPU, CD, pad, BIOS).
@@ -8,7 +8,7 @@ code is translated to C and compiled. A small native runtime stands in for the P
 ## Build
 
 ```
-python -I recomp/build.py "<path>/Nickelodeon Rugrats - Search for Reptar (USA).bin"
+python -I recomp/build.py "<path>/Nickelodeon Rugrats - Search for Reptar.bin"
 ```
 
 Output goes to `build/`: `Rugrats.exe`, `rugrats.ini`, `saves/`, `rugrats.log`.
@@ -36,7 +36,7 @@ Needs Python 3 and clang (llvm-mingw). No downloads.
 | F3 | FPS counter on/off (top-right; also an F1 menu row, ini `[video] fps_counter`) |
 | F5 / F7 | quick save / quick load (slot 1-4; also in the F1 menu for pads) |
 | F6 | next quick save slot |
-| F9 | toggle widescreen |
+| F9 | toggle widescreen (off, and back to the shape it had) |
 | F8 | cycle frame rate (60/75/100/120/144/150/240) |
 | F11, Alt+Enter | fullscreen (Esc no longer leaves fullscreen) |
 | Esc | quit, after a "Quit Rugrats?" Yes/No prompt (No is pre-selected; game paused while it shows). The F1 menu's Quit game row uses the same prompt. Test: `RUGRATS_MENU=<frame> RUGRATS_MENU_ESC=1` (cancel) / `=2` (quit) |
@@ -46,7 +46,7 @@ Saves: `build/saves/card1.mcd` (standard 128 KB memory card image, emulator comp
 
 ## Pipeline
 
-1. `tools/extract.py` — verify SHA1, read ISO9660, pull out `SLUS_006.50`.
+1. `tools/extract.py` — verify SHA1, read ISO9660, pull out the boot program (`SLUS_006.50`).
 2. `tools/analyze.py` — instruction stats, BIOS call stubs, pointers.
 3. `tools/recomp.py` — find functions (recursive descent, jump tables, setjmp re-entry points,
    code pointers), emit one C function per guest function into `build/gen/`.
@@ -58,6 +58,25 @@ Saves: `build/saves/card1.mcd` (standard 128 KB memory card image, emulator comp
 tools (checked on the PC and on a Pixel 7 Pro, ~3 s there). Its hook tables are recomp.py's (`c_tables()`): when
 recomp.py's HOOKS / STEP_HOOKS / LOAD_HOOKS / RESUME_POINTS change, paste `c_tables()`'s output between recomp.c's
 TABLES markers; `release_check.py` refuses a commit while they differ. Any other rule change goes in both files.
+
+## The European discs
+
+The six European games are the USA program with functions shifted, 50 Hz timing, one more picture and (five of them)
+translated texts and more letters per font. All hooks and native code here keep the **USA addresses, file ids and text
+numbers**; a build for another disc is the same source, moved:
+
+- `tools/regions.txt`: per disc its hashes and `map`, the ranges of USA addresses with their shift. Only numbers.
+  `tools/region_map.py` makes a map by lining up the two boot programs.
+- `tools/regions.py`: `move()` for one address, `move_c()` for C source. For a European disc `build.py` compiles a copy
+  of `runtime/` in `build/gen/runtime/` with every address moved (`0x800xxxxx`, `f_800xxxxx`, `gp + offset`), and
+  `recomp.py` moves its hook tables. An address with no match stops the build and says where it is.
+- `runtime/region.h`: what isn't an address. `FID()` / `usa_file()` for file ids, `text_id()` for texts, `disc_lba()` /
+  `region_size()` for places on the disc, `region_addr()` for the addresses in mods. All of them do nothing in the USA
+  build.
+- `gpu.c`: the 50 Hz games draw 256 lines and show the USA game's 240 in the middle of them.
+
+In new native code write USA addresses as plain `0x800xxxxx` numbers or `gp + offset` and file ids through `FID()`;
+nothing else is needed. The runtime checks at start that `disc=` is the disc the build came from.
 
 ## Android
 
@@ -269,6 +288,13 @@ when one screen pixel spans several texels. Where that happens, the triangle's p
 along the squeezed direction (each one the normal PS1 lookup: texture window, CLUT, uv box); elsewhere nothing
 changes, so close-up texels stay sharp. The centre texel still decides see-through and semi-transparency, so
 cut-outs, depth checks and blending are as with Off. Sprites and texture-pack replacements are not filtered.
+
+Ambient occlusion (`[video] ao` = 0 off (default) / 1 soft / 2 strong, F1 Video row, `RUGRATS_AO=<n>`; GPU renderer
+only): contact shadows in corners and where things stand on the floor or against a wall. It is worked out from the
+room's depth buffer and the object depths when the picture is shown (`ao_view` in `gpu_d3d11.c`), on a copy of the
+shown area, so the picture the game itself reads and copies never changes. Depths are compared as 1/z in opposite
+pairs, which gives exactly nothing on a flat face, whatever its angle. The HUD and other 2D are left alone; objects
+that leave no depth get none of their own. The reach is 160 camera units (`RUGRATS_AORADIUS`; a room block is 1024).
 
 MSAA (`[video] msaa` = 1 off (default) / 2 / 4 / 8, F1 Video row, `RUGRATS_MSAA=<n>`; GPU renderer only): the
 hi-res VRAM target, its depth buffer and the object-depth buffer become multi-sample, so polygon edges are smoothed
@@ -571,21 +597,28 @@ widescreen (GTE), high frame rate, D3D11 vsync'd presentation, F1 options menu.
 Not done yet: pictures uploaded straight into VRAM outside movies (the white boot loading screen, .BS stills) stay
 stretched with Stretch 2D Off. (MDEC is done: the THQ / Nickelodeon / n-Space logo movies and the .BS still screens play.)
 
+Widescreen (Display page, ini `[video] widescreen`: 0 Off, 1 = 16:9, 2 = Fill screen, 3 = 21:9): the GTE squeeze, the
+culling limits and the 2D squeeze all follow the shown shape (host_common.c `frame_aspect`), so a wider picture shows
+more of the world. Fill screen takes the window's shape, between 4:3 and 21:9; wider than that the levels end inside
+the picture. At 21:9 turn Stretch 2D Off, or the HUD is 7/4 too wide. A scene can ask for less than the chosen shape
+(`hooks_max_aspect`). Tests: `RUGRATS_WINSIZE=<w>x<h>` sets the window.
+
 Stretch 2D (Display page, ini `[video] stretch2d`, default 1 = On, `RUGRATS_STRETCH2D=0/1`; widescreen + GPU renderer
 only): the PS1 picture is shown stretched to 16:9 and the GTE squeezes the 3D world by 3/4 to make up for it, so 2D
 (HUD, menu text, hint screens) is 4/3 too wide. With Off, the D3D11 vertices of the game's HUD layers are pulled toward
-the screen centre by the same 3/4, so 2D keeps its 4:3 shape while the world stays 16:9. The game draws each frame
+the screen centre by the same amount, so 2D keeps its 4:3 shape while the world stays 16:9. The game draws each frame
 in 6 layers, each started by its own DRAWENV packet at fixed RAM addresses (hw.c `layer_env`): 4 = backdrop (sky),
 1 = world, 2 = HUD / text / full 2D screens, 3 = menu button icons. Layers 2 and 3 are squeezed; on frames without
 room geometry (title, menus, loading screens: fewer than 64 GTE room points, `gte_world_n`) every layer is squeezed and
 the sides are painted black (plain 4:3). The menu button icons (3D models, `8003f934`) are then projected without the
 GTE squeeze instead of being moved outward. Native VRAM is never changed. Movies (logo movies, title attract demos,
 credits; MDEC pictures uploaded straight into VRAM) are shown 4:3 with black bars while the movie player `8008b448`
-runs (host_win32.c `frame_43`; `RUGRATS_FRAMELOG=1` logs each aspect change). `RUGRATS_LAYERLOG=<first>,<last test frame>`
+runs (hooks.c `hooks_max_aspect`; `RUGRATS_FRAMELOG=1` logs each aspect change). `RUGRATS_LAYERLOG=<first>,<last test frame>`
 logs every list packet with its layer and each frame's room point count.
 
 ## Debug
 
+- `RUGRATS_HIDDEN=1`: no window, no sound device, below-normal priority (Windows), so test runs don't get in the way.
 - `RUGRATS_TEST=<frames>,<every>` — unpaced run, writes `shots/fNNNNN.bmp` and VRAM dumps, auto-presses START.
 - `RUGRATS_TRACE=1` — per-30-frame loop address + CD commands in `rugrats.log`. `=2` CD registers, `=3` pad/IRQ,
   `=4` frame rate / game speed / time-step stats every 2 s.
@@ -1747,6 +1780,13 @@ Skip intro (Game/Input page, ini `[game] skip_intro`, default 0): boots straight
 `800185f8` shows the legal screen (`80030010(0xea, 5)`, a still for 5 s) and plays the THQ / Nickelodeon / n-Space
 logos through their movie wrappers `8008b230` / `8008b27c` / `8008b0b4`; hooks skip exactly those calls (checked by
 return address). Attract demos and the credits still play. Takes effect at the next start. Debug: `RUGRATS_SKIPINTRO=0/1`.
+
+Skip scenes with (Game/Input page, ini `[game] skip_scenes`, default 1): the scene player `8007424c` ends on a new press
+of Triangle (input slot 13). With this on, a new press of Start or X while a scene runs reaches the game's pad decoder as
+Triangle too (hook `8001acc0`). 0 = only the buttons of the disc's own program.
+
+European discs, music tempo: their music player (`SsSetTickMode`, `800a8fa4`) reckons with 50 ticks a second and gets our
+60, which made every song a fifth too fast. `pal_music()` in `hooks.c` gives it the real rate.
 
 ## Discord Rich Presence
 

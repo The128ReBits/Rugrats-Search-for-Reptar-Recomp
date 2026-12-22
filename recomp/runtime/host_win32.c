@@ -47,7 +47,11 @@ static WAVEHDR whdr[NBUF];
 static int16_t wbuf[NBUF][800 * 2];
 static int wnext;
 
+/* RUGRATS_HIDDEN=1 (test runs in the background): the window is never shown, no sound device, low priority */
+static int run_hidden(void) { return getenv("RUGRATS_HIDDEN") != NULL; }
+
 static void audio_init(void) {
+    if (run_hidden()) return;
     WAVEFORMATEX f = { 0 };
     f.wFormatTag = WAVE_FORMAT_PCM;
     f.nChannels = 2;
@@ -393,8 +397,11 @@ static void query_hz(void) {
 }
 
 static void window_size(int *w, int *h) {
-    *w = opt.widescreen ? 320 * opt.scale * 4 / 3 : 320 * opt.scale;
     *h = 240 * opt.scale;
+    *w = window_width(*h);
+    const char *e = getenv("RUGRATS_WINSIZE");   /* test: WxH, other screen shapes (Fill screen) */
+    int ew, eh;
+    if (e && sscanf(e, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0) { *w = ew; *h = eh; }
 }
 
 static void resize_window(void) {
@@ -420,15 +427,12 @@ static void update_title(void) {
 
 /* letterboxed picture rectangle inside the client area */
 int hooks_movie_active(void);
-/* 1 = this frame is shown 4:3 inside the 16:9 window: Stretch 2D Off while a movie plays (8008b448: logo movies,
-   title attract demos, credits). Movie frames are MDEC pictures uploaded straight into VRAM, which the layer squeeze
-   (gpu.c sq_*) can't reach; the picture fills the display area, so showing it 4:3 (black bars) is exact. */
 static void frame_rect(int cw, int ch, int *x, int *y, int *w, int *h) {
-    double aspect = opt.widescreen && !frame_43() ? 16.0 / 9.0 : 4.0 / 3.0;
+    double aspect = frame_aspect(cw, ch);
     {   /* debug: RUGRATS_FRAMELOG=1 logs each change of the shown aspect */
         static int lg = -1; static double last;
         if (lg < 0) lg = getenv("RUGRATS_FRAMELOG") != NULL;
-        if (lg && aspect != last) { rt_logf("frame aspect %s (movie %d)\n", aspect > 1.5 ? "16:9" : "4:3", hooks_movie_active()); last = aspect; }
+        if (lg && aspect != last) { rt_logf("frame aspect %.3f (movie %d)\n", aspect, hooks_movie_active()); last = aspect; }
     }
     *w = cw; *h = (int)(cw / aspect);
     if (*h > ch) { *h = ch; *w = (int)(ch * aspect); }
@@ -486,7 +490,7 @@ static int menu_bg_w, menu_bg_h, menu_bg_key = -1;
 static void menu_bg_reset(void) { menu_bg_key = -1; }
 static void compose_menu(int cw, int ch) {
     back_ensure(cw, ch);
-    int key = (opt.widescreen && !frame_43()) | (opt.smooth ? 2 : 0);
+    int key = (int)(frame_aspect(cw, ch) * 1000) * 2 + (opt.smooth != 0);
     if (!menu_bg || menu_bg_key != key || menu_bg_w != cw || menu_bg_h != ch) {
         paint_frame(back_dc, cw, ch);
         GdiFlush();
@@ -555,12 +559,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             state_msg_time = GetTickCount();
             return 0;
         }
-        if (wp == VK_F9) { opt.widescreen = !opt.widescreen; return 0; }
+        if (wp == VK_F9) { widescreen_toggle(); return 0; }
         if (wp == VK_F8) { /* cycle frame rate; 60/75/100/150 give perfectly even motion */
-            static const int rates[] = { 60, 75, 100, 120, 144, 150, 240 };
+            static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
+            const int n = (int)(sizeof rates / sizeof *rates);
             int i = 0;
-            while (i < 7 && rates[i] != opt.fps) i++;
-            opt.fps = rates[(i + 1) % 7];
+            while (i < n && rates[i] != opt.fps) i++;
+            opt.fps = rates[(i + 1) % n];
             update_title();
             return 0;
         }
@@ -615,7 +620,8 @@ void host_init(void) {
         const char *e = getenv("RUGRATS_WINPOS");
         if (e && sscanf(e, "%d,%d", &wx, &wy) != 2) wx = wy = CW_USEDEFAULT;
     }
-    wnd = CreateWindow("RugratsNative", "Rugrats: Search for Reptar (native)", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    wnd = CreateWindow("RugratsNative", "Rugrats: Search for Reptar (native)",
+                       WS_OVERLAPPEDWINDOW | (run_hidden() ? 0 : WS_VISIBLE),
                        wx, wy, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
     HMODULE xi = LoadLibraryA("xinput1_4.dll");
     if (!xi) xi = LoadLibraryA("xinput9_1_0.dll");
@@ -625,7 +631,8 @@ void host_init(void) {
     ds_start();
     if (!getenv("RUGRATS_GDI")) d3d_init(wnd);
     rt_logf("present: %s, vsync %s\n", d3d_ok() ? "d3d11" : "gdi", opt.vsync ? "on" : "off");
-    if (opt.fullscreen) toggle_fullscreen();
+    if (run_hidden()) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    else if (opt.fullscreen) toggle_fullscreen();
     timeBeginPeriod(1);
     QueryPerformanceFrequency(&qpf);
     QueryPerformanceCounter(&last_frame);
@@ -1027,10 +1034,30 @@ void host_lstick(float *x, float *y) {
    VSync on: if the display refresh equals the frame rate (59/60 Hz counts as 60), Present(1) paces
    the game; otherwise frames are timed by the clock and shown without tearing. (Present(2+) does not
    throttle reliably in windowed flip mode, so multiples like 72 fps on 144 Hz use the clock.)
-   VSync off: clock pacing, tearing allowed (lowest latency, works with G-Sync / FreeSync). */
+   VSync off: clock pacing, tearing allowed (lowest latency, works with G-Sync / FreeSync).
+   vsync_miss: Present(1) didn't hold the rate (auto_rate), so the clock paces, still without tearing. */
+static int vsync_miss;
 static int vsync_interval(void) {
+    if (vsync_miss) return 0;
     if (!d3d_ok() || !opt.vsync || keys[VK_TAB] || (test_frames && !test_paced) || display_hz <= 0 || PRESENT_FPS <= 0) return 0;
     return abs(display_hz - PRESENT_FPS) <= 1 ? 1 : 0;
+}
+/* VSync paces the game when the rate matches the display, unless Present() doesn't wait: for a minimized window (or a
+   driver that forces VSync off) it returns at once, and the game ran as fast as the PC could (440 fps, 2.7x speed, at
+   165 fps on a 165 Hz screen). So the clock is the floor: up to 2 frames ahead is normal jitter, more waits. The 1/32
+   lets a display slightly faster than the rate (60 on 61 Hz) keep pacing on its own. Returns the ticks waited. */
+static LONGLONG vsync_floor(LARGE_INTEGER *now) {
+    static LONGLONG due;
+    const LONGLONG per = qpf.QuadPart * 1001 / ((LONGLONG)PRESENT_FPS * 1000);
+    QueryPerformanceCounter(now);
+    const LONGLONG t0 = now->QuadPart;
+    due += per - per / 32;
+    if (due < t0) due = t0;
+    while (due - now->QuadPart > 2 * per) {
+        if ((due - 2 * per - now->QuadPart) * 1000 / qpf.QuadPart > 2) Sleep(1);
+        QueryPerformanceCounter(now);
+    }
+    return now->QuadPart - t0;
 }
 
 /* the normal case: 15-bit (shadow) VRAM goes straight to a GPU texture, no 32-bit frame on the CPU */
@@ -2542,7 +2569,7 @@ static void menu_run(void) {
                 if (left * 1000 / qpf.QuadPart > 2) Sleep(1);
             }
             if (now.QuadPart - mnext.QuadPart > qpf.QuadPart / 10) mnext = now; /* fell behind: resync */
-        }                                   /* vsync on: Present() already waits for the display */
+        } else vsync_floor(&mnext);         /* vsync on: Present() already waits for the display */
         {   /* debug: RUGRATS_MENULOG=1 logs the menu frame rate once a second */
             static int ml = -1; static LARGE_INTEGER t0; static int n;
             if (ml < 0) ml = getenv("RUGRATS_MENULOG") != NULL;
@@ -2590,6 +2617,7 @@ static void auto_rate(LONGLONG slept) {
         if (present_fps) { present_fps = 0; update_title(); }
         last_opt = opt.fps;
         last_hz = display_hz;
+        vsync_miss = 0;
         hz_cap = 0;
         n = 0;
     }
@@ -2623,6 +2651,18 @@ static void auto_rate(LONGLONG slept) {
     avg_dt = n ? avg_dt * 0.96 + dt * 0.04 : dt;
     avg_busy = n ? avg_busy * 0.96 + busy * 0.04 : busy;
     n++;
+    /* A frame that misses the display's refresh waits for the next one, and the game runs that much slower. Measured on
+       a 165 Hz screen in a window: 7.5-12 ms per frame instead of 6.06 with the PC's own work at 2-4 ms, against 6.06
+       with the clock. So when VSync is behind for ~1 s the clock takes over, until the rate or the display changes; if
+       the PC really is too slow, the ladder below still lowers the rate. */
+    static int late;
+    late = vsync_interval() > 0 && n > 1 && avg_dt > frame * 1.06 ? late + 1 : 0;
+    if (late > cur) {
+        rt_logf("fps: VSync doesn't hold %d (frame %.2f ms), the clock paces instead\n", cur, avg_dt * 1000.0);
+        vsync_miss = 1;
+        late = n = 0;
+        return;
+    }
     /* Refresh-rate ladder (2026-11-16, user: still rough at 4K / 120 Hz). When the target is the display's refresh
        rate (fps = Hz, or above it once hz_cap found the display holds presents to its refresh), the old steps (120 ->
        115 -> 99 -> 82) could not line up with a fixed 120 Hz display: frames came 8 / 10 / 16 ms apart (judder), and
@@ -2859,7 +2899,7 @@ void host_present(void) {
     /* pace to 59.94 Hz unless fast-forward (Tab held) */
     LONGLONG slept = 0;
     if (synced) {
-        QueryPerformanceCounter(&last_frame); /* Present() waited for the display */
+        slept = vsync_floor(&last_frame); /* Present() waited for the display */
     } else if (!keys[VK_TAB]) {
         /* NTSC vblank is 59.94 Hz; presentation rate is opt.fps scaled the same way */
         LONGLONG target = last_frame.QuadPart + qpf.QuadPart * 1001 / ((LONGLONG)PRESENT_FPS * 1000);
@@ -2967,7 +3007,7 @@ int main(int argc, char **argv) {
     if (argc > 1) snprintf(opt.disc, sizeof opt.disc, "%s", argv[1]);
     if (!opt.disc[0]) {
         if (!getenv("RECOMPLAUNCHER"))   /* RecompLauncher shows its own message for the exit code */
-            MessageBoxA(NULL, "Set disc= in rugrats.ini to your Rugrats (USA) .bin file.", "Rugrats", MB_ICONERROR);
+            MessageBoxA(NULL, "Set disc= in rugrats.ini to your Rugrats .bin file.", "Rugrats", MB_ICONERROR);
         return RT_EXIT_NO_DISC;
     }
     host_init();

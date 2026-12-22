@@ -22,9 +22,11 @@ typedef struct {
     const char *section;            /* non-NULL: a sub-heading row with this text is drawn above the row */
     int tight;                      /* MI_ACTION: right under the row above (no empty row before it) */
 } MenuItem;
+#include "plat.h"
 enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_ENH, T_DEBUG, T_COUNT, T_ACTIONS = T_COUNT };
 static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input", "Enhancements", "Debug" };
 static const char *const off_on[] = { "Off", "On" };
+static const char *const skip_names[] = { "Triangle", "Triangle, X, Start" };
 static const char *const finallevel_names[] = { "Default", "Enhanced" };
 static const char *const shotwalk_names[] = { "Original", "Fixed" };
 static const char *const fplimbs_names[] = { "Hidden", "Shown" };
@@ -34,6 +36,7 @@ static const char *const aa_names[] = { "Off", "Downsample", "Downsample + FXAA"
 static const int v_aa[] = { 0, 1, 2 };
 static const char *const aniso_names[] = { "Off", "2x", "4x", "8x", "16x" };
 static const int v_aniso[] = { 1, 2, 4, 8, 16 };
+static const char *const ao_names[] = { "Off", "Soft", "Strong" };
 static const char *const msaa_names[] = { "Off", "2x", "4x", "8x" };
 static const int v_msaa[] = { 1, 2, 4, 8 };
 static const char *const rcam_names[] = { "Off", "On", "On, auto-center" };
@@ -58,20 +61,17 @@ void ra_apply(void);
 void ra_status(char *out, int n);
 static void show_ra(int v, char *out, int n) { (void)v; ra_status(out, n); }
 #endif
-#ifdef MENU_WS_FILL
-static const int v_ws[] = { 0, 1, 2 };
-static const char *const ws_names[] = { "Off", "16:9", "Fill screen" };
-#endif
+static const int v_ws[] = { WS_OFF, WS_16_9, WS_21_9, WS_FILL };
+static const char *const ws_names[] = { "Off", "16:9", "21:9", "Fill screen" };
 static const int v_scale[] = { 1, 2, 3, 4, 5, 6 };
-static const int v_fps[] = { 60, 75, 100, 120, 144, 150, 240 };
+static const int v_fps[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
 static const int v_vol[] = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
 static const int v_oc[] = { 1, 2, 3, 4, 6, 8 };
 static const int v_res[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
 
 #ifndef MENU_NO_WINDOW
 static void show_scale(int v, char *out, int n) {
-    int w = opt.widescreen ? 320 * v * 4 / 3 : 320 * v;
-    snprintf(out, n, "%dx  (%d x %d)", v, w, 240 * v);
+    snprintf(out, n, "%dx  (%d x %d)", v, window_width(240 * v), 240 * v);
 }
 #endif
 #ifdef __ANDROID__
@@ -122,16 +122,11 @@ static MenuItem menu_items[] = {
     { "Fullscreen", MI_CHOICE, &want_fs, v_bool, 2, off_on, NULL, NULL, "video", "fullscreen", ap_fs,
       "Borderless fullscreen. Also F11 or Alt+Enter.", T_DISPLAY },
 #endif
-#ifdef MENU_WS_FILL
-    { "Widescreen", MI_CHOICE, &opt.widescreen, v_ws, 3, ws_names, NULL, NULL, "video", "widescreen", ap_window,
-      "16:9 or Fill screen: a wider view of the 3D world (Fill screen matches the screen's shape, up to 21:9). "
-      "Stretch 2D picks how menus, HUD and text are shown.", T_DISPLAY },
-#else
-    { "Widescreen", MI_CHOICE, &opt.widescreen, v_bool, 2, off_on, NULL, NULL, "video", "widescreen", ap_window,
-      "16:9 view of the 3D world. Stretch 2D picks how menus, HUD and text are shown.", T_DISPLAY },
-#endif
+    { "Widescreen", MI_CHOICE, &opt.widescreen, v_ws, 4, ws_names, NULL, NULL, "video", "widescreen", ap_window,
+      "A wider view of the 3D world, not a stretched one. Fill screen matches the screen's shape, up to 21:9. "
+      "Stretch 2D picks how menus, HUD and text are shown (Off looks best at 21:9).", T_DISPLAY },
     { "Stretch 2D", MI_CHOICE, &opt.stretch2d, v_bool, 2, off_on, NULL, NULL, "video", "stretch2d", NULL,
-      "On: menus, HUD and text fill the 16:9 screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).", T_DISPLAY },
+      "On: menus, HUD and text fill the wide screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).", T_DISPLAY },
     { "Frame rate", MI_CHOICE, &opt.fps, v_fps, 7, NULL, "%d fps", NULL, "video", "fps", ap_title,
       "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion.", T_DISPLAY },
     { "VSync", MI_CHOICE, &opt.vsync, v_bool, 2, NULL, NULL, show_vsync, "video", "vsync", NULL,
@@ -150,6 +145,10 @@ static MenuItem menu_items[] = {
       "Far and slanted floors and walls stop shimmering: squeezed textures are averaged. Close-up texels stay sharp. GPU renderer.", T_VIDEO },
     { "MSAA", MI_CHOICE, &opt.msaa, v_msaa, 4, msaa_names, NULL, NULL, "video", "msaa", ap_res,
       "Smooth polygon edges by multisampling (GPU renderer). Uses a lot of video memory at high internal resolution (4x at 9x: ~2 GB).", T_VIDEO },
+#ifdef PLAT_D3D11
+    { "Ambient occlusion", MI_CHOICE, &opt.ao, v_aa, 3, ao_names, NULL, NULL, "video", "ao", NULL,
+      "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes.", T_VIDEO },
+#endif
     { "Dithering", MI_CHOICE, &opt.dither, v_dither, 3, dither_names, NULL, NULL, "video", "dither", NULL,
       "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer).", T_VIDEO },
     { "Sub-pixel 3D", MI_CHOICE, &opt.subpixel, v_rcam, 3, subpx_names, NULL, NULL, "video", "subpixel", NULL,
@@ -259,6 +258,9 @@ static MenuItem menu_items[] = {
       "How fast left/right turns the aim in the golf holes, same at any frame rate. Uncorrected: faster at higher fps.", T_GAME },
     { "Skip intro", MI_CHOICE, &opt.skip_intro, v_bool, 2, off_on, NULL, NULL, "game", "skip_intro", NULL,
       "Boot straight to the title: skips the legal screen and logo movies. From the next start.", T_GAME },
+    { "Skip scenes with", MI_CHOICE, &opt.skip_scenes, v_bool, 2, skip_names, NULL, NULL, "game", "skip_scenes", NULL,
+      "The buttons that end a story scene. The original only takes Triangle.",
+      T_GAME },
 #ifndef MENU_NO_DISCORD
     { "Discord status", MI_CHOICE, &opt.discord, v_bool, 2, off_on, NULL, NULL, "discord", "enabled", NULL,
       "Shows the game and the current level in your Discord profile (Discord desktop app must be running).", T_GAME },

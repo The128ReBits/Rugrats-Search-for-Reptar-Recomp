@@ -253,8 +253,9 @@ static PosedActor pa_susie = { "susie", "SUSIE", 0x6f0, KB_CLIP, { 1987, 973, 38
 static uint8_t *kb_img; static uint32_t kb_len; static int kb_state;   /* Susie's RAM image; 1 built, -1 failed */
 static uint32_t kb_r32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static void kb_w32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
-static uint8_t *kb_file(uint32_t lba, uint32_t size) {   /* a file of the player's disc (USA LBAs) */
-    uint8_t *b = malloc(size);
+static uint8_t *kb_file(uint32_t usa_lba, uint32_t size) {   /* a file of the player's disc (USA LBAs) */
+    const uint32_t lba = disc_lba(usa_lba);
+    uint8_t *b = lba ? malloc(size) : NULL;
     static uint8_t sec[2352];
     for (uint32_t i = 0; b && i * 2048 < size; i++) {
         if (!cd_disc_read(lba + i, sec)) { free(b); return NULL; }
@@ -366,6 +367,7 @@ static int pa_load(PosedActor *a) {
     a->ok = -1;
     pa_cfg(a);
     static uint8_t sec[2352];
+    region_clip(&a->lba, &a->nsec, &a->stream);
     const int pre = a->stream >= 0 ? 4 : 0;
     int want = a->f0;
     for (uint32_t lba = a->lba; lba < a->lba + a->nsec && a->nf < PA_MAXF && want <= a->f1; lba++) {

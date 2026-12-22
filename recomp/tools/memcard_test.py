@@ -7,15 +7,16 @@ Runs the exe 4 times (unpaced, scripted pad input via RUGRATS_INPUT) on a fresh 
   4. Load Game (list must show 2 games) -> load slot 2 -> pause -> Save Game -> slot 1 -> overwrite "Yes"
 Checks (from the BIOS memory card trace RUGRATS_MCLOG, the game's debug output RUGRATS_GAMELOG and the card
 image): the save data (0x1580 bytes) and slot index are written / read, the game reaches the level loop after
-each load, no "crc check failed", and the card holds one 'BASLUS-00650Games' file with data.
+each load, no "crc check failed", and the card holds one 'BASLUS-00650Games' file with data (European discs:
+'BESLES-<number>Games', so each language keeps its own saved games).
 Screenshots of every step go to <out>/shots_<n>/ for a human look.
 
-usage: python -I recomp/tools/memcard_test.py [--exe build/Rugrats.exe] [--out build/mctest]
+usage: python -I recomp/tools/memcard_test.py [--exe build/Rugrats.exe] [--out build/mctest] [--delay 0]
 Never touches the user's card or ini: the exe and ini are copied into <out>, saves go to <out>/saves.
 Input timings are 60 Hz test frames; if a future build changes boot/menu timing, the screenshots show where a
-step landed (adjust the times in STEPS).
+step landed (adjust the times in STEPS). The European discs show one more screen before the title: --delay 1100 for SLES-01538, 300 for the others.
 """
-import argparse, os, shutil, subprocess, sys
+import argparse, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -31,14 +32,15 @@ def presses(*items):
 TO_HOUSE = [(1400, START)] + [(t, X) for t in range(1700, 8001, 240)]           # new game, skip intro + hints
 LOAD_SLOT1 = [(1400, START), (2000, DOWN, 40), (2100, X), (2400, X), (2700, LEFT, 80), (2800, X)]
 LOAD_SLOT2 = [(1400, START), (2000, DOWN, 40), (2100, X), (2300, DOWN, 40), (2400, X), (2700, LEFT, 80), (2800, X)]
+INTO_HOUSE = [(t, X) for t in range(3400, 5601, 300)]   # what is shown before the house
 STEPS = [
     ("save new file, slot 1", TO_HOUSE + [(8600, START), (8700, DOWN, 40), (8800, X), (9000, LEFT, 80), (9100, X),
                                           (9400, X), (9700, X)], 10200),
-    ("load slot 1", LOAD_SLOT1 + [(t, X) for t in range(3400, 6401, 300)], 7000),
-    ("load slot 1, save slot 2", LOAD_SLOT1 + [(5000, START), (5100, DOWN, 40), (5200, X), (5400, DOWN, 40),
-                                               (5500, X), (5800, X)], 6600),
-    ("load slot 2, overwrite slot 1", LOAD_SLOT2 + [(5000, START), (5100, DOWN, 40), (5200, X), (5400, X),
-                                                    (5600, LEFT, 80), (5700, X), (6000, X)], 6600),
+    ("load slot 1", LOAD_SLOT1 + INTO_HOUSE, 7000),
+    ("load slot 1, save slot 2", LOAD_SLOT1 + INTO_HOUSE + [(6000, START), (6100, DOWN, 40), (6200, X), (6400, DOWN, 40),
+                                                            (6500, X), (6800, X)], 7600),
+    ("load slot 2, overwrite slot 1", LOAD_SLOT2 + INTO_HOUSE + [(6000, START), (6100, DOWN, 40), (6200, X), (6400, X),
+                                                                 (6600, LEFT, 80), (6700, X), (7000, X)], 7600),
 ]
 
 
@@ -57,6 +59,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=os.path.join(ROOT, "build", "Rugrats.exe"))
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "mctest"))
+    ap.add_argument("--delay", type=int, default=0, help="press everything this many frames later (Europe: 1100, other PAL discs: 300)")
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     os.makedirs(os.path.join(out, "saves"), exist_ok=True)
@@ -69,9 +72,12 @@ def main():
         os.remove(card)  # fresh card (the runtime creates a formatted one)
     ok_all = True
     for n, (name, steps, frames) in enumerate(STEPS, 1):
+        if a.delay:   # START until the title comes, then the menu presses later
+            steps = [(t, START) for t in range(1400, 1200 + a.delay, 200)] + [(i[0] + a.delay,) + i[1:] for i in steps[1:]]
+        frames += a.delay
         env = {k: v for k, v in os.environ.items() if not k.startswith("RUGRATS_")}
         env.update({"RUGRATS_INPUT": presses(*steps), "RUGRATS_TEST": f"{frames},100", "RUGRATS_RES": "1",
-                    "RUGRATS_NOPRESENT": "1", "RUGRATS_MCLOG": "1", "RUGRATS_GAMELOG": "1"})
+                    "RUGRATS_NOPRESENT": "1", "RUGRATS_HIDDEN": "1", "RUGRATS_MCLOG": "1", "RUGRATS_GAMELOG": "1"})
         shots = os.path.join(out, "shots")
         shutil.rmtree(shots, ignore_errors=True)
         p = subprocess.run([os.path.join(out, "Rugrats.exe")], cwd=out, env=env, timeout=600)
@@ -81,8 +87,9 @@ def main():
             shutil.move(shots, dst)
         log = open(os.path.join(out, "rugrats.log"), encoding="latin1").read()
         shutil.copy(os.path.join(out, "rugrats.log"), os.path.join(out, f"log_{n}.txt"))
-        wrote = "B0:35(00000002, 800e3c98, 00001580)  -> 00001580" in log
-        read = "B0:34(00000002, 800e3c98, 00001580)  -> 00001580" in log
+        # the save buffer is at 800e3c98 in the USA game, elsewhere in the European ones
+        wrote = re.search(r"B0:35\(00000002, 80[0-9a-f]{6}, 00001580\)  -> 00001580", log) is not None
+        read = re.search(r"B0:34\(00000002, 80[0-9a-f]{6}, 00001580\)  -> 00001580", log) is not None
         crc = "crc check failed" in log
         fatal = "FATAL" in log or p.returncode != 0
         loaded_level = log.count("level: run db 1")
@@ -96,7 +103,7 @@ def main():
         ok_all &= ok
         print(f"[{n}] {name}: {'PASS' if ok else 'FAIL'}  " + ", ".join(f"{k}={'yes' if v else 'NO'}" for k, v in checks.items()))
     files = card_files(card) if os.path.exists(card) else []
-    good = len(files) == 1 and files[0][0].startswith("BASLUS-00650") and files[0][1] > 0
+    good = len(files) == 1 and re.match(r"BASLUS-00650|BESLES-\d{5}", files[0][0]) is not None and files[0][1] > 0
     ok_all &= good
     print(f"card: {files} -> {'PASS' if good else 'FAIL'}")
     print("RESULT:", "PASS" if ok_all else "FAIL", f"(screenshots in {out}\\shots_N, logs log_N.txt)")

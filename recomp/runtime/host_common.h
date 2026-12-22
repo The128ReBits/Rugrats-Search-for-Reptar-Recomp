@@ -39,5 +39,7 @@ FILE *log_open(const char *dir, const char *sep);
    24-bit movie frames, a native-size black frame when the display is off */
 void host_frame_rgb32(uint32_t **fb, size_t *cap, int *fb_w, int *fb_h);
 
-/* 1 = this frame is shown 4:3 inside the 16:9 window (Stretch 2D Off while a movie plays) */
-int frame_43(void);
+/* widescreen: the shape of the picture in a cw x ch window, the width of a window ch lines high, F9 */
+double frame_aspect(int cw, int ch);
+int window_width(int ch);
+void widescreen_toggle(void);

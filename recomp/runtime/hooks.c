@@ -11,7 +11,13 @@ static int trace_fps = -1;
 static uint32_t frame_counter;
 uint32_t hooks_frame(void) { return frame_counter; }
 
+/* The European games' music player (libsnd SsSetTickMode) counts on 50 refreshes a second and runs at our 60, so every
+   song was a fifth too fast. 800c3390 = 5: it ticks once a refresh; 800e9cfc = the refreshes a second it reckons with. */
+static void pal_music(void) {
+    if (REGION_PAL && mem_r32(0x800C3390u) == 5 && mem_r32(0x800E9CFCu) == 50) mem_w32(0x800E9CFCu, 60);
+}
 void hooks_vblank(void) {
+    pal_music();
     frame_counter++;
     void hooks_level_vblank(void);
     hooks_level_vblank();
@@ -249,12 +255,29 @@ int rt_hook_8001ceb4(void) {
     return 1;
 }
 
+/* The European games count 6 ticks of 1/300 s per screen refresh: right at their 50 Hz, but we show 60 as in the USA
+   game, where they would run a fifth too fast. So: 5 a refresh, as the USA one's own function does. */
+static void step_store(uint32_t ticks, uint32_t secs) {
+    const uint32_t gp = cpu.r[28];
+    uint32_t idx = (mem_r16(gp + 154) + 1) & 0xFFFF;
+    if ((int16_t)idx >= 32) idx = 0;
+    mem_w32(gp + 156, ticks);
+    mem_w32(gp + 160, secs);
+    mem_w16(gp + 154, idx);
+    mem_w32(0x800CE0B8u + idx * 4, ticks);
+}
+static int pal_step(uint32_t d) {
+    if (d > 8) d = 8;
+    step_store(d * 5, d * 4096 / 60);
+    return 1;
+}
 int rt_hook_8001ce48(void) {
     uint32_t d = cpu.r[4];
     n_step++;
     if (!opt.fixed_timestep) {
         step_hist[d < 9 ? d : 9]++; game_ticks += d * 5;
         { void hooks_dmg_tick(uint32_t t); hooks_dmg_tick(d * 5); }
+        if (REGION_PAL) return pal_step(d);
         return 0;
     }
     if (!step_init) { step_init = 1; step_last_cycles = cpu.cycles - CYCLES_PER_FRAME; }
@@ -279,13 +302,7 @@ int rt_hook_8001ce48(void) {
     game_ticks += ticks;
     { void hooks_dmg_tick(uint32_t t); hooks_dmg_tick(ticks); }
 
-    uint32_t gp = cpu.r[28];
-    mem_w32(gp + 156, ticks);
-    mem_w32(gp + 160, secs);
-    uint32_t idx = (mem_r16(gp + 154) + 1) & 0xFFFF;
-    if ((int16_t)idx >= 32) idx = 0;
-    mem_w16(gp + 154, idx);
-    mem_w32(0x800CE0B8u + idx * 4, ticks);
+    step_store(ticks, secs);
     return 1;
 }
 
@@ -370,6 +387,9 @@ int rt_hook_8008b398(void) {
 void f_8008b448(void);
 static int movie_active;
 int hooks_movie_active(void) { return movie_active; }
+/* The widest picture that suits what is on screen. Movie frames are MDEC pictures uploaded straight into VRAM, which
+   the layer squeeze (gpu.c sq_*) can't reach; the picture fills the display area, so 4:3 (black bars) is exact. */
+double hooks_max_aspect(void) { return movie_active && !opt.stretch2d ? 4.0 / 3.0 : 21.0 / 9.0; }
 int rt_hook_8008b448(void) {
     static int done, inside;
     if (inside) return 0;
@@ -1074,6 +1094,7 @@ int rt_hook_80018c38(void) {
     hooks_level_vbl = hooks_frame();
     if (hooks_level != 0) { void hooks_db0_check(void); hooks_db0_check(); }   /* db 0's stand-ins after a state load */
     if (hooks_level == 8) { int icm_restore(void); icm_restore(); }   /* again: a reload or quick load of db 8 */
+    { void tex_level(void); tex_level(); }   /* texpack.c */
     rt_logf("level: run db %d (mode %u) at vblank %u\n", hooks_level, cpu.r[4], hooks_level_vbl);
     if (level_want == -2) {
         const char *e = getenv("RUGRATS_LEVEL");
@@ -1107,6 +1128,15 @@ void hooks_level_request(int db) {
    table 0x80012820 (code 80017c70) gives db 8, 19 and 22 the multiplayer camera mode (0x800C3FB0 = 1 -> the player's
    camera is the never-filled 2nd camera 0x800DE550, nothing is drawn); db 19's entry is pointed at the single-player
    case 80017cb0. Written only when db 19 is requested, so other levels never see a change. LBAs are the USA disc's. */
+#define FILE_SLOT(usa_id) (0x800B2C40u + FID((uint32_t)(usa_id)) * 8)   /* {place, size} of a file, by its USA id */
+static void file_slot_set(uint32_t usa_id, uint32_t usa_lba, uint32_t size) {
+    mem_w32(FILE_SLOT(usa_id), disc_lba(usa_lba) - REGION_LBA);
+    mem_w32(FILE_SLOT(usa_id) + 4, size);
+}
+static void file_slot_copy(uint32_t to, uint32_t from) {
+    mem_w32(FILE_SLOT(to), mem_r32(FILE_SLOT(from)));
+    mem_w32(FILE_SLOT(to) + 4, mem_r32(FILE_SLOT(from) + 4));
+}
 static void bebad_restore(void) {
     static const uint32_t slot[][3] = {   /* file id, LBA, size */
         { 453, 123616, 348584 },  /* LEVEL19.BIN */   { 485, 123787, 46364 },   /* LEVEL19.COL */
@@ -1117,23 +1147,12 @@ static void bebad_restore(void) {
     int anim_db = 16, mod_db = 16;
     { const char *e = getenv("RUGRATS_BEBADANIM"); if (e) anim_db = atoi(e); }   /* debug: animation-set donor */
     { const char *e = getenv("RUGRATS_BEBADMOD"); if (e) mod_db = atoi(e); }     /* debug: model / voice donor */
-    for (unsigned i = 0; i < sizeof slot / sizeof slot[0]; i++) {
-        mem_w32(0x800B2C40u + slot[i][0] * 8, slot[i][1]);
-        mem_w32(0x800B2C40u + slot[i][0] * 8 + 4, slot[i][2]);
-    }
-    for (unsigned i = 0; i < sizeof base / sizeof base[0]; i++) {
-        uint32_t from = i < 3 ? (uint32_t)mod_db : (uint32_t)anim_db;
-        uint32_t src = 0x800B2C40u + (base[i] + from) * 8, dst = 0x800B2C40u + (base[i] + 19u) * 8;
-        mem_w32(dst, mem_r32(src));
-        mem_w32(dst + 4, mem_r32(src + 4));
-    }
+    for (unsigned i = 0; i < sizeof slot / sizeof slot[0]; i++) file_slot_set(slot[i][0], slot[i][1], slot[i][2]);
+    for (unsigned i = 0; i < sizeof base / sizeof base[0]; i++)
+        file_slot_copy(base[i] + 19u, base[i] + (i < 3 ? (uint32_t)mod_db : (uint32_t)anim_db));
     {   /* debug: RUGRATS_BEBADTEX=<db> = that level's texture file (A.RAW) instead of DB19A.RAW */
         const char *e = getenv("RUGRATS_BEBADTEX");
-        if (e) {
-            uint32_t src = 0x800B2C40u + (499u + (uint32_t)atoi(e)) * 8, dst = 0x800B2C40u + 518u * 8;
-            mem_w32(dst, mem_r32(src));
-            mem_w32(dst + 4, mem_r32(src + 4));
-        }
+        if (e) file_slot_copy(518, 499u + (uint32_t)atoi(e));
     }
     mem_w32(0x80012820u + 19 * 4, 0x80017CB0u);
     rt_logf("level: Be Bad (db 19) restored: file slots filled, models db %d, animations db %d, single-player camera\n",
@@ -1160,11 +1179,7 @@ static void db22_restore(void) {
     static const uint16_t base[] = { 274, 306, 338 };   /* ANM FRM ROT */
     int anim_db = 21;
     { const char *e = getenv("RUGRATS_DB22ANIM"); if (e) anim_db = atoi(e); }
-    for (unsigned i = 0; i < sizeof base / sizeof base[0]; i++) {
-        const uint32_t src = 0x800B2C40u + (base[i] + (uint32_t)anim_db) * 8, dst = 0x800B2C40u + (base[i] + 22u) * 8;
-        mem_w32(dst, mem_r32(src));
-        mem_w32(dst + 4, mem_r32(src + 4));
-    }
+    for (unsigned i = 0; i < sizeof base / sizeof base[0]; i++) file_slot_copy(base[i] + 22u, base[i] + (uint32_t)anim_db);
     mem_w32(0x80012820u + 22 * 4, 0x80017CB0u);
     if (!mem_r32(0x800B82E8u + 22 * 4)) mem_w32(0x800B82E8u + 22 * 4, mem_r32(0x800B82E8u + 21 * 4));
     db22_lp_fix = 1;
@@ -1253,10 +1268,11 @@ int rt_hook_8001d480(void) {
 /* Hub World Enhancements (hubrooms.c): the game's file readers take the file id in a0; the object pool setup the db */
 void hubrooms_file(uint32_t id), hubrooms_pool(uint32_t db), crbath_file(uint32_t id), garage_file(uint32_t id);   /* crbath.c: Cookie Race bathroom */
 static void night_file(uint32_t id);   /* Let There Be Light night colours: its model file is read again */
-int rt_hook_80019794(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); garage_file(cpu.r[4]); night_file(cpu.r[4]); return 0; }
-int rt_hook_80019a04(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); garage_file(cpu.r[4]); night_file(cpu.r[4]); return 0; }
-int rt_hook_80019da4(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); garage_file(cpu.r[4]); night_file(cpu.r[4]); return 0; }
-int rt_hook_8001a058(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); garage_file(cpu.r[4]); night_file(cpu.r[4]); return 0; }
+static void file_read(uint32_t id) { hubrooms_file(id); crbath_file(id); garage_file(id); night_file(id); }
+int rt_hook_80019794(void) { file_read((uint32_t)usa_file((int)cpu.r[4])); return 0; }
+int rt_hook_80019a04(void) { file_read((uint32_t)usa_file((int)cpu.r[4])); return 0; }
+int rt_hook_80019da4(void) { file_read((uint32_t)usa_file((int)cpu.r[4])); return 0; }
+int rt_hook_8001a058(void) { file_read((uint32_t)usa_file((int)cpu.r[4])); return 0; }
 static int hubblk_done;   /* hub alphabet block shown this level load (hooks_hubblock_frame) */
 int rt_hook_80046340(void) { hubblk_done = 0; hubrooms_pool(cpu.r[4]); return 0; }
 void hooks_keep_progress_snap(void);
@@ -1311,13 +1327,9 @@ static void db0_restore(void) {
     uint32_t cd_db0_sheet_lba(void);
     int ad = 21;
     { const char *a = getenv("RUGRATS_DB0ANIM"); if (a) ad = atoi(a); }
-    for (int i = 0; i < 3; i++) {
-        const uint32_t src = 0x800B2C40u + (db0_slot[i][0] + (uint32_t)ad) * 8, dst = 0x800B2C40u + db0_slot[i][0] * 8;
-        mem_w32(dst, mem_r32(src));
-        mem_w32(dst + 4, mem_r32(src + 4));
-    }
-    mem_w32(0x800B2C40u + 499 * 8, cd_db0_sheet_lba());
-    mem_w32(0x800B2C40u + 499 * 8 + 4, 576 * 256 * 2);
+    for (int i = 0; i < 3; i++) file_slot_copy(db0_slot[i][0], db0_slot[i][0] + (uint32_t)ad);
+    mem_w32(FILE_SLOT(499), cd_db0_sheet_lba());
+    mem_w32(FILE_SLOT(499) + 4, 576 * 256 * 2);
     int sd = 16;
     { const char *a = getenv("RUGRATS_DB0SFX"); if (a) sd = atoi(a); }
     const uint32_t row = mem_r32(0x800B82E8u + 4u * (uint32_t)sd);   /* that level's music row: its effects bank */
@@ -1326,17 +1338,14 @@ static void db0_restore(void) {
     rt_logf("level: db 0 restored: animations db %d, effects bank file %u, texture sheet 576 wide with stand-in room textures\n", ad, sfx);
 }
 static void db0_undo(void) {
-    for (int i = 0; i < 4; i++) {
-        mem_w32(0x800B2C40u + db0_slot[i][0] * 8, db0_slot[i][1]);
-        mem_w32(0x800B2C40u + db0_slot[i][0] * 8 + 4, db0_slot[i][2]);
-    }
+    for (int i = 0; i < 4; i++) file_slot_set(db0_slot[i][0], db0_slot[i][1], db0_slot[i][2]);
     mem_w16(0x800B8182u, 151);   /* music row 14: the menus' effects bank DB00SFX */
     rt_logf("level: db 0 files put back for the menus\n");
 }
 /* RAM says (save states carry it): db 0's slots still point at the stand-ins -> put them back */
 static void db0_check(void) {
     uint32_t cd_db0_sheet_lba(void);
-    if (mem_r32(0x800B2C40u + 499 * 8) == cd_db0_sheet_lba()) db0_undo();
+    if (mem_r32(FILE_SLOT(499)) == cd_db0_sheet_lba()) db0_undo();
 }
 void hooks_db0_check(void) { db0_check(); }
 void hooks_next_db(int db) { next_db_override = db; }
@@ -3003,7 +3012,19 @@ static uint8_t analog_byte(float c) {
 }
 int hooks_golf_holding(void);
 int hooks_freecam_engaged(void);
+/* "Skip scenes with": the scene player only ends on a new press of Triangle. While one runs, a new press of Start or
+   Cross reaches the decoder as Triangle too (slot n+1 holds button bit n's last frames, newest in bit 0). */
+static void skip_scene_press(void) {
+    enum { START = 3, TRIANGLE = 12, CROSS = 14 };
+    const uint32_t b = 0x800CDBB0u;
+    if (!opt.skip_scenes || !hooks_cutscene_running() || mem_r8(b) != 0) return;
+    const uint32_t up = mem_r16(b + 2);
+    if ((!(up >> START & 1) && !(mem_r32(0x800CDA18u + 4 * (START + 1)) & 1)) ||
+        (!(up >> CROSS & 1) && !(mem_r32(0x800CDA18u + 4 * (CROSS + 1)) & 1)))
+        mem_w16(b + 2, up & ~(1u << TRIANGLE));
+}
 int rt_hook_8001acc0(void) {
+    skip_scene_press();
     analog_live = 0;
     if (!opt.analog_move) return 0;
     const uint32_t b = 0x800CDBB0u;                 /* port 1 */
@@ -3282,10 +3303,11 @@ int rt_hook_8003f934(void) {
                 (int32_t)mem_r32(obj + 28), (int32_t)mem_r32(obj + 32)); }
     int gpu_sq_mode(void);
     if (gpu_sq_mode()) {   /* Stretch 2D Off: the HUD layer is squeezed on the GPU, so draw the icon as on a 4:3 screen */
+        const int ws = opt.widescreen;
         inside = 1;
-        opt.widescreen = 0;
+        opt.widescreen = WS_OFF;
         f_8003f934();
-        opt.widescreen = 1;
+        opt.widescreen = ws;
         inside = 0;
         return 1;
     }
@@ -3310,10 +3332,11 @@ int rt_hook_8002407c(void) {
     static int inside, env = -1;
     if (env < 0) { const char *e = getenv("RUGRATS_HUDGTE"); env = e ? atoi(e) != 0 : 1; }
     if (inside || !env || !opt.widescreen || cpu.r[31] != 0x8008f720u) return 0;
+    const int ws = opt.widescreen;
     inside = 1;
-    opt.widescreen = 0;
+    opt.widescreen = WS_OFF;
     f_8002407c();
-    opt.widescreen = 1;
+    opt.widescreen = ws;
     inside = 0;
     return 1;
 }
@@ -3409,7 +3432,7 @@ int rt_hook_8007f5a8(void) {
    2500 units (the game's entrance range), same room, and only while no other entrance label is running (the Egg Hunt
    basket is ~2490 away and labels draw at the same screen spot). The label's difficulty line says "Final" in red: for
    the TV's calls only, the level-7 entry of the difficulty jump table (0x80013790, normally the green "Easy" case) is
-   pointed at the red "Hard" case 80049fa8 and the "Hard" string (0x800C4758, 8-byte slot) reads "Final"; both are put
+   pointed at the red "Hard" case 80049fa8 and the "Hard" text reads "Final"; both are put
    back right after. Other entrances are never touched. Runs once per game frame from the timer-pass hook. */
 void f_80094b8c(void);
 void f_80072b48(void);
@@ -3482,11 +3505,22 @@ static void tv_frame(void) {
    model from DB13MOD) in the garage; matched by position too.
    Here, once per game frame: until bit 21 is set it is a plain bottle (obj+84 = 0 and obj+108 = 0: no Triangle, no
    label); once set, obj+84 = 8004f78c and obj+108 = 21. The label's difficulty line (db 21 = the green "Easy" case)
-   reads "Bonus" for this object only (the "Easy" pointer 0x800BB85C is pointed at a borrowed 8-byte string slot,
-   both put back after the call). Only the hub's merged object file has the bottle, so Chuckie's Glasses (whose rooms
+   reads "Bonus" for this object only (the "Easy" text's pointer is pointed at our own word on the game's stack,
+   put back after the call). Only the hub's merged object file has the bottle, so Chuckie's Glasses (whose rooms
    it came from) and Touchdown Tommy are untouched. RUGRATS_BONUSFORCE=1 opens them without the clear (tests). */
 int hubrooms_on(void);
-#define BONUS_SLOT 0x800C4758u     /* the "Hard" string's 8-byte slot, borrowed during the call */
+void f_80049eec(void);
+/* the label function with another word in place of a difficulty's (its USA text id) */
+static void label_as(int text, const char *word) {
+    const uint32_t ptr = 0x800BB4ECu + (uint32_t)text_id(text) * 4, was = mem_r32(ptr);
+    const uint32_t sp = cpu.r[29], str = sp - 8;   /* under it the 16 bytes the callee may use of its caller's stack */
+    for (int i = 0; i < 8; i++) mem_w8(str + (uint32_t)i, i < (int)strlen(word) ? (uint8_t)word[i] : 0);
+    mem_w32(ptr, str);
+    cpu.r[29] = sp - 24;
+    f_80049eec();
+    cpu.r[29] = sp;
+    mem_w32(ptr, was);
+}
 /* hubrooms.c bonus[]; matched by x / z too, so only the spawned entrances are ever locked or relabelled */
 static const struct { uint16_t id; uint8_t db; int32_t x, z; } bonus_ent[] = {
     { 259, 21, 35600, -6469 }, { 798, 17, 7216, 39404 }, { 67, 20, 49738, 12310 } };
@@ -3523,25 +3557,19 @@ int rt_hook_80049eec(void) {
     if (!lbl_redraw && lbl_nfired < 16) lbl_fired[lbl_nfired++] = cpu.r[4];
     uint32_t o = cpu.r[4];
     if (o && mem_r32(0x800C5678u) == 1 && bonus_is(o)) {
-        uint32_t ep = mem_r32(0x800BB85Cu), s0 = mem_r32(BONUS_SLOT), s1 = mem_r32(BONUS_SLOT + 4);
-        mem_w32(BONUS_SLOT, 0x756e6f42u);                         /* "Bonu" */
-        mem_w32(BONUS_SLOT + 4, 0x00000073u);                     /* "s\0\0\0" */
-        mem_w32(0x800BB85Cu, BONUS_SLOT);
         inside = 1;
-        f_80049eec();
+        label_as(220, "Bonus");                                   /* "Easy" */
         inside = 0;
-        mem_w32(0x800BB85Cu, ep); mem_w32(BONUS_SLOT, s0); mem_w32(BONUS_SLOT + 4, s1);
         return 1;
     }
     if (!o || o != tv_obj || mem_r8(o + 108) != 7) return 0;
-    uint32_t jt = mem_r32(0x80013790u), s0 = mem_r32(0x800C4758u), s1 = mem_r32(0x800C475Cu);
+    static const char *const word[] = { "Final", "Final", "Finale", "Finale", "Finale", "Final" };   /* by GAME_ */
+    uint32_t jt = mem_r32(0x80013790u);
     mem_w32(0x80013790u, 0x80049fa8u);                          /* level 7 -> the red "Hard" case */
-    mem_w32(0x800C4758u, 0x616e6946u);                          /* "Fina" */
-    mem_w32(0x800C475Cu, 0x0000006cu);                          /* "l\0\0\0" */
     inside = 1;
-    f_80049eec();
+    label_as(221, word[REGION_LANG]);                           /* "Hard" */
     inside = 0;
-    mem_w32(0x80013790u, jt); mem_w32(0x800C4758u, s0); mem_w32(0x800C475Cu, s1);
+    mem_w32(0x80013790u, jt);
     return 1;
 }
 int rt_hook_80050fd0(void) {
@@ -4340,10 +4368,10 @@ int rt_hook_80031b84(void) {
         return 1;
     }
     if (!in && dark_panel(cpu.r[4])) {   /* Visitors from Outer Space lights-off panel: no widescreen squeeze */
-        const int prev = gte_dcls;
-        opt.widescreen = 0; gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
+        const int prev = gte_dcls, ws = opt.widescreen;
+        opt.widescreen = WS_OFF; gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
         f_80031b84();
-        opt.widescreen = 1; gte_dcls = prev; gte_near_sort = 0; in = 0;
+        opt.widescreen = ws; gte_dcls = prev; gte_near_sort = 0; in = 0;
         near_pass = 0; near_hide = 0; near_slot = -1;
         return 1;
     }
@@ -5148,7 +5176,7 @@ int rt_hook_8008da4c(void) {
    dropped; only 2041-2046 (in both tables) played, and Restored Lines swapped the hub's 29 196 200 225 into Gold
    Rush's chatter. Its chatter 800813a0 asks for ids 0..4 (only 4 is in DB01), and its triggers only for ids < 5 (SFX)
    (RAM scan 2026-11-26). Here: when db 17's bank loads, point its two slots at DB17's own files. Only if the slots
-   hold the known hub values (USA disc). RUGRATS_GOLDRUSHVOX=0 = original. */
+   hold the known hub values, and the disc has the files (the German, Dutch and Spanish ones don't). RUGRATS_GOLDRUSHVOX=0 = original. */
 int rt_hook_8008d8e8(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_GOLDRUSHVOX"); on = !e || atoi(e) != 0; }
@@ -5157,11 +5185,12 @@ int rt_hook_8008d8e8(void) {
         { 0x249 + 17, 116333, 208, 123006, 204 },          /* DB17/SPEECHTB.DAT */
         { 0x269 + 17, 175162, 5830656, 227906, 6438912 },  /* SOUND/XA/DB17.ISF */
     };
+    if (!disc_lba(slot[0][3]) || !disc_lba(slot[1][3])) return 0;
     for (int i = 0; i < 2; i++) {
-        const uint32_t a = 0x800B2C40u + slot[i][0] * 8;
-        if (mem_r32(a) == slot[i][1] && mem_r32(a + 4) == slot[i][2]) {
-            mem_w32(a, slot[i][3]); mem_w32(a + 4, slot[i][4]);
-            rt_logf("vox: Gold Rush voice bank file %u -> own (lba %u)\n", slot[i][0], slot[i][3]);
+        const uint32_t a = FILE_SLOT(slot[i][0]);
+        if (mem_r32(a) == disc_lba(slot[i][1]) - REGION_LBA && mem_r32(a + 4) == region_size(slot[i][1], slot[i][2])) {
+            file_slot_set(slot[i][0], slot[i][3], region_size(slot[i][3], slot[i][4]));
+            rt_logf("vox: Gold Rush voice bank file %u -> own (lba %u)\n", slot[i][0], disc_lba(slot[i][3]));
         }
     }
     return 0;
@@ -5571,7 +5600,7 @@ int rt_hook_80094978(void) {
    up the "You did it!" text with 80094178: three line objects (0x2c bytes each) at 0x800E7300 (yellow, pink, pink)
    and their drop shadows at 0x800E7390 (x + 2, y + 2); +0x14 = string, +8 = x, +0xa = y; 8002e144(obj, 1) centres
    a line. After that screen we point the lines at our two strings, hide the third and run 80093048 again.
-   The strings borrow 64 bytes of memory-card / "You did it!" text at 0x80015EBC (unused here), put back after. */
+   The strings are put on the game's stack for the time of the call. */
 void f_80093048(void);
 void f_8002e144(void);
 int rt_hook_80093048(void) {
@@ -5580,14 +5609,17 @@ int rt_hook_80093048(void) {
     if (inside || ra != 0x800949d0u || !opt.final_level) return 0;
     inside = 1;
     f_80093048();                                              /* "You did it!" */
-    const uint32_t T = 0x800E7300u, SH = 0x800E7390u, STR = 0x80015EBCu, L = 0x2cu;
-    static const char top[] = "Final level unlocked!", bot[] = "Go see what's on TV!";
-    uint8_t keep[64];
-    for (int i = 0; i < 64; i++) keep[i] = mem_r8(STR + i);
-    uint32_t a_top = STR, a_bot = STR + sizeof top, a_none = a_bot + sizeof bot;
-    for (unsigned i = 0; i < sizeof top; i++) mem_w8(a_top + i, (uint8_t)top[i]);
-    for (unsigned i = 0; i < sizeof bot; i++) mem_w8(a_bot + i, (uint8_t)bot[i]);
-    mem_w8(a_none, 0);
+    const uint32_t T = 0x800E7300u, SH = 0x800E7390u, L = 0x2cu;
+    static const char *const say[][2] = {   /* by GAME_ */
+        { "Final level unlocked!", "Go see what's on TV!" }, { "Dernier niveau ouvert !", "Regarde la TV !" },
+        { "Letztes Level frei!", "Schau auf den Fernseher!" }, { "Livello finale sbloccato!", "Guarda la TV!" },
+        { "Laatste level open!", "Kijk op de TV!" }, { "Nivel final abierto", "Mira la tele" } };
+    const char *top = say[REGION_LANG][0], *bot = say[REGION_LANG][1];
+    const uint32_t sp = cpu.r[29], a_top = sp - 64, a_bot = sp - 32, a_none = sp - 4;
+    for (unsigned i = 0; i < 64; i++) mem_w8(a_top + i, 0);
+    for (unsigned i = 0; top[i]; i++) mem_w8(a_top + i, (uint8_t)top[i]);
+    for (unsigned i = 0; bot[i]; i++) mem_w8(a_bot + i, (uint8_t)bot[i]);
+    cpu.r[29] = sp - 80;
     uint32_t okeep[2][3][3];                                   /* string, x, y of each line + shadow */
     for (int s = 0; s < 2; s++)
         for (int n = 0; n < 3; n++) {
@@ -5614,7 +5646,7 @@ int rt_hook_80093048(void) {
             uint32_t o = (s ? SH : T) + n * L;
             mem_w32(o + 0x14, okeep[s][n][0]); mem_w16(o + 8, (uint16_t)okeep[s][n][1]); mem_w16(o + 0xa, (uint16_t)okeep[s][n][2]);
         }
-    for (int i = 0; i < 64; i++) mem_w8(STR + i, keep[i]);
+    cpu.r[29] = sp;
     inside = 0;
     return 1;
 }
@@ -5971,8 +6003,9 @@ static int gpa_load(void) {
     if (gpa_ok) return gpa_ok > 0;
     gpa_ok = -1;
     static uint8_t sec[2352];
-    if (!cd_disc_read(26, sec) || cutp_r32(sec + 24, 0) != 0xF00DBABEu) { rt_logf("grandpa: OPEN.BIN header not found\n"); return 0; }
-    for (uint32_t lba = 27; lba < 26 + 7071 && gpa_nf < GPA_MAXF; lba++) {
+    const uint32_t first = disc_lba(26);
+    if (!first || !cd_disc_read(first, sec) || cutp_r32(sec + 24, 0) != 0xF00DBABEu) { rt_logf("grandpa: OPEN.BIN header not found\n"); return 0; }
+    for (uint32_t lba = first + 1; lba < first + 7071 && gpa_nf < GPA_MAXF; lba++) {
         if (!cd_disc_read(lba, sec)) break;
         if (sec[18] != 0x08) continue;                         /* data sectors only (XA audio / padding: not 0x08) */
         const uint8_t *p = sec + 24;
@@ -6145,7 +6178,7 @@ static int gpa_eye_disc(int frame) {
     static int ok = 0;   /* 1 = sector read and checked, -1 = failed */
     if (!ok) {
         const uint8_t *d = sec + 24;
-        ok = cd_disc_read(GPA_EYES_LBA, sec) && cutp_r32(d, 0) == 0x10u && cutp_r32(d + 4, 0) == 0x08u &&
+        ok = disc_lba(GPA_EYES_LBA) && cd_disc_read(disc_lba(GPA_EYES_LBA), sec) && cutp_r32(d, 0) == 0x10u && cutp_r32(d + 4, 0) == 0x08u &&
              cutp_r32(d + 52, 0) == 0x60cu && cutp_r32(d + 56, 0) == (256u | 384u << 16) && cutp_r32(d + 60, 0) == (8u | 96u << 16) ? 1 : -1;
         if (ok < 0) rt_logf("grandpa: GREYES.TIM not found at LBA %u\n", GPA_EYES_LBA);
     }
@@ -6597,7 +6630,7 @@ int rt_hook_8006f644(void) {
        hub's music level). While db 0's slots are in use the egg plays the Training Level's splat instead (user). */
     if (cpu.r[4] == 0x85) {
         uint32_t cd_db0_sheet_lba(void);
-        if (mem_r32(0x800B2C40u + 499 * 8) == cd_db0_sheet_lba()) cpu.r[4] = 0xb1;
+        if (mem_r32(FILE_SLOT(499)) == cd_db0_sheet_lba()) cpu.r[4] = 0xb1;
     }
     if (!on || cpu.r[4] != 0x5d || cpu.r[31] != 0x8005cbfcu) return 0;
     uint32_t fc = mem_r32(0x800C3F24u);              /* game frame counter, +1 per game frame */
@@ -7740,14 +7773,13 @@ static uint8_t arch_rec[ARCH_MAX];
 static uint32_t arch_len;
 static uint32_t arch_index;
 static int arch_state;           /* 0 = not loaded yet, 1 = loaded, -1 = failed (never retried) */
-int cd_disc_read(uint32_t lba, uint8_t *out);
 static int arch_file_read(uint32_t lba, uint32_t size, uint32_t off, uint8_t *out, uint32_t n) {
     if (off + n > size) return 0;
     uint8_t sec[2352];
     for (uint32_t done = 0; done < n;) {
         const uint32_t pos = off + done, s = pos / 2048, in = pos % 2048;
         int hub_sector(uint32_t lba, uint8_t *out);   /* the slot may point at the merged house (hubrooms.c) */
-        if (!hub_sector(lba + s, sec) && !cd_disc_read(lba + s, sec)) return 0;
+        if (!hub_sector(lba + s, sec) && !cd_table_read(lba + s, sec)) return 0;
         uint32_t k = 2048 - in;
         if (k > n - done) k = n - done;
         memcpy(out + done, sec + 24 + in, k);   /* mode 2 form 1: 24 header bytes, 2048 data */
@@ -7761,7 +7793,7 @@ static uint32_t arch_rd32(const uint8_t *p) { return (uint32_t)p[0] | p[1] << 8 
    Portrait below. Vertex count = low half of +0x10 (the high half counts the colour table). */
 static int mod_rec_load(uint32_t file, uint32_t id, uint8_t *rec, uint32_t max, uint32_t *len_out, uint32_t *index,
                         const char *tag, int lg) {
-    const uint32_t lba = mem_r32(0x800B2C40u + file * 8), size = mem_r32(0x800B2C40u + file * 8 + 4);
+    const uint32_t lba = mem_r32(FILE_SLOT(file)), size = mem_r32(FILE_SLOT(file) + 4);
     uint8_t hd[8];
     if (!size || !arch_file_read(lba, size, 0, hd, 8) || arch_rd32(hd) != 0xc0de0001u) {
         rt_logf("%s: model bank not readable (file id %u, lba %u, size %u)\n", tag, file, lba, size); return 0;
@@ -7879,7 +7911,7 @@ static int port_lg = -1;
 static void port_load(void) {
     port_state = -1;
     if (!mod_rec_load(PORT_MODF, PORT_ID, port_rec, PORT_MAX, &port_len, &port_index, "portrait", port_lg)) return;
-    const uint32_t lba = mem_r32(0x800B2C40u + PORT_RAWF * 8), size = mem_r32(0x800B2C40u + PORT_RAWF * 8 + 4);
+    const uint32_t lba = mem_r32(FILE_SLOT(PORT_RAWF)), size = mem_r32(FILE_SLOT(PORT_RAWF) + 4);
     if (size != 576u * 256u * 2u) { rt_logf("portrait: sheet file %u has %u bytes\n", PORT_RAWF, size); return; }
     uint8_t row[48];
     for (int y = 0; y < 32; y++) {

@@ -60,7 +60,6 @@
 #include "cpu.h"
 #include "savestate.h"
 
-int cd_disc_read(uint32_t lba, uint8_t *out);
 extern const unsigned char game_exe[];
 
 #define HUB_LBA   442000u          /* first virtual sector (icecream.c uses 440000..441023) */
@@ -207,7 +206,7 @@ static int lg = -1;
 
 /* the disc's own table entry (the program image, untouched by mods and by us) */
 static void exe_entry(uint32_t id, uint32_t *lba, uint32_t *size) {
-    const unsigned char *p = game_exe + 0x800 + (FILE_TAB - 0x80010000u) + id * 8;
+    const unsigned char *p = game_exe + 0x800 + (FILE_TAB - 0x80010000u) + FID(id) * 8;
     *lba = rd32(p); *size = rd32(p + 4);
 }
 static uint8_t *disc_file(uint32_t id, uint32_t *size, uint8_t sub[4]) {
@@ -217,7 +216,7 @@ static uint8_t *disc_file(uint32_t id, uint32_t *size, uint8_t sub[4]) {
     uint8_t *b = malloc(*size), sec[2352];
     if (!b) return NULL;
     for (uint32_t s = 0; s * 2048 < *size; s++) {
-        if (!cd_disc_read(lba + s, sec)) { free(b); return NULL; }
+        if (!cd_table_read(lba + s, sec)) { free(b); return NULL; }
         if (s == 0 && sub) memcpy(sub, sec + 16, 4);
         uint32_t k = *size - s * 2048 < 2048 ? *size - s * 2048 : 2048;
         memcpy(b + s * 2048, sec + 24, k);
@@ -1493,7 +1492,7 @@ static void apply(void) {
     if (state < 0) on = 0;
     int se = seasonal_on() && seas_ready(on ? 1 : 2);   /* Seasonal Decorations (see seas_build) */
     for (int i = 0; i < F_N; i++) {
-        const uint32_t a = FILE_TAB + hub_id[i] * 8u, l = mem_r32(a), n = mem_r32(a + 4);
+        const uint32_t a = FILE_TAB + FID(hub_id[i]) * 8u, l = mem_r32(a), n = mem_r32(a + 4);
         if (l < HUB_LBA || l >= HUB_LBA + HUB_NSECT) { orig[i][0] = l; orig[i][1] = n; orig_ok[i] = 1; }   /* the table's own (or a mod's) */
         if (!orig_ok[i]) { exe_entry(hub_id[i], &orig[i][0], &orig[i][1]); orig_ok[i] = 1; }
         const VFile *s2 = se && i == F_LP ? &sv[0] : se && i == F_MOD ? &sv[1] : NULL;
@@ -1535,7 +1534,7 @@ int hub_sector(uint32_t lba, uint8_t *out) {
     if (lba >= SEAS_LBA) {   /* Seasonal Decorations' files (a quick load straight into the hub: the mode the
                                 state's file table was set up for = whether its level entry is the merged one) */
         if (sstate <= 0) {
-            const uint32_t l = mem_r32(FILE_TAB + hub_id[F_LEVEL] * 8u);
+            const uint32_t l = mem_r32(FILE_TAB + FID(hub_id[F_LEVEL]) * 8u);
             const int full = l >= HUB_LBA && l < SEAS_LBA;
             if (full && state == 0) state = build() ? 1 : -1;
             if (!seas_ready(full && state > 0 ? 1 : 2)) return 0;

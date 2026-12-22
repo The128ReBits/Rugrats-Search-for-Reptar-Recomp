@@ -282,7 +282,7 @@ int gte_sxp(int s, double out[3]) {
 int16_t *gte_rot(void) { return &RT[0][0]; }   /* rotation matrix (hooks.c: Stu's stretched shins) */
 int32_t gte_ws_x(int32_t x) { return opt.widescreen ? (int32_t)((int64_t)x * ws_num / ws_den) : x; }
 /* inverse of the squeeze (4/3), for models that must keep their 4:3 screen position (hooks.c 8003f934) */
-/* Widescreen "Fill screen" (widescreen=2, SDL host): the squeeze for a picture aspect a (= 4:3 * den / num), so the
+/* Widescreen "Fill screen" and "21:9": the squeeze for a picture aspect a (= 4:3 * den / num), so the
    3D world fills a phone's 19.5:9 or an ultrawide screen; 16:9 keeps exactly 3/4. RUGRATS_WSX wins. */
 void gte_set_aspect(double a) {
     static int fixed = -1;

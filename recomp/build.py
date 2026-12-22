@@ -1,7 +1,8 @@
-"""Build a native Windows executable from Rugrats: Search for Reptar (USA) disc image.
+"""Build a native Windows executable from a Rugrats: Search for Reptar disc image: the USA game or any of the six
+European ones (tools/regions.py), each in its own language.
 
 usage: python -I build.py <path to .bin> [--out DIR] [--cc clang] [--host win32|sdl] [--sdl DIR] [--sdlgpu] [--dxc PATH]
-                         [--dxc-dxil PATH|none]
+                         [--dxc-dxil PATH|none] [--jobs N]
 
 --host sdl builds with the SDL3 platform layer (runtime/host_sdl.c) instead of host_win32.c; --sdl is the SDL3
 MinGW folder holding include/ lib/ bin/ (default: the newest recomp/thirdparty/sdl3/SDL3-*/x86_64-w64-mingw32).
@@ -26,7 +27,9 @@ provides SDL3 (>= 3.2: libsdl3-0 / sdl3 package) and a Vulkan driver.
 """
 import argparse
 import concurrent.futures
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +37,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HERE, "tools")
 RUNTIME = os.path.join(HERE, "runtime")
+sys.path.insert(0, TOOLS)
+import regions  # noqa: E402
 # platform layers: each build compiles exactly one (both define main)
 HOST_FILES = {"win32": ["host_win32.c", "pad_dualsense.c"], "sdl": ["host_sdl.c"]}
 
@@ -54,6 +59,30 @@ def run(cmd):
     r = subprocess.run(cmd)
     if r.returncode:
         sys.exit(f"step failed: {' '.join(cmd)}")
+
+
+def region_of(extract_dir):
+    """the disc extract.py last took apart there; None = none yet"""
+    try:
+        return regions.by_boot(json.load(open(os.path.join(extract_dir, "disc.json"))).get("region", regions.USA.boot))
+    except (OSError, ValueError):
+        return None
+
+
+def regional_runtime(region, out_dir):
+    """The runtime names the game's functions and variables by their USA address: for another region's program,
+    compile a copy with the addresses moved. Compiler messages keep pointing at the original file."""
+    os.makedirs(out_dir, exist_ok=True)
+    for f in sorted(os.listdir(RUNTIME)):
+        if not f.endswith((".c", ".h")):
+            continue
+        src = os.path.join(RUNTIME, f)
+        text = regions.move_c(open(src, encoding="utf-8").read(), region, f)
+        with open(os.path.join(out_dir, f), "w", encoding="utf-8", newline="\n") as o:
+            o.write(f'#line 1 "{src.replace(os.sep, "/")}"\n' + text)
+    with open(os.path.join(out_dir, "region_map.h"), "w", encoding="ascii", newline="\n") as o:   # region_addr()
+        o.writelines(f"{{ 0x{a & 0xFFFFFF:06X}, 0x{end & 0xFFFFFF:06X}, {shift} }},\n" for a, end, shift in region.ranges)
+    return out_dir
 
 
 def find_cc(name):
@@ -292,13 +321,13 @@ def main():
     ap.add_argument("--android-sdk", default="")
     ap.add_argument("--jdk", default="")
     ap.add_argument("--sdl-src", default="")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="files compiled at once")
     a = ap.parse_args()
     android = a.target == "android"
     linux = a.target == "linux"
     if linux:
         a.host, a.plat, a.sdlgpu, a.dxc_dxil = "sdl", "posix", True, "none"
         if not a.sysroot:
-            sys.path.insert(0, TOOLS)
             import linux_sysroot
             a.sysroot = linux_sysroot.sysroot()
     if android:
@@ -316,11 +345,14 @@ def main():
     ext, gen, obj = (os.path.join(out, d) for d in ("extract", "gen", "obj"))
     py = sys.executable
 
+    before = region_of(ext)
     run([py, "-I", os.path.join(TOOLS, "extract.py"), disc, ext])
+    region = region_of(ext)
     run([py, "-I", os.path.join(TOOLS, "analyze.py"), ext])
     if os.path.isdir(gen):
         shutil.rmtree(gen)
     run([py, "-I", os.path.join(TOOLS, "recomp.py"), ext, gen])
+    runtime = RUNTIME if region.usa else regional_runtime(region, os.path.join(gen, "runtime"))
 
     if android:
         ndk = find_ndk(a.ndk)
@@ -335,7 +367,7 @@ def main():
         cc = find_cc(a.cc)
     os.makedirs(obj, exist_ok=True)
     opt = ["-O0", "-g"] if a.debug else ["-O2"]
-    common = ["-std=c11", "-I", RUNTIME, "-I", gen, "-w", "-fwrapv", "-fno-strict-aliasing"] + opt
+    common = ["-std=c11", "-I", runtime, "-I", gen, "-w", "-fwrapv", "-fno-strict-aliasing"] + opt + region.defines()
     srcs = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if f.endswith(".c")]
     if android:
         common += [f"--target=aarch64-linux-android{ANDROID_API}", "-fPIC"]
@@ -357,7 +389,7 @@ def main():
         elif not android and not linux:
             print("sdlgpu: no DXIL shaders (Windows SDK dxc + dxil.dll not found): Vulkan only")
     skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
-    srcs += [os.path.join(RUNTIME, f) for f in sorted(os.listdir(RUNTIME)) if f.endswith(".c") and f not in skip]
+    srcs += [os.path.join(runtime, f) for f in sorted(os.listdir(runtime)) if f.endswith(".c") and f not in skip]
     # RetroAchievements (runtime/ra.c, casual mode only): rcheevos, RetroAchievements' MIT C library, vendored unmodified
     # in recomp/vendor/rcheevos (see recomp/vendor/README.md). Every target: HTTP via WinHTTP (Windows), the system's
     # libcurl loaded at run time (Linux), HttpURLConnection through JNI (Android). Without the folder ra.c builds as stubs.
@@ -398,7 +430,7 @@ def main():
         return src, o, r.returncode, r.stderr
 
     objs = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
         for src, o, rc, err in ex.map(compile_one, srcs):
             print("cc", os.path.basename(src), "ok" if rc == 0 else "FAILED")
             if rc:
@@ -439,6 +471,10 @@ def main():
         with open(ini, "w") as f:
             f.write(f"[game]\ndisc={disc}\n\n[video]\n; 1 = 16:9 widescreen, 0 = original 4:3\nwidescreen=1\nscale=3\n"
                     + FPS_INI)
+    elif before and before is not region:   # the same folder, now the game of another disc
+        text = open(ini, encoding="utf-8", errors="surrogateescape").read()
+        with open(ini, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(re.sub(r"(?m)^disc[ \t]*=.*$", lambda m: "disc=" + disc, text, count=1))
     print(f"\nbuilt {exe}\nconfig {ini}")
 
 
