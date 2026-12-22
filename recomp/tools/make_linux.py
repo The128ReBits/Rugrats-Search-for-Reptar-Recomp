@@ -36,8 +36,8 @@ RC = os.path.dirname(HERE)
 ROOT = os.path.dirname(RC)
 TP = os.path.join(RC, "thirdparty")
 sys.path[:0] = [HERE, RC]
-import app_icon  # noqa: E402
 import bake_font  # noqa: E402
+import brand  # noqa: E402
 import build  # noqa: E402
 import make_bundle  # noqa: E402
 import recomplauncher_json  # noqa: E402
@@ -112,6 +112,9 @@ def collect(work, dxc):
 
     src = our_sources()
     bake_font.bake(os.path.join(TP, "font-noto"), os.path.join(work, "installer_font.h"))
+    png = brand.header(2)   # logo + name for the window's top, as C bytes
+    with open(os.path.join(work, "installer_brand.h"), "w", newline="\n") as h:
+        h.write("static const unsigned char brand_png[] = {" + ",".join(map(str, png)) + "};\n")
     lib = os.path.join(sdl, "lib", "libSDL3.so.0")
     f = {"RugratsRecomp": cc("RugratsRecomp", GLIBC, "-std=c11", "-Wall", "-Wextra", "-DPLAT_POSIX", "-I", work, "-I", build.RUNTIME,
                              "-I", os.path.join(sdl, "include"), os.path.join(RC, "linux", "installer.c"),
@@ -208,8 +211,8 @@ def check(path):
 
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=Rugrats: Search for Reptar (Recomp)
-Comment=Build and play the game from your own disc image
+Name=Babygames: Rugrats Recomps
+Comment=Build and play Rugrats: Search for Reptar from your own disc image
 Exec=RugratsRecomp
 Icon=RugratsRecomp
 Categories=Game;
@@ -233,11 +236,7 @@ def appimage(out, tar, work):
         sys.exit("recomp/thirdparty/dl-appimage/runtime-x86_64 is not the pinned file: " + RUNTIME_URL)
     with tarfile.open(tar) as t:
         files = {m.name[len(TOP) + 1:]: t.extractfile(m).read() for m in t}
-    cv = app_icon.Canvas(256, units=72.0, origin=18.0)
-    cv.gradient(*app_icon.BG, shape=[[(x * 1.5 + 18, y * 1.5 + 18) for x, y in c] for c in app_icon._rrect(0, 0, 48, 48, 10)])
-    app_icon.draw_block(cv)
-    cv.png(os.path.join(work, "icon.png"))
-    files["RugratsRecomp.png"] = read(work, "icon.png")
+    files["RugratsRecomp.png"] = brand.art(256, 256, *brand.block(256))
     files["RugratsRecomp.desktop"] = DESKTOP.encode()
     files["licenses/AppImage-runtime.txt"] = RUNTIME_NOTE.encode() + read(d, "LICENSE")
     files["licenses/LGPL-2.1.txt"] = read(d, "LGPL-2.1.txt")

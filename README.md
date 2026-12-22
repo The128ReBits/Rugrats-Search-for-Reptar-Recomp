@@ -141,7 +141,7 @@ To make that download: `python -I recomp/tools/make_bundle.py --templeos`.
 
 ## Android
 
-`RugratsInstaller.apk` (arm64, Vulkan, Android 7+) builds the game on the phone itself; no PC needed. On first start
+`RugratsInstaller.apk` (arm64, Vulkan, Android 7+; the app is called **Babygames** on your phone) builds the game on the phone itself; no PC needed. On first start
 it asks for your disc image (`.bin`, same SHA1 check as above), copies it into the app's folder, translates it to C
 and compiles it with the compiler the app carries (about 30 seconds on a Pixel 7 Pro), then starts the game. Later
 starts go straight to the game. Your saves and settings survive updates. Uninstalling asks whether to keep the app's
@@ -157,7 +157,7 @@ Full details (controls, every option, how the recompiler and runtime work, debug
 
 `recomp/tools/make_linux.py` makes `RugratsRecomp-Linux-x64.AppImage` (55 MB: allow it to run, then start it) and the same
 thing as `RugratsRecomp-Linux-x64.tar.xz` (44 MB: unpack it, start `RugratsRecomp`). No game data in either. Pick your disc image (`.bin`, `.cue` or `.chd`), and it builds the game on your PC and becomes the Play
-button. Nothing else has to be installed. x86_64 only. Tested in a Debian 13 virtual machine so far, not on a real
+button. In your app menu it is *Babygames: Rugrats Recomps*. Nothing else has to be installed. x86_64 only. Tested in a Debian 13 virtual machine so far, not on a real
 graphics card.
 
 For development: `python -I recomp/build.py <disc.bin> --target linux --out build_linux` cross-compiles a Linux (x86_64)

@@ -38,7 +38,7 @@ public class BuildService extends Service {
         Intent open = new Intent(c, Builder.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         b.setSmallIcon(ongoing ? android.R.drawable.stat_sys_download : android.R.drawable.stat_sys_download_done)
-         .setContentTitle("Rugrats").setContentText(t).setOngoing(ongoing).setAutoCancel(!ongoing).setOnlyAlertOnce(true)
+         .setContentTitle("Babygames").setContentText(t).setOngoing(ongoing).setAutoCancel(!ongoing).setOnlyAlertOnce(true)
          .setContentIntent(PendingIntent.getActivity(c, 0, open, fl));
         if (ongoing) b.setProgress(1000, Math.max(p, 0), p < 0);
         return b.build();

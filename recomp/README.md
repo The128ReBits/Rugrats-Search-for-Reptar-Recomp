@@ -931,7 +931,8 @@ Pad: d-pad/left stick, A, B. All settings are written to `rugrats.ini` on close.
 Pages (tabs): Display, Video (sub-heading Fixes), Audio (sub-headings Audio, Fixes/Enhancements),
 Game/Input (sub-headings Game, Input; Mods..., Control Bindings...), Enhancements, Debug. A row's `section` field draws a sub-heading above it. The launcher's Settings tab mirrors the same
 pages (not Debug: its rows are live game values, not settings), sub-headings and a Control Bindings dialog (`SETTINGS` / `SECTIONS` / `BINDINGS` in launcher.py). The launcher window ("Babygames: Rugrats Recomps") has one page per game: a row in
-`GAMES` (name, disc colour, page function). Its logo, lettering and controls are drawn in code (`art()`), no picture files. The actions (Quick save, Quick load, Resume, Quit game; page `T_ACTIONS`)
+`GAMES` (name, disc colour, page function). Its logo and lettering are drawn in code by `tools/brand.py`, which the Android icon + header (`tools/app_icon.py`)
+and the Linux app (`tools/make_linux.py`) use too: no picture or font files. The actions (Quick save, Quick load, Resume, Quit game; page `T_ACTIONS`)
 are pinned at the bottom of every page. Switch pages with Q / E, Tab / Shift+Tab, PgUp / PgDn, LB / RB (L1 / R1 on
 Sony pads), a click on a tab, or the mouse wheel over the tab bar. The last page stays selected between openings.
 

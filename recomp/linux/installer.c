@@ -1,4 +1,4 @@
-/* Rugrats Recomp for Linux: builds the game on this PC from the player's own disc image, then starts it.
+/* Babygames: Rugrats Recomps for Linux (Search for Reptar): builds the game on this PC from the player's own disc image, then starts it.
 
    The program ships in a folder (.tar.xz) or an AppImage made by tools/make_linux.py, with no game data:
      RugratsRecomp       this program (AppRun is a link to it)

@@ -1,18 +1,29 @@
 /* The installer's window (included by installer.c). Mouse, keyboard or controller. Colours as launcher.py's.
-   Letters: installer_font.h, made by tools/bake_font.py (make_linux.py runs it); without it, SDL's 8x8 debug font. */
+   Letters: installer_font.h, made by tools/bake_font.py (make_linux.py runs it); without it, SDL's 8x8 debug font.
+   Logo + name: installer_brand.h, from tools/brand.py (make_linux.py too); without it, plain text. */
 #if __has_include("installer_font.h")
 #include "installer_font.h"
 #define FONT 1
 #else
 #define FONT 0
 #endif
+#if __has_include("installer_brand.h")
+#include "installer_brand.h"
+#define BRAND 1
+#else
+#define BRAND 0
+#endif
 #define W 960
-#define H 540
-#define ACC 0x8b5cf6
-#define SOFT 0xc4b0ff
-#define MUTED 0xa59bbd
-#define ERR 0xff8fa3
-#define FIELD 0x2c2540
+#define TOP 52   /* everything below the title band is laid out from here */
+#define H (TOP + 540)
+#define BG 0x17151c
+#define BAND 0x2a1c4c
+#define ACC 0x7a48e6
+#define SOFT 0xbda6ff
+#define MUTED 0xaba5b8
+#define ERR 0xff9aa8
+#define FIELD 0x25222d
+#define APP_NAME "Babygames: Rugrats Recomps"
 static SDL_Window *win;
 static SDL_Renderer *ren;
 static char picked[PMAX], pick_err[200], note[PMAX + 100];
@@ -22,7 +33,7 @@ static int scr = S_HOME, focus, nbtn, activate, quit, click;
 static float mx = -1, my = -1;
 
 static void col(unsigned c) { SDL_SetRenderDrawColor(ren, (Uint8)(c >> 16), (Uint8)(c >> 8), (Uint8)c, 255); }
-static void box(float x, float y, float w, float h, unsigned c) { SDL_FRect r = { x, y, w, h }; col(c); SDL_RenderFillRect(ren, &r); }
+static void box(float x, float y, float w, float h, unsigned c) { SDL_FRect r = { x, y + TOP, w, h }; col(c); SDL_RenderFillRect(ren, &r); }
 enum { SMALL, BODY, TITLE };
 #if FONT
 static SDL_Texture *ftex;
@@ -59,7 +70,7 @@ static float text_n(float x, float y, int f, unsigned c, const char *t, size_t n
         n--;
         g = g < 32 || g > 126 ? '?' - 32 : g - 32;
         SDL_FRect a = { fpos[f][g][0], fpos[f][g][1], font_glyph[f][g].w, font_glyph[f][g].h };
-        SDL_FRect b = { x + (float)font_glyph[f][g].x / 2, y + feet[f] - (float)font_glyph[f][g].y / 2, a.w / 2, a.h / 2 };
+        SDL_FRect b = { x + (float)font_glyph[f][g].x / 2, y + TOP + feet[f] - (float)font_glyph[f][g].y / 2, a.w / 2, a.h / 2 };
         if (show && a.w > 0) SDL_RenderTexture(ren, ftex, &a, &b);
         x += (float)font_glyph[f][g].adv / 2;
     }
@@ -71,7 +82,7 @@ static float text_n(float x, float y, int f, unsigned c, const char *t, size_t n
     if (n > sizeof l - 1) n = sizeof l - 1;
     memcpy(l, t, n);
     l[n] = 0;
-    if (show) { SDL_SetRenderScale(ren, s, s); col(c); SDL_RenderDebugText(ren, x / s, y / s, l); SDL_SetRenderScale(ren, 1, 1); }
+    if (show) { SDL_SetRenderScale(ren, s, s); col(c); SDL_RenderDebugText(ren, x / s, (y + TOP) / s, l); SDL_SetRenderScale(ren, 1, 1); }
     return (float)n * 8 * s;
 #endif
 }
@@ -101,7 +112,7 @@ static float para(float x, float y, int f, float w, unsigned c, const char *t) {
 static int button(float x, float y, float w, const char *label, int main_btn) {
     int i = nbtn++, hot = mx >= x && mx < x + w && my >= y && my < y + 40;
     if (hot && click) focus = i;
-    if (focus == i) { box(x - 4, y - 4, w + 8, 48, SOFT); box(x - 2, y - 2, w + 4, 44, 0x15111d); }
+    if (focus == i) { box(x - 4, y - 4, w + 8, 48, SOFT); box(x - 2, y - 2, w + 4, 44, BG); }
     box(x, y, w, 40, main_btn ? ACC : FIELD);
     text(x + (w - text_n(0, 0, BODY, 0, label, 99, 0)) / 2, y + 10, BODY, 0xffffff, label);
     return (hot && click) || (activate && focus == i);
@@ -243,10 +254,27 @@ static void draw_build(void) {
     if (button(40, 450, 400, "Choose disc image", 1)) pick();
     if (button(460, 450, 400, "Back", 0)) go_home();
 }
+static void draw_band(void) {   /* the launcher's plum with the logo and name */
+    box(0, -TOP, W, 72, BAND);
+#if BRAND
+    static SDL_Texture *t;
+    static int tried;
+    if (!tried) {
+        SDL_Surface *s = SDL_LoadPNG_IO(SDL_IOFromConstMem(brand_png, sizeof brand_png), true);
+        if (s) t = SDL_CreateTextureFromSurface(ren, s);
+        SDL_DestroySurface(s);
+        tried = 1;
+    }
+    SDL_FRect r = { 40, 12, 186, 48 };
+    if (t) { SDL_RenderTexture(ren, t, NULL, &r); return; }
+#endif
+    text(40, 26 - TOP, BODY, 0xffffff, APP_NAME);
+}
 static void draw(void) {
-    col(0x15111d);
+    col(BG);
     SDL_RenderClear(ren);
-    text(40, 34, SMALL, SOFT, "Rugrats: Search for Reptar");
+    draw_band();
+    text(40, 34, SMALL, SOFT, "Search for Reptar");
     nbtn = 0;
     if (scr == S_HOME) draw_home();
     else if (scr == S_BROWSE) draw_browse();
@@ -261,9 +289,9 @@ static void draw(void) {
 }
 
 static int window(void) {
-    SDL_SetAppMetadata("Rugrats Recomp", NULL, "recomp.rugrats");
+    SDL_SetAppMetadata(APP_NAME, NULL, "recomp.rugrats");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) ||
-        !SDL_CreateWindowAndRenderer("Rugrats Recomp", W, H, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &win, &ren)) {
+        !SDL_CreateWindowAndRenderer(APP_NAME, W, H, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &win, &ren)) {
         fprintf(stderr, "no window: %s\n", SDL_GetError());
         return 1;
     }
@@ -295,8 +323,8 @@ static int window(void) {
             int back = 0;
             SDL_ConvertEventToRenderCoordinates(ren, &e);
             if (e.type == SDL_EVENT_QUIT) quit = 1;
-            else if (e.type == SDL_EVENT_MOUSE_MOTION) { mx = e.motion.x; my = e.motion.y; }
-            else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == 1) { mx = e.button.x; my = e.button.y; click = 1; }
+            else if (e.type == SDL_EVENT_MOUSE_MOTION) { mx = e.motion.x; my = e.motion.y - TOP; }
+            else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == 1) { mx = e.button.x; my = e.button.y - TOP; click = 1; }
             else if (e.type == SDL_EVENT_MOUSE_WHEEL && scr == S_BROWSE) mv = e.wheel.y > 0 ? -1 : 1;
             else if (e.type == SDL_EVENT_DROP_FILE && !st.running) start_build(e.drop.data);
             else if (e.type == SDL_EVENT_GAMEPAD_ADDED) SDL_OpenGamepad(e.gdevice.which);

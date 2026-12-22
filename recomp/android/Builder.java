@@ -21,6 +21,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -66,9 +67,9 @@ public class Builder extends Activity {
     static final int PICK = 1, EXPORT = 2, IMPORT = 3;
     static final String SAVES_ACTION = "recomp.rugrats.SAVES";
     /* look: the PC launcher's dark theme with its purple accent (launcher.py C = {...}) */
-    static final int BG = 0xff15111d, CARD = 0xff1c1626, FIELD = 0xff231c31, LINE = 0xff2f2642, TEXT = 0xffece8f5,
-        MUTED = 0xffa59bbd, LOGTXT = 0xffb3a9c8, ACCENT = 0xff8b5cf6, ACCENT_HI = 0xffa57ff9, OFF = 0xff4b4263,
-        SOFT = 0xffc4b0ff, ERR = 0xffff8fa3;
+    static final int BG = 0xff17151c, CARD = 0xff1d1a24, FIELD = 0xff25222d, LINE = 0xff322e3b, TEXT = 0xfff0edf6,
+        MUTED = 0xffaba5b8, LOGTXT = 0xffb9b3c6, ACCENT = 0xff7a48e6, ACCENT_HI = 0xff8655ee, OFF = 0xff777085,
+        SOFT = 0xffbda6ff, ERR = 0xffff9aa8;
     static final String[] STEPS = { "Disc", "Translate", "Compile", "Play" };
 
     TextView tv, title, detail, pct, hint;
@@ -152,16 +153,30 @@ public class Builder extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setBackgroundColor(BG);
-        root.setPadding(dp(48), dp(36), dp(40), dp(32));
+        root.setPadding(dp(48), dp(24), dp(40), dp(32));
 
         /* left: where the install is and what to do */
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
-        left.setPadding(0, dp(16), 0, 0);   /* top-aligned: the heading stays put between screens */
-        TextView over = text(12, SOFT, medium);
-        over.setText("RUGRATS: SEARCH FOR REPTAR");
-        over.setLetterSpacing(0.14f);
-        left.addView(over);
+        /* top-aligned: the heading stays put between screens */
+        LinearLayout head = new LinearLayout(this);   /* the Babygames logo + name (tools/brand.py), then the game */
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(getResources().getIdentifier("babygames", "drawable", getPackageName()));
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setContentDescription("Babygames: Rugrats Recomps");
+        head.addView(logo, new LinearLayout.LayoutParams(dp(155), dp(40)));
+        View bar0 = new View(this);
+        bar0.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(dp(1), dp(28));
+        hl.leftMargin = hl.rightMargin = dp(16);
+        head.addView(bar0, hl);
+        TextView over = text(14, SOFT, medium);
+        over.setText("Search for Reptar");
+        over.setSingleLine(true);
+        over.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(over);
+        left.addView(head);
         title = text(30, TEXT, medium);
         title.setLetterSpacing(-0.01f);
         left.addView(title, lp(M, W, dp(14)));
@@ -323,7 +338,7 @@ public class Builder extends Activity {
         for (int i = 0; i < STEPS.length; i++) {
             boolean done = i < stStep, cur = i == stStep;
             int c = cur ? (stFail ? ERR : ACCENT) : done ? ACCENT : 0;
-            stepDot[i].setBackground(c != 0 ? shape(c, dp(5), cur ? (stFail ? 0x55ff8fa3 : 0x558b5cf6) : 0, cur ? dp(3) : 0)
+            stepDot[i].setBackground(c != 0 ? shape(c, dp(5), cur ? (stFail ? 0x55ff9aa8 : 0x557a48e6) : 0, cur ? dp(3) : 0)
                                             : shape(0, dp(5), OFF, dp(1)));
             stepLabel[i].setTextColor(cur ? (stFail ? ERR : TEXT) : done ? MUTED : OFF);
         }

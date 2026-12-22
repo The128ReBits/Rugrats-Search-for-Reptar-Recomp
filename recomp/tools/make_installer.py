@@ -85,7 +85,7 @@ MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
        permissions (nothing to ask the user); no POST_NOTIFICATIONS on purpose: no permission prompt -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-  <application android:label="Rugrats" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
+  <application android:label="Babygames" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
       android:extractNativeLibs="true" android:allowBackup="false" android:hasFragileUserData="true" @@DEBUG@@
       android:hardwareAccelerated="true" android:isGame="true" android:appCategory="game"
       android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:enableOnBackInvokedCallback="false">
@@ -99,7 +99,7 @@ MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
           android:value="Compiles the game from the user's own disc image on the device (about a minute)"/>
     </service>
-    <activity android:name="recomp.rugrats.Game" android:label="Rugrats" android:exported="false"
+    <activity android:name="recomp.rugrats.Game" android:label="Search for Reptar" android:exported="false"
         android:alwaysRetainTaskState="true" android:launchMode="singleInstance"
         android:screenOrientation="sensorLandscape" android:preferMinimalPostProcessing="true"
         android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">

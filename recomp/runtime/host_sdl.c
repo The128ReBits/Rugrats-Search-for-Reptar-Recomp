@@ -1101,12 +1101,13 @@ static void fit_text(char *out, size_t n, const char *s, int chars);
 static void menu_draw(SDL_Renderer *r) {
     float px, py, pw, ph, rh, ly, lb;
     menu_geom(&px, &py, &pw, &ph, &rh, &ly, &lb);
-    const SDL_FColor dim = { 0, 0, 0, 0.6f }, panel = { 0.07f, 0.06f, 0.11f, 0.94f },
-                     edge = { 0.545f, 0.361f, 0.965f, 1 }, row = { 1, 1, 1, 0.06f }, sel = { 0.545f, 0.361f, 0.965f, 0.45f },
-                     cell = { 1, 1, 1, 0.1f }, wait = { 0.545f, 0.361f, 0.965f, 0.8f };
+    const SDL_FColor dim = { 0, 0, 0, 0.6f }, panel = { 0.09f, 0.082f, 0.11f, 0.96f }, band = { 0.165f, 0.11f, 0.298f, 1 },
+                     edge = { 0.196f, 0.18f, 0.231f, 1 }, row = { 1, 1, 1, 0.05f }, sel = { 0.239f, 0.165f, 0.439f, 1 },
+                     cell = { 1, 1, 1, 0.1f }, wait = { 0.478f, 0.282f, 0.902f, 1 };
     tvn = 0;
     tv_rect(tw / 2.0f, th / 2.0f, tw / 2.0f, th / 2.0f, dim);
     tv_rect(px + pw / 2, py + ph / 2, pw / 2, ph / 2, panel);
+    tv_rect(px + pw / 2, py + (ly - py) / 2, pw / 2, (ly - py) / 2, band);   /* title band, as in the Windows menu */
     float lw = t_u * 0.006f < 2 ? 2 : t_u * 0.006f;
     tv_line(px, py, px + pw, py, lw, edge);
     tv_line(px + pw, py, px + pw, py + ph, lw, edge);
@@ -1118,7 +1119,7 @@ static void menu_draw(SDL_Renderer *r) {
         float bx, by, hs;
         touch_tog_geom(&bx, &by, &hs);
         int m = touch_mode == 0 ? 0 : touch_mode == 2 ? 2 : 1;
-        const SDL_FColor on_bg = { 0.545f, 0.361f, 0.965f, 0.55f }, cut = { 0.07f, 0.06f, 0.11f, 1 },
+        const SDL_FColor on_bg = { 0.478f, 0.282f, 0.902f, 1 }, cut = { 0.07f, 0.06f, 0.11f, 1 },
                          ic = { m == 1 ? 1 : m == 2 ? 0.36f : 0.6f, m == 1 ? 1 : m == 2 ? 0.34f : 0.58f, m == 1 ? 1 : m == 2 ? 0.42f : 0.66f, 1 }, slash = { 1, 0.45f, 0.5f, 0.95f };
         tv_rect(bx, by, hs, hs, m == 1 ? on_bg : row);
         tv_line(bx - hs, by - hs, bx + hs, by - hs, 1, edge);
@@ -1140,7 +1141,7 @@ static void menu_draw(SDL_Renderer *r) {
                                                      on the accent, off = dim */
         float bx, by, hs;
         touch_float_geom(&bx, &by, &hs);
-        const SDL_FColor on_bg = { 0.545f, 0.361f, 0.965f, 0.55f },
+        const SDL_FColor on_bg = { 0.478f, 0.282f, 0.902f, 1 },
                          ic = { touch_float ? 1 : 0.6f, touch_float ? 1 : 0.58f, touch_float ? 1 : 0.66f, 1 };
         tv_rect(bx, by, hs, hs, touch_float ? on_bg : row);
         tv_line(bx - hs, by - hs, bx + hs, by - hs, 1, edge);
@@ -1169,7 +1170,7 @@ static void menu_draw(SDL_Renderer *r) {
     for (int i = 0; i < n; i++) {
         float y = ly + i * rh - menu_scroll;
         if (y + rh < ly || y > lb) continue;
-        if (menu_page == MP_PAGE && i > 0 && page_items[i - 1] < 0) {   /* heading: a thin accent rule, no row */
+        if (menu_page == MP_PAGE && i > 0 && page_items[i - 1] < 0) {   /* heading: a thin rule, no row */
             tv_line(px + pad, y + rh * 0.78f, px + pw - pad, y + rh * 0.78f, 1, edge);
             continue;
         }
@@ -1199,9 +1200,9 @@ static void menu_draw(SDL_Renderer *r) {
         }
         case MP_TABS: snprintf(lab, sizeof lab, "%s  >", tab_names[i - 1]); break;
         case MP_PAGE: {
-            if (page_items[i - 1] < 0) {   /* heading text in the accent colour, over its rule */
+            if (page_items[i - 1] < 0) {   /* heading: muted text over its rule */
                 text_c(r, px + pad, y, text_scale(rh * 0.28f), -1, menu_items[-1 - page_items[i - 1]].section,
-                       0xC4, 0xB5, 0xFD, 255);
+                       0xAB, 0xA5, 0xB8, 255);
                 label = "";
                 break;
             }
@@ -1374,14 +1375,14 @@ static void ra_toast_draw(SDL_Renderer *r) {
     SDL_SetRenderDrawColor(r, 0x20, 0x20, 0x20, 240);
     SDL_RenderFillRect(r, &bg);
     float bw = H / 40 < 2 ? 2 : H / 40;   /* purple border like the menu */
-    SDL_SetRenderDrawColor(r, 0x8B, 0x5C, 0xF6, 255);
+    SDL_SetRenderDrawColor(r, 0x7A, 0x48, 0xE6, 255);
     SDL_FRect e[4] = { { x, y, w, bw }, { x, y + H - bw, w, bw }, { x, y, bw, H }, { x + w - bw, y, bw, H } };
     SDL_RenderFillRects(r, e, 4);
     SDL_FRect bd = { x + pad, y + pad, B, B };
     if (badge) SDL_RenderTexture(r, badge, NULL, &bd);
     else { SDL_SetRenderDrawColor(r, 0x5B, 0x3A, 0x9E, 255); SDL_RenderFillRect(r, &bd); }
     float tx = x + pad + B + pad;
-    text_c(r, tx, y + H * 0.24f, ss, -1, head, 0xC4, 0xB5, 0xFD, 255);
+    text_c(r, tx, y + H * 0.24f, ss, -1, head, 0xBD, 0xA6, 0xFF, 255);
     text_c(r, tx, y + H * 0.5f, st, -1, title, 255, 255, 255, 255);
     text_c(r, tx, y + H * 0.76f, ss, -1, desc, 0xC8, 0xC8, 0xC8, 255);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
@@ -1399,11 +1400,11 @@ static void ra_edit_strip(SDL_Renderer *r) {
     SDL_SetRenderDrawColor(r, 0x14, 0x12, 0x1C, 250);
     SDL_RenderFillRect(r, &bg);
     SDL_FRect line = { sa_l, sa_t + H - 3, sw, 3 };
-    SDL_SetRenderDrawColor(r, 0x8B, 0x5C, 0xF6, 255);
+    SDL_SetRenderDrawColor(r, 0x7A, 0x48, 0xE6, 255);
     SDL_RenderFillRect(r, &line);
     float s1 = text_scale(H * 0.16f), s2 = text_scale(H * 0.26f);
     text_c(r, sa_l + sw * 0.05f, sa_t + H * 0.3f, s1, -1, ra_edit == 1 ? "RetroAchievements user name" : "RetroAchievements password",
-           0xC4, 0xB5, 0xFD, 255);
+           0xBD, 0xA6, 0xFF, 255);
     text(r, sa_l + sw * 0.05f, sa_t + H * 0.66f, s2, -1, v, 255);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
