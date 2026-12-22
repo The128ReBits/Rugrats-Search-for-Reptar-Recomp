@@ -20,8 +20,9 @@ Or install it from [RecompLauncher](#recomplauncher), which does all of this for
 
 What it adds:
 
-- **Display:** 16:9 widescreen (the 3D world is really wider, not stretched; HUD and menus can stay 4:3 with
-  *Stretch 2D* Off), high frame rates (60–240 fps at correct game speed, smooth character animation in between).
+- **Display:** 16:9 and 21:9 widescreen, or the shape of your window (the 3D world is really wider, not
+  stretched; HUD and menus can stay 4:3 with *Stretch 2D* Off), high frame rates (60–240 fps at correct game speed,
+  smooth character animation in between).
 - **Video:** internal resolution up to 4K, a GPU (Direct3D 11) renderer, anti-aliasing (downsampling, FXAA, MSAA),
   anisotropic filtering, sub-pixel 3D (no PS1 wobble), perspective-correct textures, no dithering / full colour, and
   fixes for the original's draw-order glitches.

@@ -387,6 +387,9 @@ int rt_hook_8008b398(void) {
 void f_8008b448(void);
 static int movie_active;
 int hooks_movie_active(void) { return movie_active; }
+/* The widest picture that suits what is on screen. Movie frames are MDEC pictures uploaded straight into VRAM, which
+   the layer squeeze (gpu.c sq_*) can't reach; the picture fills the display area, so 4:3 (black bars) is exact. */
+double hooks_max_aspect(void) { return movie_active && !opt.stretch2d ? 4.0 / 3.0 : 21.0 / 9.0; }
 int rt_hook_8008b448(void) {
     static int done, inside;
     if (inside) return 0;
@@ -3300,10 +3303,11 @@ int rt_hook_8003f934(void) {
                 (int32_t)mem_r32(obj + 28), (int32_t)mem_r32(obj + 32)); }
     int gpu_sq_mode(void);
     if (gpu_sq_mode()) {   /* Stretch 2D Off: the HUD layer is squeezed on the GPU, so draw the icon as on a 4:3 screen */
+        const int ws = opt.widescreen;
         inside = 1;
-        opt.widescreen = 0;
+        opt.widescreen = WS_OFF;
         f_8003f934();
-        opt.widescreen = 1;
+        opt.widescreen = ws;
         inside = 0;
         return 1;
     }
@@ -3328,10 +3332,11 @@ int rt_hook_8002407c(void) {
     static int inside, env = -1;
     if (env < 0) { const char *e = getenv("RUGRATS_HUDGTE"); env = e ? atoi(e) != 0 : 1; }
     if (inside || !env || !opt.widescreen || cpu.r[31] != 0x8008f720u) return 0;
+    const int ws = opt.widescreen;
     inside = 1;
-    opt.widescreen = 0;
+    opt.widescreen = WS_OFF;
     f_8002407c();
-    opt.widescreen = 1;
+    opt.widescreen = ws;
     inside = 0;
     return 1;
 }
@@ -4361,10 +4366,10 @@ int rt_hook_80031b84(void) {
         return 1;
     }
     if (!in && dark_panel(cpu.r[4])) {   /* Visitors from Outer Space lights-off panel: no widescreen squeeze */
-        const int prev = gte_dcls;
-        opt.widescreen = 0; gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
+        const int prev = gte_dcls, ws = opt.widescreen;
+        opt.widescreen = WS_OFF; gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
         f_80031b84();
-        opt.widescreen = 1; gte_dcls = prev; gte_near_sort = 0; in = 0;
+        opt.widescreen = ws; gte_dcls = prev; gte_near_sort = 0; in = 0;
         near_pass = 0; near_hide = 0; near_slot = -1;
         return 1;
     }

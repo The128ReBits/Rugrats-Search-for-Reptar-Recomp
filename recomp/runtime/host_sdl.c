@@ -417,7 +417,6 @@ static void ac_quit(void) { quit = 1; }
 #define MENU_NO_WINDOW
 #define MENU_NO_DISCORD
 #endif
-#define MENU_WS_FILL   /* Widescreen: Off / 16:9 / Fill screen */
 #define RA_LOGIN_PAGE  /* the RetroAchievements row leads to the login page (MP_RA) */
 #include "menu_items.h"
 #define MENU_N ((int)(sizeof menu_items / sizeof menu_items[0]))
@@ -1654,8 +1653,8 @@ static void query_hz(void) {
 }
 
 static void window_size(int *w, int *h) {
-    *w = opt.widescreen ? 320 * opt.scale * 4 / 3 : 320 * opt.scale;
     *h = 240 * opt.scale;
+    *w = window_width(*h);
     const char *e = test_frames ? getenv("RUGRATS_WINSIZE") : NULL;   /* test: WxH, other screen shapes (Fill screen) */
     int ew, eh;
     if (e && sscanf(e, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0) { *w = ew; *h = eh; }
@@ -1706,7 +1705,7 @@ static void on_key(const SDL_KeyboardEvent *k) {
         say(m);
         return;
     }
-    if (c == SDLK_F9) { opt.widescreen = !opt.widescreen; return; }
+    if (c == SDLK_F9) { widescreen_toggle(); return; }
     if (c == SDLK_F8) {   /* cycle frame rate; 60/75/100/150 give perfectly even motion */
         static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
         const int n = (int)(sizeof rates / sizeof *rates);
@@ -1842,17 +1841,9 @@ static int want_vsync(void) {
     return abs(display_hz - PRESENT_FPS) <= 1;
 }
 
-/* the letterboxed picture rect in a cw x ch window; widescreen=2 (Fill screen) takes the window's own shape, kept
-   between 4:3 and 21:9 (wider shows what the game never staged at the edges), and sets the GTE squeeze to match */
-void gte_set_aspect(double a);
+/* the letterboxed picture rect in a cw x ch window */
 static SDL_FRect frame_dst(int cw, int ch) {
-    double ws = 16.0 / 9.0;
-    if (opt.widescreen == 2 && cw > 0 && ch > 0) {
-        ws = (double)cw / ch;
-        ws = ws < 4.0 / 3.0 ? 4.0 / 3.0 : ws > 21.0 / 9.0 ? 21.0 / 9.0 : ws;
-    }
-    gte_set_aspect(ws);
-    double aspect = opt.widescreen && !frame_43() ? ws : 4.0 / 3.0;
+    double aspect = frame_aspect(cw, ch);
     float w = (float)cw, h = (float)(cw / aspect);
     if (h > ch) { h = (float)ch; w = (float)(ch * aspect); }
     SDL_FRect dst = { (cw - w) / 2, (ch - h) / 2, w, h };

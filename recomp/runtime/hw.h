@@ -47,6 +47,7 @@ void gpu_vblank(void);
 /* sub-pixel vertices: the GTE records the fraction it drops from each projected X/Y, keyed by the packed
    SXY word the game copies into GPU packets; the GPU looks vertex words up for hi-res drawing */
 int16_t *gte_rot(void);                                /* GTE rotation matrix RT[3][3] (row major, 4.12) */
+enum { WS_OFF, WS_16_9, WS_FILL, WS_21_9 };          /* opt.widescreen (ini [video] widescreen) */
 int32_t gte_ws_x(int32_t x);                          /* widescreen squeeze of a camera-space x */
 /* also the vertex depth for the hi-res depth check (iz = 4096 / camera z, < 0 = none) and its kind (gte_dcls) */
 void subpx_put(uint32_t sxy, int has_fx, int fx, int fy, float iz, int cls); /* fractions in 1/256 pixel */
@@ -143,7 +144,7 @@ void hooks_vblank(void);
 
 /* options */
 typedef struct {
-    int widescreen;      /* 1 = 16:9 GTE projection */
+    int widescreen;      /* a wider GTE projection: WS_* below */
     int stretch2d;       /* 1 = 2D (menus, HUD, text) stretched to 16:9 with the picture; 0 = kept at 4:3 (gpu.c sq_*) */
     int widecull;        /* 1 = widen the game's portal culling to the 16:9 view (needs widescreen) */
     int render_fixes;    /* Renderer Fixes (F1 Video, ini [video] render_fixes, default 1): sets depthfix, dupfix and

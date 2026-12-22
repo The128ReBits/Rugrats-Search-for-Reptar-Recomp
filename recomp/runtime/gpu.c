@@ -1728,9 +1728,10 @@ void gpu_set_scale(int s) {
 /* ---- D3D11 hardware renderer (gpu_d3d11.c): build its vertices ---------- */
 
 /* Stretch 2D Off (ini [video] stretch2d=0, widescreen, GPU renderer): the 320-wide PS1 picture is shown stretched to
-   16:9 and the GTE squeezes the 3D world by 3/4 to make up for it, so 2D (HUD, menus, text, full 2D screens) came out
-   4/3 too wide. Here the D3D11 vertices of everything in the game's HUD layers (gpu_layer 2 and 3, hw.c) are pulled
-   toward the centre of the drawing area by the same 3/4: 2D keeps its 4:3 shape, centred. The sky (layer 4) and the
+   16:9 (or wider) and the GTE squeezes the 3D world by 3/4 (or more) to make up for it, so 2D (HUD, menus, text, full
+   2D screens) came out 4/3 too wide. Here the D3D11 vertices of everything in the game's HUD layers (gpu_layer 2 and
+   3, hw.c) are pulled toward the centre of the drawing area by the same amount: 2D keeps its 4:3 shape, centred. A
+   flat colour over the whole width (fade, menu veil) keeps covering it (sq_veil). The sky (layer 4) and the
    3D world (layer 1) still fill the screen; on frames without the world (title, menus, loading screens: layers 1 and 4
    hold the logo, speech bubble and background) every layer is squeezed and the sides painted black: plain 4:3. Native VRAM is untouched (the game reads it). The menu
    button icons (3D models in layer 3, 8003f934) are then projected without the GTE squeeze (hooks.c), like the golf
@@ -1738,11 +1739,22 @@ void gpu_set_scale(int s) {
 static int sq_on;                 /* this command's vertices are squeezed */
 int gpu_sq_mode(void) { return hw_s && opt.widescreen && !opt.stretch2d; }
 static void hw_area(int x, int y, int w, int h, uint32_t kind, uint16_t c);
-static void sq_set(void) {
+/* a flat colour across the whole width (fade, the dark veil behind a menu): it covers the wide picture too */
+static int sq_veil(const uint32_t *f) {
+    const int op = f[0] >> 24;
+    int x0, x1;
+    if ((op & 0xFC) == 0x28) {
+        x0 = x1 = sext11(f[1]);
+        for (int i = 2; i < 5; i++) { const int x = sext11(f[i]); if (x < x0) x0 = x; if (x > x1) x1 = x; }
+    } else if ((op & 0xFC) == 0x60) { x0 = sext11(f[1]); x1 = x0 + (int)(f[2] & 0x3FF); }
+    else return 0;
+    return x0 + g.offx <= g.dx1 && x1 + g.offx >= g.dx2;
+}
+static void sq_set(const uint32_t *f) {
     extern int gpu_layer;
     extern uint32_t gpu_frame_tok;
     sq_on = gpu_sq_mode() && gpu_src_addr != 0xFFFFFFFF && gpu_layer >= 0 &&
-            (gpu_layer == 2 || gpu_layer == 3 || !gpu_world_frame);
+            (gpu_layer == 2 || gpu_layer == 3 || !gpu_world_frame) && !(gpu_world_frame && sq_veil(f));
     static uint32_t bars_tok;
     if (sq_on && !gpu_world_frame && bars_tok != gpu_frame_tok) {
         /* whole frame squeezed: black side bars in the hi-res picture (else old pixels show there) */
@@ -3723,7 +3735,7 @@ static void exec(uint32_t *f, int n) {
                 g.tpx, g.tpy, g.semi);
     }
     if (glass_n && op >= 0x40 && op < 0x80) gpu_glass_flush();   /* glass before a squeezed sprite/line (Stretch 2D) */
-    sq_set();
+    sq_set(f);
     if (op >= 0x20 && op < 0x40) { exec_poly(f); glass_cur = 0; lens_post(); sq_on = 0; return; }
     if (glass_n && (op == 0x02 || op >= 0x40 && op < 0xE0)) gpu_glass_flush();   /* line / sprite / fill / VRAM transfer: glass first */
     if (op >= 0x40 && op < 0x60) {

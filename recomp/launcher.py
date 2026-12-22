@@ -244,9 +244,11 @@ SETTINGS = [
     ("Display", "Window size", "video", "scale", 3, [1, 2, 3, 4, 5, 6], lambda v: f"{v}x  ({240 * v} lines)",
      "Window size in windowed mode (multiple of the PS1's 320x240)."),
     ("Display", "Fullscreen", "video", "fullscreen", 0, BOOL, OFF_ON, "Borderless fullscreen. In game: F11 or Alt+Enter."),
-    ("Display", "Widescreen", "video", "widescreen", 1, BOOL, OFF_ON, "16:9 view of the 3D world. Stretch 2D picks how menus, HUD and text are shown."),
+    ("Display", "Widescreen", "video", "widescreen", 1, [0, 1, 3, 2], ["Off", "16:9", "21:9", "Fill screen"],
+     "A wider view of the 3D world, not a stretched one. Fill screen matches the screen's shape, up to 21:9. "
+     "Stretch 2D picks how menus, HUD and text are shown (Off looks best at 21:9)."),
     ("Display", "Stretch 2D", "video", "stretch2d", 1, BOOL, OFF_ON,
-     "On: menus, HUD and text fill the 16:9 screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer)."),
+     "On: menus, HUD and text fill the wide screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer)."),
     ("Display", "Frame rate", "video", "fps", 60, [60, 75, 100, 120, 144, 150, 165, 240], lambda v: f"{v} fps",
      "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion."),
     ("Display", "VSync", "video", "vsync", 1, BOOL, OFF_ON,

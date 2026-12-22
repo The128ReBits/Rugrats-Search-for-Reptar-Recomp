@@ -397,8 +397,11 @@ static void query_hz(void) {
 }
 
 static void window_size(int *w, int *h) {
-    *w = opt.widescreen ? 320 * opt.scale * 4 / 3 : 320 * opt.scale;
     *h = 240 * opt.scale;
+    *w = window_width(*h);
+    const char *e = getenv("RUGRATS_WINSIZE");   /* test: WxH, other screen shapes (Fill screen) */
+    int ew, eh;
+    if (e && sscanf(e, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0) { *w = ew; *h = eh; }
 }
 
 static void resize_window(void) {
@@ -424,15 +427,12 @@ static void update_title(void) {
 
 /* letterboxed picture rectangle inside the client area */
 int hooks_movie_active(void);
-/* 1 = this frame is shown 4:3 inside the 16:9 window: Stretch 2D Off while a movie plays (8008b448: logo movies,
-   title attract demos, credits). Movie frames are MDEC pictures uploaded straight into VRAM, which the layer squeeze
-   (gpu.c sq_*) can't reach; the picture fills the display area, so showing it 4:3 (black bars) is exact. */
 static void frame_rect(int cw, int ch, int *x, int *y, int *w, int *h) {
-    double aspect = opt.widescreen && !frame_43() ? 16.0 / 9.0 : 4.0 / 3.0;
+    double aspect = frame_aspect(cw, ch);
     {   /* debug: RUGRATS_FRAMELOG=1 logs each change of the shown aspect */
         static int lg = -1; static double last;
         if (lg < 0) lg = getenv("RUGRATS_FRAMELOG") != NULL;
-        if (lg && aspect != last) { rt_logf("frame aspect %s (movie %d)\n", aspect > 1.5 ? "16:9" : "4:3", hooks_movie_active()); last = aspect; }
+        if (lg && aspect != last) { rt_logf("frame aspect %.3f (movie %d)\n", aspect, hooks_movie_active()); last = aspect; }
     }
     *w = cw; *h = (int)(cw / aspect);
     if (*h > ch) { *h = ch; *w = (int)(ch * aspect); }
@@ -490,7 +490,7 @@ static int menu_bg_w, menu_bg_h, menu_bg_key = -1;
 static void menu_bg_reset(void) { menu_bg_key = -1; }
 static void compose_menu(int cw, int ch) {
     back_ensure(cw, ch);
-    int key = (opt.widescreen && !frame_43()) | (opt.smooth ? 2 : 0);
+    int key = (int)(frame_aspect(cw, ch) * 1000) * 2 + (opt.smooth != 0);
     if (!menu_bg || menu_bg_key != key || menu_bg_w != cw || menu_bg_h != ch) {
         paint_frame(back_dc, cw, ch);
         GdiFlush();
@@ -559,7 +559,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             state_msg_time = GetTickCount();
             return 0;
         }
-        if (wp == VK_F9) { opt.widescreen = !opt.widescreen; return 0; }
+        if (wp == VK_F9) { widescreen_toggle(); return 0; }
         if (wp == VK_F8) { /* cycle frame rate; 60/75/100/150 give perfectly even motion */
             static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
             const int n = (int)(sizeof rates / sizeof *rates);

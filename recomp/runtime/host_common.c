@@ -381,11 +381,32 @@ void config_env(void) {
 
 /* ---- frame ---------------------------------------------------------------- */
 void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off);
-int hooks_movie_active(void);
 
-/* Movie frames are MDEC pictures uploaded straight into VRAM, which the layer squeeze (gpu.c sq_*) can't reach; the
-   picture fills the display area, so showing it 4:3 (black bars) is exact. */
-int frame_43(void) { return opt.widescreen && !opt.stretch2d && hooks_movie_active(); }
+/* The shape of the picture in a cw x ch window; the GTE squeeze is set to match, so the 3D world is wider, never
+   stretched. Fill screen takes the window's own shape, kept between 4:3 and 21:9: wider still shows what the game
+   never staged at the edges. The game can ask for less (hooks_max_aspect). */
+void gte_set_aspect(double a);
+double hooks_max_aspect(void);
+double frame_aspect(int cw, int ch) {
+    const double narrow = 4.0 / 3.0, wide = 21.0 / 9.0, most = hooks_max_aspect();
+    double a = opt.widescreen == WS_OFF ? narrow : opt.widescreen == WS_21_9 ? wide : 16.0 / 9.0;
+    if (opt.widescreen == WS_FILL && cw > 0 && ch > 0) a = (double)cw / ch;
+    if (a > wide) a = wide;
+    if (a > most) a = most;
+    if (a < narrow) a = narrow;
+    gte_set_aspect(a);
+    return a;
+}
+
+/* width of a windowed picture ch lines high (Fill screen starts as 16:9; the window can then take any shape) */
+int window_width(int ch) { return opt.widescreen == WS_21_9 ? ch * 21 / 9 : opt.widescreen ? ch * 16 / 9 : ch * 4 / 3; }
+
+/* F9: widescreen off, and back to the shape it had */
+void widescreen_toggle(void) {
+    static int last = WS_16_9;
+    if (opt.widescreen) { last = opt.widescreen; opt.widescreen = WS_OFF; }
+    else opt.widescreen = last;
+}
 
 void host_frame_rgb32(uint32_t **fbp, size_t *cap, int *fb_w, int *fb_h) {
     int x, y, w, h, is24, off;
