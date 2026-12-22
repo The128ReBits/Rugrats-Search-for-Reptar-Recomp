@@ -516,6 +516,35 @@
       }
     },
     {
+      "id": "video_ao",
+      "label": "Ambient occlusion",
+      "help": "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/ao": "0"
+          }
+        },
+        {
+          "label": "Soft",
+          "set": {
+            "video/ao": "1"
+          }
+        },
+        {
+          "label": "Strong",
+          "set": {
+            "video/ao": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "video/ao": "0"
+      }
+    },
+    {
       "id": "video_dither",
       "label": "Dithering",
       "help": "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer).",

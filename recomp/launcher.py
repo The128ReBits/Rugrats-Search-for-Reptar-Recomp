@@ -264,6 +264,8 @@ SETTINGS = [
      "Far and slanted floors and walls stop shimmering: squeezed textures are averaged. Close-up texels stay sharp. GPU renderer."),
     ("Video", "MSAA", "video", "msaa", 1, [1, 2, 4, 8], ["Off", "2x", "4x", "8x"],
      "Smooth polygon edges by multisampling (GPU renderer). Uses a lot of video memory at high internal resolution (4x at 9x: ~2 GB)."),
+    ("Video", "Ambient occlusion", "video", "ao", 0, [0, 1, 2], ["Off", "Soft", "Strong"],
+     "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes."),
     ("Video", "Dithering", "video", "dither", 1, [1, 0, 2], ["Original", "Off", "Off + full colour"],
      "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer)."),
     ("Video", "Sub-pixel 3D", "video", "subpixel", 1, [0, 1, 2], ["Off", "Near only", "On"],

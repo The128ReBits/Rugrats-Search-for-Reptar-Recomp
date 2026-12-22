@@ -166,6 +166,7 @@ typedef struct {
     int smooth;          /* 1 = bilinear upscaling, 0 = sharp pixels */
     int aa;              /* anti-aliasing at present (D3D11): 0 off, 1 downsample (area filter), 2 downsample + FXAA */
     int aniso;           /* anisotropic filtering (GPU renderer): most texel taps per pixel, 1 off, 2 / 4 / 8 / 16 */
+    int ao;              /* ambient occlusion / contact shadows (D3D11 renderer): 0 off, 1 soft, 2 strong */
     int msaa;            /* MSAA samples on the GPU renderer's target: 1 off, 2 / 4 / 8 */
     int internal;        /* internal resolution multiplier for 3D/2D drawing, 1..MAX_INTERNAL */
     int late_present;    /* 1 = show each hi-res frame one present later so raster workers overlap the guest */

@@ -85,6 +85,8 @@ float gpu_depth_k(void) {   /* gap / 4096 */
    at a grazing angle (floors) get a larger margin than faces turned to the camera (RUGRATS_DEPTHSLOPE) */
 /* anisotropic filtering (opt.aniso, gpu_d3d11.c shade): most texel taps per pixel, 1 = off */
 int gpu_aniso(void) { return opt.aniso > 1 ? (opt.aniso > 16 ? 16 : opt.aniso) : 1; }
+/* contact shadows (opt.ao, gpu_d3d11.c ao_view): how dark the deepest corner gets, 0 = off */
+float gpu_ao(void) { return opt.ao >= 2 ? 1.0f : opt.ao == 1 ? 0.6f : 0; }
 /* MSAA samples for the GPU renderer's target (opt.msaa: 1 off, 2, 4, 8) */
 int gpu_msaa(void) { return opt.msaa >= 8 ? 8 : opt.msaa >= 4 ? 4 : opt.msaa >= 2 ? 2 : 1; }
 

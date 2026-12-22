@@ -270,6 +270,13 @@ along the squeezed direction (each one the normal PS1 lookup: texture window, CL
 changes, so close-up texels stay sharp. The centre texel still decides see-through and semi-transparency, so
 cut-outs, depth checks and blending are as with Off. Sprites and texture-pack replacements are not filtered.
 
+Ambient occlusion (`[video] ao` = 0 off (default) / 1 soft / 2 strong, F1 Video row, `RUGRATS_AO=<n>`; GPU renderer
+only): contact shadows in corners and where things stand on the floor or against a wall. It is worked out from the
+room's depth buffer and the object depths when the picture is shown (`ao_view` in `gpu_d3d11.c`), on a copy of the
+shown area, so the picture the game itself reads and copies never changes. Depths are compared as 1/z in opposite
+pairs, which gives exactly nothing on a flat face, whatever its angle. The HUD and other 2D are left alone; objects
+that leave no depth get none of their own. The reach is 160 camera units (`RUGRATS_AORADIUS`; a room block is 1024).
+
 MSAA (`[video] msaa` = 1 off (default) / 2 / 4 / 8, F1 Video row, `RUGRATS_MSAA=<n>`; GPU renderer only): the
 hi-res VRAM target, its depth buffer and the object-depth buffer become multi-sample, so polygon edges are smoothed
 at any internal resolution. Shading still runs once per pixel, except the shaders that read the object-depth

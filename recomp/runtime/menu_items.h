@@ -22,6 +22,7 @@ typedef struct {
     const char *section;            /* non-NULL: a sub-heading row with this text is drawn above the row */
     int tight;                      /* MI_ACTION: right under the row above (no empty row before it) */
 } MenuItem;
+#include "plat.h"
 enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_ENH, T_DEBUG, T_COUNT, T_ACTIONS = T_COUNT };
 static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input", "Enhancements", "Debug" };
 static const char *const off_on[] = { "Off", "On" };
@@ -34,6 +35,7 @@ static const char *const aa_names[] = { "Off", "Downsample", "Downsample + FXAA"
 static const int v_aa[] = { 0, 1, 2 };
 static const char *const aniso_names[] = { "Off", "2x", "4x", "8x", "16x" };
 static const int v_aniso[] = { 1, 2, 4, 8, 16 };
+static const char *const ao_names[] = { "Off", "Soft", "Strong" };
 static const char *const msaa_names[] = { "Off", "2x", "4x", "8x" };
 static const int v_msaa[] = { 1, 2, 4, 8 };
 static const char *const rcam_names[] = { "Off", "On", "On, auto-center" };
@@ -150,6 +152,10 @@ static MenuItem menu_items[] = {
       "Far and slanted floors and walls stop shimmering: squeezed textures are averaged. Close-up texels stay sharp. GPU renderer.", T_VIDEO },
     { "MSAA", MI_CHOICE, &opt.msaa, v_msaa, 4, msaa_names, NULL, NULL, "video", "msaa", ap_res,
       "Smooth polygon edges by multisampling (GPU renderer). Uses a lot of video memory at high internal resolution (4x at 9x: ~2 GB).", T_VIDEO },
+#ifdef PLAT_D3D11
+    { "Ambient occlusion", MI_CHOICE, &opt.ao, v_aa, 3, ao_names, NULL, NULL, "video", "ao", NULL,
+      "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes.", T_VIDEO },
+#endif
     { "Dithering", MI_CHOICE, &opt.dither, v_dither, 3, dither_names, NULL, NULL, "video", "dither", NULL,
       "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer).", T_VIDEO },
     { "Sub-pixel 3D", MI_CHOICE, &opt.subpixel, v_rcam, 3, subpx_names, NULL, NULL, "video", "subpixel", NULL,

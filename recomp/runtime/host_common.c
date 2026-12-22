@@ -174,6 +174,8 @@ void config_load(void) {
     if (opt.aa < 0 || opt.aa > 2) opt.aa = 1;
     opt.aniso = ini_int("video", "aniso", 16);   /* 1 off, 2 / 4 / 8 / 16 (default) */
     if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 16;
+    opt.ao = ini_int("video", "ao", 0);   /* 0 off (default), 1 soft, 2 strong */
+    if (opt.ao < 0 || opt.ao > 2) opt.ao = 0;
     opt.msaa = ini_int("video", "msaa", 1);   /* 1 off (default), 2 / 4 / 8 */
     if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1;
     opt.internal = ini_int("video", "internal", 2);
@@ -332,6 +334,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_OBJSORT"))) opt.objsort = atoi(e) != 0;
     if ((e = getenv("RUGRATS_PERSP"))) opt.perspective = atoi(e) != 0;
     if ((e = getenv("RUGRATS_MSAA"))) { opt.msaa = atoi(e); if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1; }
+    if ((e = getenv("RUGRATS_AO"))) { opt.ao = atoi(e); if (opt.ao < 0 || opt.ao > 2) opt.ao = 0; }
     if ((e = getenv("RUGRATS_ANISO"))) { opt.aniso = atoi(e); if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 1; }
     if ((e = getenv("RUGRATS_AA"))) { opt.aa = atoi(e); if (opt.aa < 0 || opt.aa > 2) opt.aa = 1; }
     if ((e = getenv("RUGRATS_DITHER"))) { opt.dither = atoi(e); if (opt.dither < 0 || opt.dither > 2) opt.dither = 1; }
