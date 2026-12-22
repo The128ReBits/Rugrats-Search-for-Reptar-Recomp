@@ -42,7 +42,7 @@
 #define LAST_LBA (440000u - 1)   /* icecream.c serves its files from LBA 440000 */
 
 #define FILE_TAB 0x800B2C40u
-#define FILE_TAB_N 714
+#define FILE_TAB_N (714 + REGION_PAL)
 #define MOVIE_TAB 0x800BAE4Cu
 #define MOVIE_TAB_N 7
 
@@ -55,11 +55,13 @@
 #define TEXT_TIPS 236
 #define TEXT_MAX 160                    /* bytes with the zero */
 #define TEXT_BUF 0x80790000u
+/* where a text's pointer is; 0 = this game version doesn't have it (the numbers are the USA game's, region.h) */
+static uint32_t text_at(int id) { return text_id(id) < 0 ? 0 : TEXT_TAB + (uint32_t)text_id(id) * 4; }
 /* The EXE's glyph table: 3 fonts x 91 characters (0x20..0x7A) of {u, v, width, drop} in DATA/FONTS/PHOUSE.FNT. While a
    mod with [text] or [glyphs] runs, the two text functions read this larger one instead (rt_step_8002e*): 224 per
    font, up to 0xFF, so accented letters have a place of their own. */
 #define GLYPH_ORG 0x800B78C8u
-#define GLYPH_ORG_N 91
+#define GLYPH_ORG_N REGION_GLYPHS
 #define GLYPH_TAB 0x8079C000u
 #define GLYPH_N 224
 #define GLYPH_FONTS 3
@@ -156,13 +158,14 @@ static void norm_disc(char *p) {
     for (; *r && *r != ';'; r++) *w++ = (char)(*r == '\\' ? '/' : toupper((unsigned char)*r));
     *w = 0;
 }
-/* guest address -> ram[] offset, or -1. Accepts KUSEG/KSEG0/KSEG1 views of the 2 MB of main RAM */
+/* guest address of the USA game -> ram[] offset (this disc's, region.h), or -1. Accepts KUSEG/KSEG0/KSEG1 views of the 2 MB of main RAM */
 static long ram_off(uint32_t a, int align) {
     uint32_t seg = a >> 24;
     if (seg != 0x00 && seg != 0x80 && seg != 0xA0) return -1;
     a &= 0xFFFFFF;
     if (a >= 0x200000 || (a & (align - 1))) return -1;
-    return (long)a;
+    long off = region_addr((long)a);
+    return off < 0 || (off & (align - 1)) ? -1 : off;
 }
 static int parse_num(const char *s, uint32_t *out) {
     char *e;
@@ -199,7 +202,7 @@ static int parse_ram(Mod *m, char *line, int ln) {
     char *e;
     uint32_t a = (uint32_t)strtoul(as, &e, 16);
     long off = *e ? -1 : ram_off(a, al);
-    if (off < 0) FAIL("line %d: address %s is not in main RAM (or not aligned)", ln, as);
+    if (off < 0) FAIL("line %d: address %s is not in this game version's main RAM (or not aligned)", ln, as);
     uint32_t v;
     if (!parse_num(vs, &v)) FAIL("line %d: bad value %s", ln, vs);
     m->n_ram++;
@@ -242,7 +245,7 @@ static int parse_gs(Mod *m, char **lines, int nl, int *i, int ln) {
     default:
         FAIL("line %d: GameShark code type %02X is not supported", ln, type);
     }
-    FAIL("line %d: address %06X is not in main RAM (or not aligned)", ln, a & 0xFFFFFF);
+    FAIL("line %d: address %06X is not in this game version's main RAM (or not aligned)", ln, a & 0xFFFFFF);
 }
 
 /* [files] / [patch]: <disc path> = <file in the mod folder>. The disc path is checked later (mods_disc_init). */
@@ -300,7 +303,8 @@ static int parse_text(Mod *m, char *line, int ln) {
     o[n] = 0;
     uint32_t p;
     char org[TEXT_MAX * 2 + 1] = "", a[16], b[16];
-    if (!exe_copy(TEXT_TAB + (uint32_t)id * 4, (uint8_t *)&p, 4) || !exe_copy(p, (uint8_t *)org, sizeof org - 1))
+    if (!text_at((int)id)) { m->text[id][0] = 0; return 1; }   /* the other texts still work */
+    if (!exe_copy(text_at((int)id), (uint8_t *)&p, 4) || !exe_copy(p, (uint8_t *)org, sizeof org - 1))
         FAIL("line %d: this game version has no text %ld", ln, id);
     text_specs(org, a, sizeof a);
     text_specs(o, b, sizeof b);
@@ -822,7 +826,7 @@ void mods_disc_init(void) {
         if (r->lba < ov_lo) ov_lo = r->lba;
         if (r->lba + r->nsect > ov_hi) ov_hi = r->lba + r->nsect;
         int ids = 0;
-        for (int i = 0; i < FILE_TAB_N; i++) { uint32_t l; memcpy(&l, tab_orig + i * 8, 4); ids += l == r->f->lba; }
+        for (int i = 0; i < FILE_TAB_N; i++) { uint32_t l; memcpy(&l, tab_orig + i * 8, 4); ids += l + REGION_LBA == r->f->lba; }
         rt_logf("mods: %s: %s (%u sectors%s) %s LBA %u, %d table entr%s%s\n", mods[r->mod].id, r->f->path, r->nsect,
                 r->raw ? ", raw" : "", r->lba == r->f->lba ? "in place at" : "moved to", r->lba, ids, ids == 1 ? "y" : "ies",
                 r->frames ? ", movie" : "");
@@ -840,18 +844,19 @@ void mods_tables_apply(void) {
     memcpy(mv, movie_orig, sizeof movie_orig);
     for (int j = 0; j < n_repl; j++) {
         const Repl *r = &repl[j];
+        const uint32_t at = r->lba - REGION_LBA;   /* as the tables count */
         for (int i = 0; i < FILE_TAB_N; i++) {
             uint32_t l;
             memcpy(&l, tab_orig + i * 8, 4);
-            if (l != r->f->lba) continue;
-            memcpy(t + i * 8, &r->lba, 4);
+            if (l + REGION_LBA != r->f->lba) continue;
+            memcpy(t + i * 8, &at, 4);
             memcpy(t + i * 8 + 4, &r->tab_size, 4);
         }
         for (int i = 0; i < MOVIE_TAB_N; i++) {
             uint32_t l;
             memcpy(&l, movie_orig + i * 8 + 4, 4);
-            if (l != r->f->lba) continue;
-            memcpy(mv + i * 8 + 4, &r->lba, 4);
+            if (l + REGION_LBA != r->f->lba) continue;
+            memcpy(mv + i * 8 + 4, &at, 4);
             if (r->frames) memcpy(mv + i * 8, &r->frames, 4);
         }
     }
@@ -878,7 +883,7 @@ void mods_tex_init(int dump) {
 /* The text functions' constants: the EXE's own while no text mod runs. */
 static int glyph_on;
 static int32_t glyph_first(int32_t imm) { return glyph_on ? imm / GLYPH_ORG_N * GLYPH_N : imm; }
-static int32_t glyph_table(int32_t imm) { return glyph_on ? (int32_t)(GLYPH_TAB - (GLYPH_ORG & 0xFFFF0000u)) : imm; }
+static int32_t glyph_table(int32_t imm) { return glyph_on ? (int32_t)(GLYPH_TAB - ((GLYPH_ORG + 0x8000u) & 0xFFFF0000u)) : imm; }
 int32_t rt_step_8002e1b8(int32_t imm) { return glyph_first(imm); }
 int32_t rt_step_8002e1c0(int32_t imm) { return glyph_first(imm); }
 int32_t rt_step_8002e208(int32_t imm) { return glyph_first(imm); }
@@ -916,14 +921,14 @@ static void mods_text_apply(int force) {
     used |= force;
     for (int i = 0; i < n_mods && !used; i++) used = mods[i].live && mods[i].ntext;
     if (!used || !exe_copy(TEXT_TAB, ram + (TEXT_TAB & 0x1FFFFF), TEXT_GAP * 4) ||
-        !exe_copy(TEXT_TAB + TEXT_TIPS * 4, ram + ((TEXT_TAB + TEXT_TIPS * 4) & 0x1FFFFF), (TEXT_N - TEXT_TIPS) * 4)) return;
+        !exe_copy(text_at(TEXT_TIPS), ram + (text_at(TEXT_TIPS) & 0x1FFFFF), (TEXT_N - TEXT_TIPS) * 4)) return;
     for (int i = 0; i < n_mods; i++) {
         if (!mods[i].live || !mods[i].ntext) continue;
         for (uint32_t t = 0; t < TEXT_N; t++) {
-            if (!mods[i].text[t][0]) continue;
+            if (!mods[i].text[t][0] || !text_at((int)t)) continue;
             const uint32_t p = TEXT_BUF + t * TEXT_MAX;
             memcpy(ram + (p & 0x7FFFFF), mods[i].text[t], TEXT_MAX);
-            memcpy(ram + ((TEXT_TAB + t * 4) & 0x1FFFFF), &p, 4);
+            memcpy(ram + (text_at((int)t) & 0x1FFFFF), &p, 4);
         }
     }
 }
@@ -953,7 +958,7 @@ static int text_shift(uint32_t obj) {
     uint32_t op;
     uint8_t old[TEXT_MAX] = { 0 };
     int dx = 0;
-    if (exe_copy(TEXT_TAB + t * 4, (uint8_t *)&op, 4) && exe_copy(op, old, sizeof old - 1)) {
+    if (text_at((int)t) && exe_copy(text_at((int)t), (uint8_t *)&op, 4) && exe_copy(op, old, sizeof old - 1)) {
         const char *hole = strstr((const char *)s, "   "), *old_hole = strstr((const char *)old, "   ");
         if (t == TEXT_ACCEPT) dx = text_width(old, sizeof old, font, gap) - text_width(s, TEXT_MAX, font, gap);
         else if (hole && old_hole) {

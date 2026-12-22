@@ -2,16 +2,16 @@
 
 <a href="https://recomplauncher.com/game/rugrats-search-for-reptar-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-An unofficial native Windows version of the 1998 PlayStation game *Rugrats: Search for Reptar* (USA). It is not a
+An unofficial native Windows version of the 1998 PlayStation game *Rugrats: Search for Reptar*. It is not a
 traditional emulator: a build tool statically recompiles the game's code from **your own disc image** into C ahead
 of time, which is compiled into a native x86 Windows program. A runtime recreates the PS1 hardware the game talks to
 (graphics, sound, CD, video), the same approach as other recompilation projects such as N64Recomp.
 
 ## How to play
 
-1. **You need:** your own disc image of *Rugrats: Search for Reptar* (USA, SLUS-00650) as `.bin` + `.cue`, and
-   Windows 10 or 11. A `.chd` made from that `.bin` works too (it is unpacked into the install folder, about 600 MB).
-   Other regions and PBP/ISO files don't work.
+1. **You need:** your own disc image of *Rugrats: Search for Reptar* as `.bin` + `.cue`, from any of its
+   [seven discs](#which-discs-work) (the game is in the language of your disc), and Windows 10 or 11. A `.chd` made from that `.bin` works too (it is unpacked into the install folder, about 600 MB).
+   PBP/ISO files don't work.
 2. Download `RugratsRecomp-…-Windows-x64.zip` from the [releases](../../releases), extract the whole zip into a folder,
    and double-click **`RugratsLauncher.exe`**.
 3. Pick your `.bin`, `.cue` or `.chd` (it can stay where it is), press **Check disc and install**, then **Play**. F1 in game opens the options.
@@ -45,9 +45,24 @@ your computer.
 - [Python 3](https://www.python.org/) and clang for Windows, e.g. [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)
   (on `PATH`, or pass `--cc <path>`). **The release zip brings both** (folders `python/` and `toolchain/`, licences in
   `licenses/`), so with it there is nothing to install: unzip, double-click `RugratsLauncher.exe`.
-- A disc image of **Rugrats: Search for Reptar (USA)**, SLUS-00650, dumped from your own disc as `.bin` + `.cue`.
-  The build checks it: SHA1 of the `.bin` must be `b547ef42310a5b04ccfd62d12aa9c41af1c5d6f5`. Other versions and
-  modified images are refused.
+- A disc image of **Rugrats: Search for Reptar**, dumped from your own disc as `.bin` + `.cue`. The build checks its
+  SHA1; modified images are refused.
+
+### Which discs work
+
+| Disc | Language | SHA1 of the `.bin` |
+|---|---|---|
+| USA, SLUS-00650 | English | `b547ef42310a5b04ccfd62d12aa9c41af1c5d6f5` |
+| Europe, SLES-01538 | English | `a08a5ebfd5151908059ae1acff40466288adaee1` |
+| France, SLES-01669 (*Les Razmoket*) | French | `4bb8ac29abdf773ae3c10ac0590b5fe56d05bd49` |
+| Germany, SLES-01670 | German | `aa96777096e5bdbf6c391017044d8a14f81586f1` |
+| Italy, SLES-01671 | Italian | `94566a70f4c0302e9e14eb05d4626bf90b7bb183` |
+| Netherlands, SLES-01672 | Dutch | `3f8e6d3bd7f41c284173004882526a34c6dd53a7` |
+| Spain, SLES-02049 | Spanish | `9568d6474e51f5a7d5fc4aaa39c48b93a1a51bbb` |
+
+One install holds the game of one disc. To change the language, install again with the other disc, or into another
+folder. Quick saves only load in the game of the disc they were made with. The Linux and Android installers know
+only the USA disc for now.
 
 ## Install and play (launcher)
 
@@ -96,7 +111,7 @@ The game keeps the logs of its last three runs next to `Rugrats.exe`: `rugrats.l
 ## Build by hand
 
 ```
-python -I recomp/build.py "path/to/Rugrats - Search for Reptar (USA).bin"
+python -I recomp/build.py "path/to/Rugrats - Search for Reptar.bin"
 ```
 
 This writes `build/Rugrats.exe` and `build/rugrats.ini` (the disc path is stored there; the disc is only read,

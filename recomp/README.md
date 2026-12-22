@@ -1,6 +1,6 @@
 # Rugrats: Search for Reptar — native PC build (static recompilation)
 
-Turns the USA disc image (SLUS-00650, SHA1 `b547ef42310a5b04ccfd62d12aa9c41af1c5d6f5`)
+Turns a disc image of the game (any of the seven in `tools/regions.txt`; Linux and Android: the USA one)
 into `Rugrats.exe`, a native x86-64 Windows program. No emulator core: the game's MIPS
 code is translated to C and compiled. A small native runtime stands in for the PS1 hardware
 (GPU, GTE, SPU, CD, pad, BIOS).
@@ -8,7 +8,7 @@ code is translated to C and compiled. A small native runtime stands in for the P
 ## Build
 
 ```
-python -I recomp/build.py "<path>/Nickelodeon Rugrats - Search for Reptar (USA).bin"
+python -I recomp/build.py "<path>/Nickelodeon Rugrats - Search for Reptar.bin"
 ```
 
 Output goes to `build/`: `Rugrats.exe`, `rugrats.ini`, `saves/`, `rugrats.log`.
@@ -46,7 +46,7 @@ Saves: `build/saves/card1.mcd` (standard 128 KB memory card image, emulator comp
 
 ## Pipeline
 
-1. `tools/extract.py` — verify SHA1, read ISO9660, pull out `SLUS_006.50`.
+1. `tools/extract.py` — verify SHA1, read ISO9660, pull out the boot program (`SLUS_006.50`).
 2. `tools/analyze.py` — instruction stats, BIOS call stubs, pointers.
 3. `tools/recomp.py` — find functions (recursive descent, jump tables, setjmp re-entry points,
    code pointers), emit one C function per guest function into `build/gen/`.
@@ -58,6 +58,25 @@ Saves: `build/saves/card1.mcd` (standard 128 KB memory card image, emulator comp
 tools (checked on the PC and on a Pixel 7 Pro, ~3 s there). Its hook tables are recomp.py's (`c_tables()`): when
 recomp.py's HOOKS / STEP_HOOKS / LOAD_HOOKS / RESUME_POINTS change, paste `c_tables()`'s output between recomp.c's
 TABLES markers; `release_check.py` refuses a commit while they differ. Any other rule change goes in both files.
+
+## The European discs
+
+The six European games are the USA program with functions shifted, 50 Hz timing, one more picture and (five of them)
+translated texts and more letters per font. All hooks and native code here keep the **USA addresses, file ids and text
+numbers**; a build for another disc is the same source, moved:
+
+- `tools/regions.txt`: per disc its hashes and `map`, the ranges of USA addresses with their shift. Only numbers.
+  `tools/region_map.py` makes a map by lining up the two boot programs.
+- `tools/regions.py`: `move()` for one address, `move_c()` for C source. For a European disc `build.py` compiles a copy
+  of `runtime/` in `build/gen/runtime/` with every address moved (`0x800xxxxx`, `f_800xxxxx`, `gp + offset`), and
+  `recomp.py` moves its hook tables. An address with no match stops the build and says where it is.
+- `runtime/region.h`: what isn't an address. `FID()` / `usa_file()` for file ids, `text_id()` for texts, `disc_lba()` /
+  `region_size()` for places on the disc, `region_addr()` for the addresses in mods. All of them do nothing in the USA
+  build.
+- `gpu.c`: the 50 Hz games draw 256 lines and show the USA game's 240 in the middle of them.
+
+In new native code write USA addresses as plain `0x800xxxxx` numbers or `gp + offset` and file ids through `FID()`;
+nothing else is needed. The runtime checks at start that `disc=` is the disc the build came from.
 
 ## Android
 

@@ -3,7 +3,6 @@ import hashlib
 import struct
 
 SECTOR = 2352
-EXPECTED_SHA1 = "b547ef42310a5b04ccfd62d12aa9c41af1c5d6f5"  # Rugrats: Search for Reptar (USA) SLUS-00650
 
 
 def sha1_file(path):

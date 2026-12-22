@@ -4021,7 +4021,10 @@ void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off) {
     int lines = g.v2 - g.v1;
     if (lines > 0 && lines < hh && !(g.mode & 0x20)) hh = lines;
     if (lines > 0 && (g.mode & 0x20) && lines * 2 < hh) hh = lines * 2;
-    *x = g.disp_x; *y = g.disp_y; *w = ww; *h = hh;
+    /* The 50 Hz games fill 256 lines: the 60 Hz picture 8 lines lower, with 8 more above and below. Show the same
+       240 as the 60 Hz games, so the shapes stay right and nothing is cut at one end only. */
+    int over = (g.mode & 8) && lines > 240 ? (lines - 240) / 2 * hh / 240 : 0;
+    *x = g.disp_x; *y = g.disp_y + over; *w = ww; *h = hh;
     *is24 = (g.mode >> 4) & 1;
     *off = g.disp_off;
 }

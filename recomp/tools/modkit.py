@@ -25,9 +25,10 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
+import regions  # noqa: E402
 from psxdisc import SECTOR, Disc  # noqa: E402
 
-FILE_TAB, FILE_TAB_N = 0x800B2C40, 714
+FILE_TAB, FILE_TAB_N = 0x800B2C40, 714   # addresses here are the USA game's: Region.move finds them on the others
 
 
 def find_disc(arg):
@@ -45,14 +46,22 @@ def norm(p):
     return "/" + p.replace("\\", "/").strip("/").split(";")[0].upper()
 
 
+def region_of(disc):
+    r = regions.by_boot(disc.boot_exe_name())
+    if not r:
+        sys.exit(f"this is not a disc of the game. Supported: {regions.supported()}")
+    return r
+
+
 class Game:
     def __init__(self, path):
         self.disc = Disc(path)
         self.stream = {}
         exe = self.disc.read_file(self.disc.boot_exe_name())
+        self.region = region_of(self.disc)
         taddr = struct.unpack_from("<I", exe, 24)[0]
-        o = 0x800 + FILE_TAB - taddr
-        self.tab = [struct.unpack_from("<II", exe, o + 8 * i) for i in range(FILE_TAB_N)]
+        o = 0x800 + self.region.move(FILE_TAB) - taddr
+        self.tab = [struct.unpack_from("<II", exe, o + 8 * i) for i in range(FILE_TAB_N + self.region.pal)]
 
     def is_stream(self, name):
         """Same rule as mods.c: real-time / form-2 sectors among the first 8 = movie or XA audio."""
@@ -63,7 +72,7 @@ class Game:
         return self.stream[name]
 
     def ids(self, name):
-        lba = self.disc.files[name][0]
+        lba = self.disc.files[name][0] - self.region.lba
         return [i for i, (s, _) in enumerate(self.tab) if s == lba]
 
     def get(self, name):
@@ -371,11 +380,20 @@ def exe_text(base, body, ptr):
     return body[o:end].decode("latin-1")
 
 
-def usa_texts(disc):
-    """{number: text}: the menus' and messages', then the tips."""
+def text_index(region, n):
+    """Place of text n in a game's table, None = not there: text_id() of runtime/region.h."""
+    if region.glyphs == GLYPHS or n < 82:
+        return n
+    return n + 1 if n < 231 else None if n < TIPS else n + 2
+
+
+def game_texts(disc):
+    """{number: text}: the menus' and messages', then the tips. The numbers are the USA game's on every disc."""
     base, body, words = exe_words(disc)
-    i = (TEXT_TAB - base) // 4
-    return {n: exe_text(base, body, words[i + n]) for n in (*range(TEXT_N), *range(TIPS, TIPS + TIPS_N))}
+    region = region_of(disc)
+    i = (region.move(TEXT_TAB) - base) // 4
+    at = {n: text_index(region, n) for n in (*range(TEXT_N), *range(TIPS, TIPS + TIPS_N))}
+    return {n: exe_text(base, body, words[i + k]) for n, k in at.items() if k is not None}
 
 
 def european_texts(disc):
@@ -465,6 +483,9 @@ def make_language(usa, disc, folder):
     boot = disc.boot_exe_name()
     if boot not in LANGUAGES:
         sys.exit(f"{boot[1:]} is not a French, German, Italian, Dutch or Spanish Rugrats disc")
+    if not usa.region.usa:
+        sys.exit(f"language mods are for the USA game, and yours is from the {usa.region.name} disc. To play in another "
+                 "language, build the game from that disc.")
     ident, name, first = LANGUAGES[boot]
     other = Game.__new__(Game)
     other.disc, other.stream = disc, {}
@@ -491,7 +512,7 @@ def make_language(usa, disc, folder):
     old = usa_glyphs(usa.disc)
     glyphs = [f"{f} {ord(c):02x} = {' '.join(map(str, g))}" for (f, c), g in european_glyphs(disc, first).items()
               if ord(c) - 0x20 >= GLYPHS or old[f][ord(c) - 0x20] != g]
-    texts = match_texts(usa_texts(usa.disc), european_texts(disc), TEXT_FIXES.get(ident, {}))
+    texts = match_texts(game_texts(usa.disc), european_texts(disc), TEXT_FIXES.get(ident, {}))
     with open(os.path.join(folder, "mod.ini"), "w", encoding="utf-8", newline="\n") as f:
         f.write(f"[mod]\nname={name}\nversion=1.0\ndescription=Made from your own disc. For you only: do not share it.\n"
                 "api=4\n\n[text]\n" + "\n".join(text_line(i, t) for i, t in texts.items())
@@ -505,7 +526,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], usage=__doc__)
     ap.add_argument("cmd")
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--disc", help="your Rugrats (USA) .bin")
+    ap.add_argument("--disc", help="your Rugrats .bin")
     a = ap.parse_args()
     c, x = a.cmd, a.args
 
@@ -568,8 +589,8 @@ def main():
     elif c == "texts":
         sys.stdout.reconfigure(encoding="utf-8")
         print("[text]")
-        for i, t in usa_texts(Disc(find_disc(a.disc))).items():
-            print(text_line(i, t))
+        for i, t in game_texts(Disc(find_disc(a.disc))).items():
+            print(text_line(i, t or ""))
     elif c == "language":
         need(2)
         make_language(Game(find_disc(a.disc)), Disc(x[0]), x[1])

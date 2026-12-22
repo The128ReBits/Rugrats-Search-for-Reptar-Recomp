@@ -30,7 +30,6 @@
 #include <stdio.h>
 #include "hw.h"
 
-int cd_disc_read(uint32_t lba, uint8_t *out);
 int bath_ceiling_fix(uint8_t *o, uint32_t len, const uint8_t *tx, uint32_t nt);   /* hubrooms.c */
 extern const unsigned char game_exe[];
 
@@ -96,7 +95,7 @@ static void wr16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static int lg = -1;
 
 static void exe_entry(uint32_t id, uint32_t *lba, uint32_t *size) {
-    const unsigned char *p = game_exe + 0x800 + (FILE_TAB - 0x80010000u) + id * 8;
+    const unsigned char *p = game_exe + 0x800 + (FILE_TAB - 0x80010000u) + FID(id) * 8;
     *lba = rd32(p); *size = rd32(p + 4);
 }
 static uint8_t *disc_file(uint32_t id, uint32_t *size, uint8_t sub[4]) {
@@ -106,7 +105,7 @@ static uint8_t *disc_file(uint32_t id, uint32_t *size, uint8_t sub[4]) {
     uint8_t *b = malloc(*size), sec[2352];
     if (!b) return NULL;
     for (uint32_t s = 0; s * 2048 < *size; s++) {
-        if (!cd_disc_read(lba + s, sec)) { free(b); return NULL; }
+        if (!cd_table_read(lba + s, sec)) { free(b); return NULL; }
         if (s == 0 && sub) memcpy(sub, sec + 16, 4);
         uint32_t k = *size - s * 2048 < 2048 ? *size - s * 2048 : 2048;
         memcpy(b + s * 2048, sec + 24, k);
@@ -737,7 +736,7 @@ static void apply(Set *S) {
     for (int i = 0; i < F_N; i++) {
         const int id = set_id(S, i);
         if (id < 0) continue;
-        const uint32_t a = FILE_TAB + (uint32_t)id * 8u, l = mem_r32(a), n = mem_r32(a + 4);
+        const uint32_t a = FILE_TAB + (uint32_t)FID(id) * 8u, l = mem_r32(a), n = mem_r32(a + 4);
         if (l < S->lba || l >= S->lba + CR_NSECT) { S->orig[i][0] = l; S->orig[i][1] = n; S->orig_ok[i] = 1; }   /* the table's own (or a mod's) */
         if (!S->orig_ok[i]) { exe_entry((uint32_t)id, &S->orig[i][0], &S->orig[i][1]); S->orig_ok[i] = 1; }
         mem_w32(a, on ? S->vf[i].lba : S->orig[i][0]);

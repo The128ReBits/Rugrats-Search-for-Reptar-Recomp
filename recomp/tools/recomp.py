@@ -15,9 +15,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mips import Ins  # noqa: E402
 from analyze import find_bios_stubs  # noqa: E402
+import regions  # noqa: E402
 
 FUNCS_PER_FILE = 150
 
+# Every address below is the USA game's; use_region() moves them for the other discs.
 # guest functions with a native hook (runtime/hooks.c): address -> purpose
 HOOKS = {
     0x8009af48: "VSync",
@@ -185,6 +187,18 @@ STEP_HOOKS = {
 # (in 8001d00c), which returns to 8001d400 (8001d3e8), 80019038 (level loop 80018c38), 80018208 (main loop
 # 80017c0c), 80018828 (main 800185f8), 8009788c (boot entry 800977e8).
 RESUME_POINTS = [0x8001d0a8, 0x8001d400, 0x80019038, 0x80018208, 0x80018828, 0x8009788c]
+
+
+def use_region(region):
+    """Moves every address above to another region's program (tools/regions.txt)."""
+    global TAG_SITES, TAG_RANGE, RESUME_POINTS
+    for d in (HOOKS, LOAD_HOOKS, STEP_HOOKS):
+        moved = {region.move(a): name for a, name in d.items()}
+        d.clear()
+        d.update(moved)
+    TAG_SITES = {region.move(a) for a in TAG_SITES}
+    TAG_RANGE = tuple(region.move(a) for a in TAG_RANGE)
+    RESUME_POINTS = [region.move(a) for a in RESUME_POINTS]
 
 
 def c_tables():
@@ -777,6 +791,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     analysis = json.load(open(os.path.join(extract_dir, "analysis.json")))
     p = Program(extract_dir)
+    use_region(regions.by_boot(p.info["region"]))
     funcs = p.discover(analysis)
     em = Emitter(p)
     entries = sorted(funcs)

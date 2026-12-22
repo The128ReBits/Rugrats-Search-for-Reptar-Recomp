@@ -130,7 +130,7 @@ def level_blocks(game, db):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder")
-    ap.add_argument("--disc", help="your Rugrats (USA) .bin")
+    ap.add_argument("--disc", help="your Rugrats .bin")
     ap.add_argument("--level", type=int, help="only this level (0..31)")
     a = ap.parse_args()
     os.makedirs(a.folder, exist_ok=True)

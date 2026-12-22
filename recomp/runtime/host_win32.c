@@ -3007,7 +3007,7 @@ int main(int argc, char **argv) {
     if (argc > 1) snprintf(opt.disc, sizeof opt.disc, "%s", argv[1]);
     if (!opt.disc[0]) {
         if (!getenv("RECOMPLAUNCHER"))   /* RecompLauncher shows its own message for the exit code */
-            MessageBoxA(NULL, "Set disc= in rugrats.ini to your Rugrats (USA) .bin file.", "Rugrats", MB_ICONERROR);
+            MessageBoxA(NULL, "Set disc= in rugrats.ini to your Rugrats .bin file.", "Rugrats", MB_ICONERROR);
         return RT_EXIT_NO_DISC;
     }
     host_init();

@@ -7,7 +7,8 @@ Runs the exe 4 times (unpaced, scripted pad input via RUGRATS_INPUT) on a fresh 
   4. Load Game (list must show 2 games) -> load slot 2 -> pause -> Save Game -> slot 1 -> overwrite "Yes"
 Checks (from the BIOS memory card trace RUGRATS_MCLOG, the game's debug output RUGRATS_GAMELOG and the card
 image): the save data (0x1580 bytes) and slot index are written / read, the game reaches the level loop after
-each load, no "crc check failed", and the card holds one 'BASLUS-00650Games' file with data.
+each load, no "crc check failed", and the card holds one 'BASLUS-00650Games' file with data (European discs:
+'BESLES-<number>Games', so each language keeps its own saved games).
 Screenshots of every step go to <out>/shots_<n>/ for a human look.
 
 usage: python -I recomp/tools/memcard_test.py [--exe build/Rugrats.exe] [--out build/mctest]
@@ -15,7 +16,7 @@ Never touches the user's card or ini: the exe and ini are copied into <out>, sav
 Input timings are 60 Hz test frames; if a future build changes boot/menu timing, the screenshots show where a
 step landed (adjust the times in STEPS).
 """
-import argparse, os, shutil, subprocess, sys
+import argparse, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -71,7 +72,7 @@ def main():
     for n, (name, steps, frames) in enumerate(STEPS, 1):
         env = {k: v for k, v in os.environ.items() if not k.startswith("RUGRATS_")}
         env.update({"RUGRATS_INPUT": presses(*steps), "RUGRATS_TEST": f"{frames},100", "RUGRATS_RES": "1",
-                    "RUGRATS_NOPRESENT": "1", "RUGRATS_MCLOG": "1", "RUGRATS_GAMELOG": "1"})
+                    "RUGRATS_NOPRESENT": "1", "RUGRATS_HIDDEN": "1", "RUGRATS_MCLOG": "1", "RUGRATS_GAMELOG": "1"})
         shots = os.path.join(out, "shots")
         shutil.rmtree(shots, ignore_errors=True)
         p = subprocess.run([os.path.join(out, "Rugrats.exe")], cwd=out, env=env, timeout=600)
@@ -81,8 +82,9 @@ def main():
             shutil.move(shots, dst)
         log = open(os.path.join(out, "rugrats.log"), encoding="latin1").read()
         shutil.copy(os.path.join(out, "rugrats.log"), os.path.join(out, f"log_{n}.txt"))
-        wrote = "B0:35(00000002, 800e3c98, 00001580)  -> 00001580" in log
-        read = "B0:34(00000002, 800e3c98, 00001580)  -> 00001580" in log
+        # the save buffer is at 800e3c98 in the USA game, elsewhere in the European ones
+        wrote = re.search(r"B0:35\(00000002, 80[0-9a-f]{6}, 00001580\)  -> 00001580", log) is not None
+        read = re.search(r"B0:34\(00000002, 80[0-9a-f]{6}, 00001580\)  -> 00001580", log) is not None
         crc = "crc check failed" in log
         fatal = "FATAL" in log or p.returncode != 0
         loaded_level = log.count("level: run db 1")
@@ -96,7 +98,7 @@ def main():
         ok_all &= ok
         print(f"[{n}] {name}: {'PASS' if ok else 'FAIL'}  " + ", ".join(f"{k}={'yes' if v else 'NO'}" for k, v in checks.items()))
     files = card_files(card) if os.path.exists(card) else []
-    good = len(files) == 1 and files[0][0].startswith("BASLUS-00650") and files[0][1] > 0
+    good = len(files) == 1 and re.match(r"BASLUS-00650|BESLES-\d{5}", files[0][0]) is not None and files[0][1] > 0
     ok_all &= good
     print(f"card: {files} -> {'PASS' if good else 'FAIL'}")
     print("RESULT:", "PASS" if ok_all else "FAIL", f"(screenshots in {out}\\shots_N, logs log_N.txt)")

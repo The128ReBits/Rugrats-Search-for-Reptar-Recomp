@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "cpu.h"
+#include "region.h"
 
 /* Virtual clock. clk_mul > 1 "overclocks" the guest CPU: every device timing is multiplied,
    so the game gets clk_mul times more CPU time per real second while video/audio/CD stay real-time. */

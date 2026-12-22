@@ -303,7 +303,7 @@ def main():
     ap.add_argument("folder")
     ap.add_argument("--model", required=True)
     ap.add_argument("--grain-model", help="another 4x model for speckled and softly shaded spots, such as 4x-UltraSharpV2")
-    ap.add_argument("--disc", help="your Rugrats (USA) .bin")
+    ap.add_argument("--disc", help="your Rugrats .bin")
     ap.add_argument("--extra", help="a textures_dump folder: what the level files don't hold")
     ap.add_argument("--level", type=int, help="only this level (0..31)")
     ap.add_argument("--only", type=int, help="only the first n pictures (a quick look)")

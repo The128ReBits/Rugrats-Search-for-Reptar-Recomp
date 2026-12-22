@@ -8,7 +8,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from psxdisc import Disc, EXPECTED_SHA1, sha1_file  # noqa: E402
+import regions  # noqa: E402
+from psxdisc import Disc, sha1_file  # noqa: E402
 
 
 def main():
@@ -16,9 +17,10 @@ def main():
     os.makedirs(out, exist_ok=True)
     print("hashing disc image...")
     h = sha1_file(disc_path)
-    if h != EXPECTED_SHA1:
-        sys.exit(f"SHA1 mismatch: got {h}, want {EXPECTED_SHA1}. Only the USA SLUS-00650 image is supported.")
-    print("SHA1 ok")
+    region = regions.by_sha1(h)
+    if not region:
+        sys.exit(f"SHA1 {h} is none of the supported discs: {regions.supported()}.")
+    print(f"SHA1 ok: {region.name} ({region.serial}, {region.language})")
     d = Disc(disc_path)
     exe_name = d.boot_exe_name()
     exe = d.read_file(exe_name)
@@ -28,7 +30,7 @@ def main():
     sp = struct.unpack("<I", exe[48:52])[0]
     with open(os.path.join(out, "game.exe.bin"), "wb") as f:
         f.write(exe)
-    info = {"exe": exe_name, "pc0": pc0, "gp0": gp0, "text_addr": taddr, "text_size": tsize,
+    info = {"exe": exe_name, "region": region.boot, "pc0": pc0, "gp0": gp0, "text_addr": taddr, "text_size": tsize,
             "sp": sp, "disc_sha1": h,
             "files": {k: list(v) for k, v in sorted(d.files.items())}}
     with open(os.path.join(out, "disc.json"), "w") as f:

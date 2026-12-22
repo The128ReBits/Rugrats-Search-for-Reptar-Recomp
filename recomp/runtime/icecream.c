@@ -55,8 +55,9 @@ static VFile vf[V_N] = { { 442 }, { 474 }, { 507 }, { 410 } };   /* file ids: ba
 static const uint32_t old_lba[V_N] = { 119391, 119545, 119184, 119312 }, old_size[V_N] = { 314092, 16854, 229376, 1040 };
 static int state;   /* 0 not built, 1 ready, -1 failed */
 
-static uint8_t *disc_file(uint32_t lba, uint32_t size, uint8_t sub[4]) {
-    uint8_t *b = malloc(size), sec[2352];
+static uint8_t *disc_file(uint32_t usa_lba, uint32_t size, uint8_t sub[4]) {
+    const uint32_t lba = disc_lba(usa_lba);
+    uint8_t *b = lba ? malloc(size) : NULL, sec[2352];
     if (!b) return NULL;
     for (uint32_t s = 0; s * 2048 < size; s++) {
         if (!cd_disc_read(lba + s, sec)) { free(b); return NULL; }
@@ -577,12 +578,12 @@ int icm_restore(void) {
     if (state == 0) state = build() ? 1 : -1;
     if (state < 0) { rt_logf("icecream: can't convert Ice Cream Mountain from this disc\n"); return 0; }
     for (int i = 0; i < V_N; i++) {
-        mem_w32(FILE_TAB + vf[i].id * 8, vf[i].lba);
-        mem_w32(FILE_TAB + vf[i].id * 8 + 4, vf[i].n);
+        mem_w32(FILE_TAB + FID(vf[i].id) * 8, vf[i].lba);
+        mem_w32(FILE_TAB + FID(vf[i].id) * 8 + 4, vf[i].n);
     }
     static const uint16_t base[] = { 242, 274, 306, 338, 370 };   /* MOD ANM FRM ROT HIE */
     for (unsigned i = 0; i < sizeof base / sizeof base[0]; i++) {
-        uint32_t s = FILE_TAB + (base[i] + 16u) * 8, d = FILE_TAB + (base[i] + 8u) * 8;
+        uint32_t s = FILE_TAB + FID(base[i] + 16u) * 8, d = FILE_TAB + FID(base[i] + 8u) * 8;
         mem_w32(d, mem_r32(s)); mem_w32(d + 4, mem_r32(s + 4));
     }
     mem_w32(0x80012820u + 8 * 4, 0x80017CB0u);

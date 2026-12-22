@@ -127,6 +127,9 @@ are not supported yet, and a mod that uses them is refused.
   writing to addresses inside the game's code (`80010000`-`800C4FFF` holds code *and* data) changes nothing when
   that spot is code. Code mods will come as build-time mods in a later API version.
 - Codes from the PlayStation version of the game (SLUS-00650) work as long as they only touch data.
+- **Addresses are the USA game's, whatever disc the player has.** On a European game they are moved to the matching
+  place by themselves; a mod with an address that has no match there isn't loaded, and says so. Codes made for a
+  European disc don't work.
 
 ### [files] and [patch]: replacing game files
 
@@ -272,6 +275,7 @@ must keep its size. An unedited PNG turns back into exactly the same TIM.
 
 ### Playing in another language
 
+The simplest way is to build the game from a disc in that language. To play the USA game with another disc's language:
 `modkit.py language` makes a mod out of a French, German, Italian, Dutch or Spanish disc that you own: its voices,
 movies, hints, fonts and menu texts, for the USA game. Put the folder in `mods` and switch it on. It holds files of
 your disc, so it is for you only: never share it.
