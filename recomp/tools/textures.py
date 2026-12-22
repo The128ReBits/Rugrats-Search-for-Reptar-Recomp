@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from modkit import Game, _png, find_disc  # noqa: E402
 
-FIRST = {"level": 434, "models": 242, "sheet": 499}   # file table index of db 0
+FILES = {"level": "/DATA/DB%02d/LEVEL%02d.BIN", "models": "/DATA/DB%02d/DB%02dMOD.BIN", "sheet": "/DATA/DB%02d/DB%02dA.RAW"}
 SHEET_W, SHEET_H, SHEET_Y = 576, 256, 256
 UV_AT = (0, 4, 8, 10)
 FACE_SIZE = {0x24: 24, 0x2C: 24, 0x34: 24, 0x3C: 24, 0x20: 12, 0x28: 12, 0x30: 12, 0x38: 12}
@@ -113,8 +113,8 @@ class Sheet:
 def level_blocks(game, db):
     """The sheet of a level and the blocks its rooms and models use: {block: set of parts}."""
     data = {}
-    for part, first in FIRST.items():
-        lba, size = game.tab[first + db]
+    for part, name in FILES.items():   # by name: the file table's places differ between the seven discs
+        lba, size, _ = game.disc.files.get(name % (db, db), (0, 0, 0))
         data[part] = game.disc.read_extent(lba, size) if lba and size else b""
     sheet = Sheet(data["sheet"])
     if not data["sheet"]:

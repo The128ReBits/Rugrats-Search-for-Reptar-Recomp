@@ -33,6 +33,8 @@ What it adds:
   clerks in the pie gallery, Phil's line on the circus trike target; *Golf Reactions*: score lines after each hole).
 - **Mods:** RAM-patch mods, disc file replacements and texture packs, with a Mods page in the launcher and in F1
   (see [recomp/MODDING.md](recomp/MODDING.md)).
+- **HD textures:** the launcher's Mods page makes a 4x texture pack from your own disc: quick (no AI, nothing to
+  download, under a minute) or with an AI upscaling model you pick (PyTorch is downloaded once).
 
 ## This repository contains no game data
 

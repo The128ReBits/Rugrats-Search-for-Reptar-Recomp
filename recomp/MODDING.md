@@ -204,12 +204,21 @@ starts and it is more than half full, or when it is full. Pictures are loaded in
 drawn; the original texture shows for the few frames until then. Textures the game draws into itself
 (render-to-texture) are never replaced.
 
-**A whole pack from your own disc.** Two tools do the work (Python; the second one also needs PyTorch and spandrel):
+**A whole pack from your own disc.** The launcher does it for you: **Mods > HD textures** makes a quick pack (no
+AI, nothing to download, under a minute) or one with an AI model you pick (it downloads PyTorch once into
+`<game>\hdtools`), puts it in the list as `hd_quick` / `hd_ai` and switches it on. Without the window:
+`launcher.py --hd-quick`, `--hd-ai-setup`, `--hd-ai <model> [--hd-grain <model>]`. The tools underneath (Python;
+`hdpack.py` also needs PyTorch and spandrel), for any of the seven discs:
 
 ```bat
 python recomp\tools\textures.py my_textures                              :: every level texture, with its pack name
+python recomp\tools\quickpack.py my_quick_mod --extra build\textures_dump    :: 4x without AI (tools\upscale.c, clang)
 python recomp\tools\hdpack.py my_hd_mod --model 4xTextureDAT2_otf.safetensors --extra build\textures_dump
 ```
+
+`quickpack.py` enlarges every level texture with `upscale.c`, an xBR-style scaler it builds with clang: lines keep
+their sharpness and lose their steps, soft shading is interpolated, speckled spots stay crisp, and each tile is done
+on its own like `hdpack.py` does, so repeating tiles stay seamless. The whole disc takes about 15 seconds.
 
 `hdpack.py` enlarges every level texture 4 times with an AI upscaling model (any 4x model spandrel reads; none is
 included) and writes a ready mod folder. `--grain-model` gives it a second model, mixed with plain smoothing and used

@@ -1163,7 +1163,7 @@ def uninstall(d, purge=False, log=print):
     d = os.path.abspath(d)
     tos_uninstall(d, purge, log)
     files = ["Rugrats.exe", "rugrats.log", "rugrats.1.log", "rugrats.2.log", os.path.join("disc", "rugrats.bin")] + (["rugrats.ini", RA_FILE] if purge else [])
-    trees = ["_build"] + (["saves"] if purge else [])
+    trees = ["_build", HD_TOOLS] + (["saves"] if purge else [])   # hdtools: the AI pack's PyTorch download
     for name in files:
         p = os.path.join(d, name)
         if os.path.isfile(p):
@@ -1618,6 +1618,220 @@ def copy_example_mods(dest, log=print):
         if os.path.isfile(os.path.join(src, n, "mod.ini")) and not os.path.exists(t):
             shutil.copytree(os.path.join(src, n), t)
             log(f"Example mod added (off): {n}")
+
+
+# ---- HD textures (Mods tab): a texture pack made from the player's own disc ------------------------------------------
+# Quick: tools/quickpack.py + tools/upscale.c (xBR-style, built with the game's clang; no downloads, seconds).
+# AI: tools/hdpack.py with a 4x model file the player picks (none is fetched or shipped: its licence is theirs). Its
+# PyTorch, spandrel, NumPy and Pillow are downloaded once into <game>/hdtools/site with pip run from its own wheel
+# (the launcher's Python has no pip), never into a system Python. Both write a mod and switch it on, the other off.
+HD_QUICK, HD_AI = "hd_quick", "hd_ai"
+HD_TOOLS = "hdtools"
+HD_READY = "ready.txt"
+CUDA_INDEXES = ("cu134", "cu132", "cu130", "cu129", "cu128", "cu126")   # newest first; cu13x = CUDA 13.x
+TORCH_INDEX = "https://download.pytorch.org/whl/"
+PYPI = "https://pypi.org/pypi/{}/json"
+HD_HELPERS = ["spandrel", "safetensors", "einops", "numpy", "pillow", "typing_extensions"]   # spandrel's needs
+PROGRESS = re.compile(r"^\s*(\d+)/(\d+)\s*$")
+
+
+class HdStop(Exception):
+    pass
+
+
+def hd_folder(d, mid):
+    return os.path.join(mods_folder(d), mid)
+
+
+def hd_switch_on(d, mid):
+    """The pack on, last in the load order (wins over other texture mods); the other HD pack off."""
+    ini = os.path.join(d, "rugrats.ini")
+    other = HD_AI if mid == HD_QUICK else HD_QUICK
+    on = [x for x in mods_enabled(ini) if x.lower() not in (mid, other)]
+    mods_set_enabled(ini, on + [mid])
+
+
+def hd_count(d, mid):
+    t = os.path.join(hd_folder(d, mid), "textures")
+    return sum(1 for n in os.listdir(t) if TEX_NAME.fullmatch(n)) if os.path.isdir(t) else 0
+
+
+def _hd_tidy(d, mid):   # a stopped run leaves at most one half-written picture per job: never shown to the game
+    t = os.path.join(hd_folder(d, mid), "textures")
+    if os.path.isdir(t):
+        for n in os.listdir(t):
+            if n.endswith(".part"):
+                try:
+                    os.remove(os.path.join(t, n))
+                except OSError:
+                    pass
+
+
+def _hd_run(cmd, log, progress, proc, cwd=None):
+    """Runs a tool, shows its lines, turns "n/total" lines into progress. proc["p"] lets the window stop it."""
+    if proc.get("stop"):
+        raise HdStop()
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", cwd=cwd,
+                         creationflags=NO_WINDOW if os.name == "nt" else 0)
+    proc["p"] = p
+    tail = []
+    for line in p.stdout:
+        s = line.rstrip()
+        m = PROGRESS.match(s)
+        if m and progress:
+            progress(int(m[1]) / max(1, int(m[2])))
+        elif s:
+            log("  " + s)
+            tail = (tail + [s])[-12:]
+    rc = p.wait()
+    proc["p"] = None
+    if proc.get("stop"):
+        raise HdStop()
+    if rc:
+        raise InstallError("It stopped with an error:\n" + "\n".join(tail[-6:]))
+
+
+def _hd_disc(d):
+    disc = ini_str(os.path.join(d, "rugrats.ini"), "game", "disc")
+    if not os.path.isfile(disc):
+        raise InstallError("The game's disc image is missing (moved or deleted?). Start the game once from Play to point at it.")
+    return disc
+
+
+def _hd_extra(d):
+    dump = os.path.join(d, "textures_dump")   # the game's own dump (menus, letters, faces), if the player made one
+    return ["--extra", dump] if os.path.isdir(dump) and os.listdir(dump) else []
+
+
+def hd_make_quick(d, cc="", log=print, progress=None, proc=None):
+    proc = {} if proc is None else proc
+    ccp = find_cc(cc)
+    if not ccp:
+        raise InstallError("No C compiler (clang) found: the quick pack is built with the same one as the game.")
+    out = hd_folder(d, HD_QUICK)
+    log("Making HD textures (quick, no AI) from your disc...")
+    try:
+        _hd_run([console_python(), "-I", os.path.join(HERE, "tools", "quickpack.py"), out, "--disc", _hd_disc(d),
+                 "--cc", ccp] + _hd_extra(d), log, progress, proc)
+    finally:
+        _hd_tidy(d, HD_QUICK)
+    hd_switch_on(d, HD_QUICK)
+    log(f"Done: {hd_count(d, HD_QUICK)} textures, switched on.")
+
+
+def _get(url, timeout=60):
+    req = urllib.request.Request(url, headers={"User-Agent": "RugratsRecomp-launcher"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _nvidia_cuda():
+    """The newest CUDA the NVIDIA driver supports, as (major, minor); None without an NVIDIA card."""
+    exe = shutil.which("nvidia-smi") or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe")
+    try:
+        out = subprocess.run([exe], capture_output=True, text=True, timeout=20,
+                             creationflags=NO_WINDOW if os.name == "nt" else 0).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"CUDA(?: UMD)? Version:\s*(\d+)\.(\d+)", out)   # newer drivers: "CUDA UMD Version"
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def hd_ai_plan():
+    """What the AI setup would download: (index URL or None for PyPI's CPU build, what to tell the player)."""
+    cuda = _nvidia_cuda()
+    tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    if cuda:
+        for ix in CUDA_INDEXES:
+            want = (int(ix[2:-1]), int(ix[-1]))
+            if want > cuda:
+                continue
+            try:
+                page = _get(TORCH_INDEX + ix + "/torch/", 30).decode("utf-8", "replace")
+            except (urllib.error.URLError, OSError):
+                continue
+            if re.search(rf"torch-[\d.]+\+{ix}-{tag}-{tag}-win_amd64\.whl", page):
+                return TORCH_INDEX + ix, (f"PyTorch for your NVIDIA graphics card (CUDA {want[0]}.{want[1]}): "
+                                          "about 3 GB to download, about 5 GB on disk")
+    return None, ("PyTorch for the processor (no NVIDIA graphics card found): about 300 MB to download. "
+                  "Without a graphics card making the pack is slow: count on an hour or more")
+
+
+def hd_ai_ready(d):
+    return os.path.isfile(os.path.join(d, HD_TOOLS, HD_READY))
+
+
+def hd_ai_setup(d, index, log=print, progress=None, proc=None):
+    proc = {} if proc is None else proc
+    tools = os.path.join(d, HD_TOOLS)
+    site = os.path.join(tools, "site")
+    os.makedirs(tools, exist_ok=True)
+    try:
+        os.remove(os.path.join(tools, HD_READY))
+    except OSError:
+        pass
+    log("Getting pip (the Python package installer)...")
+    info = json.loads(_get(PYPI.format("pip")))
+    whl = next(u for u in info["urls"] if u["filename"].endswith("-py3-none-any.whl"))
+    pip = os.path.join(tools, whl["filename"])
+    data = _get(whl["url"], 120)
+    if hashlib.sha256(data).hexdigest() != whl["digests"]["sha256"]:
+        raise InstallError("The pip download was damaged. Try again.")
+    with open(pip, "wb") as f:
+        f.write(data)
+    base = [console_python(), "-I", os.path.join(pip, "pip"), "install", "--target", site, "--upgrade",
+            "--no-warn-script-location", "--disable-pip-version-check", "--progress-bar", "off",
+            "--no-cache-dir"]   # no second copy of the 3 GB in pip's own cache
+    if progress:
+        progress(0.05)
+    log("Downloading PyTorch (this is the big one)...")
+    _hd_run(base + ["torch", "torchvision"] + (["--index-url", index] if index else []), log, None, proc)
+    if progress:
+        progress(0.8)
+    log("Downloading spandrel, NumPy and Pillow...")
+    _hd_run(base + ["--no-deps"] + HD_HELPERS, log, None, proc)
+    log("Checking that it works...")
+    r = subprocess.run([console_python(), "-I", "-c", HD_RUNNER, site, "-", "-c",
+                        "import torch, spandrel, numpy, PIL; print(torch.__version__, 'graphics card' if "
+                        "torch.cuda.is_available() else 'processor')"],
+                       capture_output=True, text=True, creationflags=NO_WINDOW if os.name == "nt" else 0)
+    if r.returncode:
+        raise InstallError("PyTorch was installed but does not start:\n" + (r.stdout + r.stderr)[-800:])
+    with open(os.path.join(tools, HD_READY), "w", encoding="utf-8") as f:
+        f.write(r.stdout.strip() + "\n" + (index or "pypi") + "\n")
+    if progress:
+        progress(1.0)
+    log("AI tools ready: PyTorch " + r.stdout.strip())
+
+
+# python -I -c HD_RUNNER <site> <script or -> args...: runs a script (or -c code) with the hdtools packages on the path
+# A --target folder is no Python environment, so PyTorch's own search misses the NVIDIA libraries (site/nvidia/*/bin):
+# their folders are given to Windows first.
+HD_RUNNER = ("import sys, os, runpy; site = sys.argv[1]; sys.path.insert(0, site); script = sys.argv[2]\n"
+             "for top, dirs, files in os.walk(os.path.join(site, 'nvidia')):\n"
+             "    if any(f.lower().endswith('.dll') for f in files):\n"
+             "        os.add_dll_directory(top); os.environ['PATH'] = top + os.pathsep + os.environ.get('PATH', '')\n"
+             "if script == '-':\n    exec(sys.argv[4])\n"
+             "else:\n    sys.argv = [script] + sys.argv[3:]; runpy.run_path(script, run_name='__main__')\n")
+
+
+def hd_make_ai(d, model, grain="", log=print, progress=None, proc=None):
+    proc = {} if proc is None else proc
+    if not hd_ai_ready(d):
+        raise InstallError("The AI tools are not set up yet.")
+    for m in [model] + ([grain] if grain else []):
+        if not os.path.isfile(m):
+            raise InstallError(f"Model file not found:\n{m}")
+    out = hd_folder(d, HD_AI)
+    log("Making HD textures with AI from your disc (pictures already made are kept)...")
+    try:
+        _hd_run([console_python(), "-I", "-c", HD_RUNNER, os.path.join(d, HD_TOOLS, "site"),
+                 os.path.join(HERE, "tools", "hdpack.py"), out, "--model", model, "--disc", _hd_disc(d)]
+                + (["--grain-model", grain] if grain else []) + _hd_extra(d), log, progress, proc)
+    finally:
+        _hd_tidy(d, HD_AI)
+    hd_switch_on(d, HD_AI)
+    log(f"Done: {hd_count(d, HD_AI)} textures, switched on.")
 
 
 # ---- window -----------------------------------------------------------------------------------------------------
@@ -2313,6 +2527,151 @@ def gui():
                 ttk.Button(mbar, text="Open folder", command=mods_open)]
     for b in mod_btns:
         b.pack(side="left", padx=3)
+
+    # -- HD textures: a texture pack made from the player's own disc, quick (no AI) or with an AI model they pick
+    hdf = ttk.LabelFrame(mod_tab, text="  HD textures  ", padding=(6, 4))
+    hdf.pack(fill="x", padx=8, pady=(0, 10))
+    ttk.Label(hdf, wraplength=640, justify="left", style="Muted.TLabel", text=(
+        "Every texture of the game at 4 times the detail, made from your own disc. Quick: ready in under a minute, "
+        "nothing to download. With AI: sharper, with an upscaling model you pick; downloads PyTorch once and takes "
+        "longer. Either one is added to the list above and switched on (GPU renderer). Textures you dumped "
+        "(Settings > Game/Input > Dump textures) are included too.")).pack(fill="x", padx=6, pady=(2, 6))
+    hrow = ttk.Frame(hdf)
+    hrow.pack(fill="x", padx=2)
+    hd_quick_btn = ttk.Button(hrow, text="Make HD textures (quick)", style="Go.TButton")
+    hd_ai_btn = ttk.Button(hrow, text="Make HD textures with AI...")
+    hd_stop_btn = ttk.Button(hrow, text="Stop", state="disabled")
+    for b in (hd_quick_btn, hd_ai_btn, hd_stop_btn):
+        b.pack(side="left", padx=3)
+    hd_bar = ttk.Progressbar(hdf, maximum=1.0)
+    hd_bar.pack(fill="x", padx=6, pady=(8, 2))
+    hd_msg = ttk.Label(hdf, wraplength=640, justify="left", style="Muted.TLabel", text="")
+    hd_msg.pack(fill="x", padx=6, pady=(0, 4))
+    hd = {"on": False, "proc": {}}
+
+    def hd_state():
+        d = installed_dir()
+        for b in (hd_quick_btn, hd_ai_btn):
+            b.config(state="normal" if d and not hd["on"] else "disabled")
+        hd_stop_btn.config(state="normal" if hd["on"] else "disabled")
+        if d and not hd["on"]:
+            have = [f"{name}: {n} textures" for name, mid in (("quick", HD_QUICK), ("AI", HD_AI))
+                    if (n := hd_count(d, mid))]
+            hd_msg.config(text=("Made so far: " + ", ".join(have)) if have else "")
+
+    def hd_start(job, first=""):
+        d = installed_dir()
+        if not d or hd["on"]:
+            return
+        hd["on"], hd["proc"] = True, {}
+        hd_bar.config(value=0)
+        hd_msg.config(text=first)
+        hd_state()
+
+        def work():
+            try:
+                job(d, lambda s: q.put(("hd_log", s)), lambda f: q.put(("hd_bar", f)), hd["proc"])
+                q.put(("hd_done", None))
+            except HdStop:
+                q.put(("hd_stopped", None))
+            except InstallError as e:
+                q.put(("hd_fail", str(e)))
+            except Exception as e:  # show anything unexpected instead of dying silently
+                q.put(("hd_fail", f"{type(e).__name__}: {e}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def hd_quick():
+        cc = cc_var.get().strip()
+        hd_start(lambda d, log, prog, proc: hd_make_quick(d, cc, log, prog, proc), "Reading your disc...")
+
+    def hd_pick_models():
+        c = cfg_load()
+        messagebox.showinfo(APP, (
+            "Pick a 4x upscaling model file (.pth or .safetensors).\n\n"
+            "Models are not included. Get one yourself, for example from openmodeldb.info: on this game "
+            "4xTextureDAT2_otf gave the cleanest lines; 4x-UltraSharpV2 is a good second model for speckled "
+            "spots like carpet and grass. Check the model's licence before you use it."))
+        types = [("Upscaling model", "*.pth *.safetensors *.pt *.ckpt"), ("All files", "*.*")]
+        start = os.path.dirname(c.get("hd_model", "")) or None
+        model = filedialog.askopenfilename(title="4x upscaling model", filetypes=types, initialdir=start)
+        if not model:
+            return None
+        grain = ""
+        if messagebox.askyesno(APP, "Also pick a second model for speckled spots (carpet, grass)?\n\n"
+                                    "Optional. Without one the first model does everything.", default="no"):
+            grain = filedialog.askopenfilename(title="Second 4x model (speckled spots)", filetypes=types,
+                                               initialdir=os.path.dirname(model)) or ""
+        c["hd_model"], c["hd_grain"] = os.path.normpath(model), os.path.normpath(grain) if grain else ""
+        cfg_save(c)
+        return c["hd_model"], c["hd_grain"]
+
+    def hd_ai():
+        d = installed_dir()
+        if not d or hd["on"]:
+            return
+        if not hd_ai_ready(d):
+            hd_msg.config(text="Looking for your graphics card...")
+            root.update_idletasks()
+            try:
+                index, what = hd_ai_plan()
+            except Exception as e:
+                hd_msg.config(text="")
+                messagebox.showerror(APP, f"Can't reach the download servers:\n{e}")
+                return
+            free = shutil.disk_usage(d).free
+            need = 8 << 30 if index else 2 << 30
+            if free < need:
+                hd_msg.config(text="")
+                messagebox.showerror(APP, f"Not enough free space on the disk with the game: {need >> 30} GB needed, "
+                                          f"{free / (1 << 30):.1f} GB free.")
+                return
+            if not messagebox.askyesno(APP, (
+                    "Making textures with AI needs PyTorch and a few helpers (spandrel, NumPy, Pillow). The launcher "
+                    "downloads them once from pypi.org and download.pytorch.org into\n\n"
+                    f"{os.path.join(d, HD_TOOLS)}\n\n{what}.\n\nNothing else on your computer is changed; "
+                    "uninstalling the game removes them. Download now?")):
+                hd_msg.config(text="")
+                return
+            models = hd_pick_models()
+            if not models:
+                hd_msg.config(text="")
+                return
+
+            def job(d, log, prog, proc):
+                hd_ai_setup(d, index, log, lambda f: prog(f * 0.2), proc)
+                hd_make_ai(d, *models, log, lambda f: prog(0.2 + f * 0.8), proc)
+            hd_start(job, "Downloading PyTorch...")
+            return
+        c = cfg_load()
+        models = None
+        if c.get("hd_model") and os.path.isfile(c["hd_model"]):
+            ans = messagebox.askyesnocancel(APP, f"Use the same model as last time?\n\n{c['hd_model']}"
+                                                 + (f"\n{c['hd_grain']}" if c.get("hd_grain") else "")
+                                                 + "\n\nNo: pick another one.")
+            if ans is None:
+                return
+            if ans:
+                models = c["hd_model"], c.get("hd_grain", "") if os.path.isfile(c.get("hd_grain", "") or "") else ""
+        models = models or hd_pick_models()
+        if models:
+            if hd_count(d, HD_AI) and messagebox.askyesno(APP, (
+                    "An AI pack was made before. Keep its pictures and only make the missing ones?\n\n"
+                    "No: make every picture again (needed after picking a different model).")) is False:
+                shutil.rmtree(os.path.join(hd_folder(d, HD_AI), "textures"), ignore_errors=True)
+            hd_start(lambda d, log, prog, proc: hd_make_ai(d, *models, log, prog, proc), "Starting the AI...")
+
+    def hd_stop():
+        hd["proc"]["stop"] = True
+        p = hd["proc"].get("p")
+        if p:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+    hd_quick_btn.config(command=hd_quick)
+    hd_ai_btn.config(command=hd_ai)
+    hd_stop_btn.config(command=hd_stop)
     tree.bind("<<TreeviewSelect>>", mods_select)
     tree.bind("<Double-1>", mods_toggle)
     tree.bind("<space>", mods_toggle)
@@ -2338,6 +2697,7 @@ def gui():
         inst_btn.config(text="Check disc and reinstall / update" if ok else "Check disc and install", state="normal")
         settings_load()
         mods_refresh()
+        hd_state()
 
     def relocate_disc(ini):
         """Disc path in the ini is dead: ask for the image again and check it."""
@@ -2541,6 +2901,21 @@ def gui():
                     log("FAILED: " + val)
                     refresh()
                     messagebox.showerror(APP, val)
+                elif kind == "hd_log":
+                    hd_msg.config(text=val.strip())
+                elif kind == "hd_bar":
+                    hd_bar.config(value=val)
+                elif kind in ("hd_done", "hd_stopped", "hd_fail"):
+                    hd["on"] = False
+                    hd_bar.config(value=1.0 if kind == "hd_done" else 0)
+                    mods_refresh()
+                    hd_state()
+                    if kind == "hd_done":
+                        messagebox.showinfo(APP, "HD textures are ready and switched on. They show at the next game start.")
+                    elif kind == "hd_stopped":
+                        hd_msg.config(text="Stopped. The pictures made so far are kept: press the button again to go on.")
+                    else:
+                        messagebox.showerror(APP, val)
                 elif kind == "tos_on":
                     busy["on"] = False
                     refresh()
@@ -2587,6 +2962,10 @@ def main():
     ap.add_argument("--list-mods", action="store_true", help="list the installed mods in load order")
     ap.add_argument("--add-mod", metavar="ZIP_OR_DIR", help="install a mod (add --replace to overwrite)")
     ap.add_argument("--replace", action="store_true")
+    ap.add_argument("--hd-quick", action="store_true", help="make the quick HD texture pack (no AI) and switch it on")
+    ap.add_argument("--hd-ai-setup", action="store_true", help="download PyTorch etc. into <game>/hdtools for --hd-ai")
+    ap.add_argument("--hd-ai", metavar="MODEL", help="make the AI HD texture pack with this 4x model file, switch it on")
+    ap.add_argument("--hd-grain", metavar="MODEL", default="", help="with --hd-ai: a second model for speckled spots")
     ap.add_argument("--ra-login", metavar="USER", help="log in to RetroAchievements (asks for the password)")
     ap.add_argument("--ra-logout", action="store_true", help="remove the RetroAchievements login token")
     ap.add_argument("--ra-status", action="store_true", help="show the RetroAchievements login")
@@ -2619,6 +2998,23 @@ def main():
             print(f"{'ON ' if m['on'] else 'off'} {m['id']:24} {m['version']:8} {mod_summary(m)}")
         for w in mod_conflicts(mods):
             print("warning:", w)
+        return
+    if a.hd_quick or a.hd_ai_setup or a.hd_ai:
+        d = os.path.abspath(a.dir) if a.dir else installed_dir()
+        if not d or not os.path.isfile(os.path.join(d, "Rugrats.exe")):
+            sys.exit("no installed game found")
+        say = lambda s: print(s, flush=True)   # noqa: E731
+        try:
+            if a.hd_quick:
+                hd_make_quick(d, a.cc or cfg_load().get("cc", ""), say)
+            if a.hd_ai_setup:
+                index, what = hd_ai_plan()
+                say("Downloading " + what)
+                hd_ai_setup(d, index, say)
+            if a.hd_ai:
+                hd_make_ai(d, os.path.abspath(a.hd_ai), os.path.abspath(a.hd_grain) if a.hd_grain else "", say)
+        except InstallError as e:
+            sys.exit(str(e))
         return
     if a.ra_login or a.ra_logout or a.ra_status:
         d = a.dir or installed_dir()

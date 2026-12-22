@@ -1935,6 +1935,11 @@ Cheats, RAM patches (GameShark codes too), replaced game files (whole files or B
 (hi-res PNGs, GPU renderer; F1 Game > Dump textures writes the originals with their pack names) as mods: a folder
 with a `mod.ini` in `mods\` next to `Rugrats.exe`. Modder's kit: `recomp/tools/modkit.py` (list / extract / TIM<->PNG /
 BPS / pack).
+HD textures: launcher Mods tab > **HD textures** makes a 4x pack of every level texture from the player's disc, quick
+(`tools/quickpack.py` + `tools/upscale.c`, xBR-style, built with the game's clang) or with an AI model the player picks
+(`tools/hdpack.py`; PyTorch + spandrel + NumPy + Pillow go to `<game>\hdtools\site`, pip run from its own wheel, CUDA
+build chosen from nvidia-smi's CUDA version, else the CPU build; uninstall deletes `hdtools`). Mods `hd_quick` /
+`hd_ai`; making one switches it on and the other off. CLI: `launcher.py --hd-quick | --hd-ai-setup | --hd-ai <model>`.
 Add and order them in the launcher's **Mods** tab, switch them in game with F1 > Game/Input > **Mods...** (takes effect at
 once; mods with files or textures at the next start). Enabled list: `rugrats.ini [mods] enabled=a,b` (later wins). Applied once per vblank; with no mod on nothing
 runs. Save states store the mod list and say so when loaded under other mods. Format, code types and examples:
