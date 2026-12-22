@@ -14,6 +14,7 @@ Configs are renderer:internal (renderer gpu or cpu, internal 1..9). Times are in
 By default the final Present is skipped and the GPU is waited on each frame (RUGRATS_NOPRESENT=1,
 RUGRATS_GPUSYNC=1): a window's Present is capped at the display refresh, which would hide the real cost.
 --present measures with real presentation instead (capped at the display Hz unless fullscreen + vsync off).
+Bench runs keep their window and normal priority on purpose: RUGRATS_HIDDEN lowers the priority, which skews timings.
 
 The run never touches rugrats.ini (test mode); renderer, resolution and fps come from the environment,
 everything else (widescreen, overclock, sub-pixel) from the ini next to the exe and is recorded in the CSV.

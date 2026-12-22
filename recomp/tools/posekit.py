@@ -50,7 +50,7 @@ def run_game(state, outdir):
         if os.path.isfile(ini):
             shutil.copy(ini, tmp)
         shutil.copy(state, os.path.join(tmp, "saves", "rugrats_slot1.state"))
-        env = dict(os.environ, RUGRATS_STATE="load1@300", RUGRATS_SKIPINTRO="1", RUGRATS_TESTBTN="0",
+        env = dict(os.environ, RUGRATS_HIDDEN="1", RUGRATS_STATE="load1@300", RUGRATS_SKIPINTRO="1", RUGRATS_TESTBTN="0",
                    RUGRATS_INPUT="0:0", RUGRATS_EXPORT=outdir, RUGRATS_EXPORT_N="1", RUGRATS_TEST="500,500")
         subprocess.run([os.path.join(tmp, "Rugrats.exe")], cwd=tmp, env=env, timeout=300,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
