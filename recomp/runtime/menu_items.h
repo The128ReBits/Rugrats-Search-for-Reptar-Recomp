@@ -23,8 +23,13 @@ typedef struct {
     int tight;                      /* MI_ACTION: right under the row above (no empty row before it) */
 } MenuItem;
 #include "plat.h"
+#ifndef RT_OVERLAYS
 enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_ENH, T_DEBUG, T_COUNT, T_ACTIONS = T_COUNT };
 static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input", "Enhancements", "Debug" };
+#else   /* another game on this engine (overlay.h): no rows about this game's own fixes and levels */
+enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_COUNT, T_ACTIONS = T_COUNT, T_DEBUG = T_GAME };
+static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input" };
+#endif
 static const char *const off_on[] = { "Off", "On" };
 static const char *const skip_names[] = { "Triangle", "Triangle, X, Start" };
 static const char *const finallevel_names[] = { "Default", "Enhanced" };
@@ -175,6 +180,7 @@ static MenuItem menu_items[] = {
       "Effects and ambient sounds.", T_AUDIO },
     { "Dialogue", MI_CHOICE, &opt.vol_voice, v_vol, 11, NULL, "%d%%", NULL, "audio", "dialogue", NULL,
       "Spoken lines in play and in-game cutscenes. Movies follow only the master volume.", T_AUDIO },
+#ifndef RT_OVERLAYS
     { "Chatter Frequency", MI_CHOICE, &opt.chatter, v_chatter, 4, chatter_names, NULL, NULL, "audio", "chatter", NULL,
       "How often the babies say random lines while you play. Cutscenes are not affected.", T_AUDIO,
       "Fixes/Enhancements" },
@@ -186,8 +192,10 @@ static MenuItem menu_items[] = {
       "On: mini golf babies react to hole in one, birdie, bogey and over par, and sometimes while the ball rolls. Off: original.", T_AUDIO },
     { "Reptar Bar Sound", MI_CHOICE, &opt.bar_roar, v_barsnd, 3, barsnd_names, NULL, NULL, "audio", "bar_roar", NULL,
       "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing.", T_AUDIO },
+#endif
     { "Note Fade-out", MI_CHOICE, &opt.note_fade, v_bool, 2, off_on, NULL, NULL, "audio", "note_fade", NULL,
       "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).", T_AUDIO },
+#ifndef RT_OVERLAYS
     { "Cutscene Music", MI_CHOICE, &opt.cine_music, v_bool, 2, shotwalk_names, NULL, NULL, "audio", "cine_music", NULL,
       "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should. "
       "Original: the level music keeps playing under the cutscene's own music.", T_AUDIO },
@@ -252,10 +260,13 @@ static MenuItem menu_items[] = {
       "after the credits you keep your pieces and bars. Default: straight on to the final level.", T_ENH },
     { "Real-time game step", MI_CHOICE, &opt.fixed_timestep, v_bool, 2, off_on, NULL, NULL, "video",
       "realtime_step", NULL, "Game time follows real time. Needed for correct speed above 60 fps.", T_GAME, "Game" },
+#endif
     { "CPU overclock", MI_CHOICE, &opt.overclock, v_oc, 6, NULL, "%dx", NULL, "video", "overclock", NULL,
       "Virtual PS1 CPU speed. Takes effect after a restart.", T_GAME },
+#ifndef RT_OVERLAYS
     { "Golf aim speed", MI_CHOICE, &opt.golf_aim, v_golf, 7, NULL, NULL, show_golf, "game", "golf_aim", NULL,
       "How fast left/right turns the aim in the golf holes, same at any frame rate. Uncorrected: faster at higher fps.", T_GAME },
+#endif
     { "Skip intro", MI_CHOICE, &opt.skip_intro, v_bool, 2, off_on, NULL, NULL, "game", "skip_intro", NULL,
       "Boot straight to the title: skips the legal screen and logo movies. From the next start.", T_GAME },
     { "Skip scenes with", MI_CHOICE, &opt.skip_scenes, v_bool, 2, skip_names, NULL, NULL, "game", "skip_scenes", NULL,
@@ -283,6 +294,7 @@ static MenuItem menu_items[] = {
       "Log in to RetroAchievements with your user name and password (sent to RetroAchievements only, never saved: "
       "the game keeps a login token), or log out.", T_GAME, NULL, 1 },
 #endif
+#ifndef RT_OVERLAYS
     { "Analog Movement", MI_CHOICE, &opt.analog_move, v_bool, 2, off_on, NULL, NULL, "input", "analog_move", NULL,
       "On: the left stick moves in any direction, and a light push walks slower. Off: the left stick acts as the "
       "d-pad (8 directions, original).", T_GAME, "Input" },
@@ -290,8 +302,10 @@ static MenuItem menu_items[] = {
       "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.", T_GAME },
     { "Camera up/down", MI_CHOICE, &opt.rcam_invert, v_bool, 2, rcam_inv_names, NULL, NULL, "input", "rstick_invert", NULL,
       "Normal: stick up looks up. Inverted: stick up looks down.", T_GAME },
+#endif
     { "Control Bindings...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_binds,  /* last on its page */
       "Choose the keyboard key and controller button for each PS1 button.", T_GAME },
+#ifndef RT_OVERLAYS
     { "Puzzle pieces", MI_CHOICE, &dbg_pieces, v_pieces, 13, NULL, NULL, show_pieces, NULL, NULL, ap_pieces,
       "Pieces you have earned. Fewer: unplaced pieces go first. More: new pieces wait in the puzzle screen. 12 opens the "
       "final level. Changes your progress (saved with the next memory card save).", T_DEBUG },
@@ -303,6 +317,7 @@ static MenuItem menu_items[] = {
       "stick or J L I K, up / down: R1 / L1, hold Cross: fast, Square: slow. Gameplay only.", T_DEBUG },
     { "Level Select...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_levels,  /* last on its page */
       "Jump to any level (during gameplay). The current level is left as if through a door.", T_DEBUG },
+#endif
     { "Quick save", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_qsave,
       "Save the game right here (during gameplay). Keyboard: F5.", T_ACTIONS },
     { "Quick load", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_qload,

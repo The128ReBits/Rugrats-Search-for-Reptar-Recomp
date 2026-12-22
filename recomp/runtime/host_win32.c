@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <math.h>
 #include "hw.h"
+#ifndef GAME_TITLE
+#define GAME_TITLE "Rugrats: Search for Reptar"
+#endif
 #include "present_d3d11.h"
 #include "gpu_d3d11.h"
 #include "savestate.h"
@@ -44,7 +47,7 @@ static void query_hz(void);
 #define NBUF 12
 static HWAVEOUT wo;
 static WAVEHDR whdr[NBUF];
-static int16_t wbuf[NBUF][800 * 2];
+static int16_t wbuf[NBUF][AUDIO_MAX * 2];
 static int wnext;
 
 /* RUGRATS_HIDDEN=1 (test runs in the background): the window is never shown, no sound device, low priority */
@@ -88,7 +91,7 @@ static void audio_write(const int16_t *lr, int frames) {
         if (!(h->dwFlags & WHDR_DONE)) { au_drop++; return; }
         waveOutUnprepareHeader(wo, h, sizeof *h);
     }
-    if (frames > 800) frames = 800;
+    if (frames > AUDIO_MAX) frames = AUDIO_MAX;
     {   /* RUGRATS_OUTWAV=<file>: raw stereo exactly as sent to the device, before the volume (debug) */
         static FILE *ow; static int oi;
         if (!oi) { const char *e = getenv("RUGRATS_OUTWAV"); oi = 1; if (e) ow = fopen(e, "wb"); }
@@ -189,10 +192,10 @@ void host_audio_push(const int16_t *lr, int frames) {
     double ratio = 1.0 + (double)(AU_TARGET - qf) / AU_TARGET * 0.005;
     if (ratio > 1.005) ratio = 1.005;
     if (ratio < 0.995) ratio = 0.995;
-    static int16_t out[800 * 2];
+    static int16_t out[AUDIO_MAX * 2];
     int n = 0;
     double step = 1.0 / ratio, x = rpos;
-    while (x < frames && n < 800) { /* linear interpolation over [prev, lr[0..frames-1]] */
+    while (x < frames && n < AUDIO_MAX) { /* linear interpolation over [prev, lr[0..frames-1]] */
         int i = (int)x;
         double f = x - i;
         const int16_t *a = i == 0 ? prev : &lr[(i - 1) * 2], *b = &lr[i * 2];
@@ -420,7 +423,7 @@ static void update_title(void) {
     if (present_fps > 0 && present_fps < opt.fps) snprintf(lim, sizeof lim, " (PC limit: %d)", present_fps);
     char md[32] = "";
     if (mods_active()) snprintf(md, sizeof md, " - %d mod%s", mods_active(), mods_active() == 1 ? "" : "s");
-    snprintf(title, sizeof title, "Rugrats: Search for Reptar (native) - %d fps%s%s%s", opt.fps, lim, md,
+    snprintf(title, sizeof title, GAME_TITLE " (native) - %d fps%s%s%s", opt.fps, lim, md,
              menu_open ? " - paused (F1)" : "");
     SetWindowTextA(wnd, title);
 }
@@ -620,7 +623,7 @@ void host_init(void) {
         const char *e = getenv("RUGRATS_WINPOS");
         if (e && sscanf(e, "%d,%d", &wx, &wy) != 2) wx = wy = CW_USEDEFAULT;
     }
-    wnd = CreateWindow("RugratsNative", "Rugrats: Search for Reptar (native)",
+    wnd = CreateWindow("RugratsNative", GAME_TITLE " (native)",
                        WS_OVERLAPPEDWINDOW | (run_hidden() ? 0 : WS_VISIBLE),
                        wx, wy, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
     HMODULE xi = LoadLibraryA("xinput1_4.dll");

@@ -152,12 +152,15 @@ static void decode_mono(int depth, int sign) {
     }
 }
 
+uint32_t mdec_pictures;   /* decode commands so far: goes up while a movie plays */
+
 static void run_command(void) {
     uint32_t op = m.cmd >> 29;
     if (logon) rt_logf("mdec: cmd %08x (%u words)\n", m.cmd, m.nin);
     if (op == 1) {
         int depth = (m.cmd >> 27) & 3, sign = (m.cmd >> 26) & 1, bit15 = (m.cmd >> 25) & 1;
         rd_pos = 0; rd_end = m.nin * 2;
+        mdec_pictures++;
         if (depth >= 2) decode_color(depth, sign, bit15);
         else decode_mono(depth, sign);
     } else if (op == 2) {

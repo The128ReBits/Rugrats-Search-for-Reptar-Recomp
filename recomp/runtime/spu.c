@@ -405,7 +405,11 @@ static void mix(int16_t *out, int frames) {
     /* category volumes (F1 Audio page): libsnd's sequencer (music) only allocates voices below its reserved count
        (SsSetReservedVoice(14) at sound init, byte at 0x800EAD8C); the game keys its effects and ambient loops on
        voices it picks itself above that (SsUtKeyOnV, voices 15..23). XA from the CD outside movies = dialogue. */
+#ifdef SPU_RESV_VOICES   /* another game on this runtime: its own fixed number */
+    int resv = SPU_RESV_VOICES;
+#else
     int resv = (int8_t)mem_r8(0x800EAD8Cu);
+#endif
     if (resv < 1 || resv > 24) resv = 14;
     const int32_t g_mus = opt.vol_music * 32768 / 100, g_sfx = opt.vol_sfx * 32768 / 100;
     const int32_t g_cd = hooks_movie_active() ? 32768 : opt.vol_voice * 32768 / 100;
@@ -536,10 +540,10 @@ static void mix(int16_t *out, int frames) {
 }
 
 void spu_frame(void) {
-    static int16_t out[800 * 2];
+    static int16_t out[AUDIO_MAX * 2];
     static int acc;
-    /* 44100 / 60 = 735 */
-    int frames = 735;
+    /* 44100 / 60 or 50 */
+    int frames = video_pal ? 882 : 735;
     acc += 0;
     {   /* RUGRATS_SPUVOICES=<vblanks> (debug): every N vblanks, the sounding voices (sample start, pitch, volumes, envelope) */
         static int every = -1; static uint32_t cnt;

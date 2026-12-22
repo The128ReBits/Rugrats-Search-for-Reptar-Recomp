@@ -156,7 +156,7 @@ int present_fps;
 static uint32_t present_rem;
 
 static void present_event(void) {
-    uint64_t span = (uint64_t)CYCLES_PER_FRAME * 60 + present_rem;
+    uint64_t span = (uint64_t)CPU_HZ + present_rem;
     uint32_t fps = (uint32_t)PRESENT_FPS;
     uint32_t period = (uint32_t)(span / fps);
     present_rem = (uint32_t)(span % fps);
@@ -167,7 +167,7 @@ static void present_event(void) {
 
 void present_start(void) {
     if (opt.fps < 30) opt.fps = 60;
-    sched(EV_PRESENT, CYCLES_PER_FRAME * 60 / opt.fps);
+    sched(EV_PRESENT, CPU_HZ / opt.fps);
 }
 
 void rt_event(void) {

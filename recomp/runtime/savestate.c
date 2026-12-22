@@ -25,7 +25,9 @@
 
 #define STATE_MAGIC "RUGRATS-STATE\r\n"  /* 16 bytes with the terminating 0 */
 #define STATE_VERSION 1                   /* bump only for incompatible header changes */
-#define RESUME_PC 0x8001ceb4u
+
+#ifndef RT_OVERLAYS
+static uint32_t resume_pc = 0x8001ceb4u;
 
 /* the guest call chain at the safe point: {function, frame size, ra offset, expected return address} */
 static const struct { uint32_t fn, frame, ra_off, ret; } chain[] = {
@@ -36,6 +38,15 @@ static const struct { uint32_t fn, frame, ra_off, ret; } chain[] = {
     { 0x800185f8, 0x30, 0x28, 0x8009788c },   /* main, called from the boot entry */
 };
 #define CHAIN_N ((int)(sizeof chain / sizeof chain[0]))
+#else
+/* A game whose translation can go on at any return address (its own file knows how): every place where it calls
+   state_safe_point_at is safe, with the function that calls it as the resume point. */
+static uint32_t resume_pc;
+static const struct { uint32_t ret; } chain[1];
+#define CHAIN_N 0
+void rt_tasks_home(void (*then)(void));   /* run `then` on the host stack that the game was started on */
+void rt_tasks_reset(void);                /* forget the host stacks of the tasks that were running */
+#endif
 
 typedef struct {
     char magic[16];
@@ -190,6 +201,7 @@ void state_request(int save, int slot) {
 int hw_in_exception(void);
 static const char *chain_check(void) {
     if (hw_in_exception()) return "inside an interrupt";
+#ifndef RT_OVERLAYS
     if (cpu.r[31] != 0x8001d0a8u) return "not the frame pacing call";
     uint32_t sp = cpu.r[29];
     for (int i = 0; i < CHAIN_N; i++) {
@@ -197,6 +209,7 @@ static const char *chain_check(void) {
         if (mem_r32(sp + chain[i].ra_off) != chain[i].ret) return i < 2 ? "not a gameplay frame" : "unexpected call chain";
         sp += chain[i].frame;
     }
+#endif
     return NULL;
 }
 
@@ -218,7 +231,7 @@ static void do_save(int slot) {
     h.version = STATE_VERSION;
     h.header_size = sizeof h;
     h.game_crc = game_crc();
-    h.resume_pc = RESUME_PC;
+    h.resume_pc = resume_pc;
     for (int i = 0; i < CHAIN_N; i++) h.chain_ret[i] = chain[i].ret;
     snprintf(h.build, sizeof h.build, "%s %s", __DATE__, __TIME__);
     put(&s, &h, sizeof h);
@@ -278,6 +291,8 @@ static int parse(StateIO *s, const uint8_t *d, size_t n) {
     return 1;
 }
 
+static void restart(void) { longjmp(boot_jb, 1); }   /* drop the host call stack; state_boot restores and resumes */
+
 static void do_load(int slot) {
     char p[1200];
     slot_path(slot, p, sizeof p);
@@ -295,7 +310,9 @@ static void do_load(int slot) {
     if ((size_t)n < sizeof(Header) || memcmp(h->magic, STATE_MAGIC, 16) != 0) bad = "not a save state";
     else if (h->version > STATE_VERSION) bad = "made by a newer build";
     else if (h->game_crc != game_crc()) bad = "made for a different game EXE";
-    else if (h->resume_pc != RESUME_PC) bad = "unknown resume point";
+#ifndef RT_OVERLAYS
+    else if (h->resume_pc != resume_pc) bad = "unknown resume point";
+#endif
     if (bad) { free(d); msg("Slot %d: %s", slot, bad); return; }
     if (!boot_jb_ok) { free(d); msg("Load not possible yet"); return; }
     free(load_buf);
@@ -303,13 +320,25 @@ static void do_load(int slot) {
     load_len = (size_t)n;
     rt_logf("state: loading slot %d (written by build %s)\n", slot, h->build);
     snprintf(state_msg, sizeof state_msg, "Loaded slot %d", slot);
-    longjmp(boot_jb, 1); /* drop the host call stack; state_boot restores and resumes */
+#ifdef RT_OVERLAYS
+    resume_pc = h->resume_pc;
+    rt_tasks_home(restart);
+#else
+    restart();
+#endif
 }
 
 void state_safe_point(void) {
     if (req_load >= 0) { int s = req_load; req_load = -1; req_save = -1; do_load(s); }
     if (req_save >= 0) { int s = req_save; req_save = -1; do_save(s); }
 }
+#ifdef RT_OVERLAYS
+void state_safe_point_at(uint32_t pc) {   /* at the start of the function at pc */
+    if ((req_save < 0 && req_load < 0) || hw_in_exception()) return;
+    resume_pc = pc;
+    state_safe_point();
+}
+#endif
 
 /* debug: RUGRATS_EXPORT=<dir> writes the just-loaded guest state as plain files, to replay the same moment in a
    reference emulator: ram.bin (2 MB), scratch.bin (1 KB), vram.bin (1 MB, 16-bit pixels), regs.txt (one hex word per
@@ -342,7 +371,7 @@ static void state_export(void) {
         int gpu_export_cmds(uint32_t *out);
         uint32_t cmds[16];
         int n = gpu_export_cmds(cmds);
-        fprintf(f, "%08x\n", (unsigned)RESUME_PC);
+        fprintf(f, "%08x\n", (unsigned)resume_pc);
         for (int i = 0; i < 32; i++) fprintf(f, "%08x\n", cpu.r[i]);
         fprintf(f, "%08x\n%08x\n", cpu.hi, cpu.lo);
         for (int i = 0; i < 64; i++) fprintf(f, "%08x\n", gte_read(i));
@@ -398,14 +427,17 @@ void state_boot(void (*start)(void)) {
         free(s.hash);
         free(load_buf);
         load_buf = NULL;
+#ifdef RT_OVERLAYS
+        rt_tasks_reset();
+#endif
         state_msg_time = plat_ms();
         host_state_done(1);
         { void rla_casual(const char *); rla_casual("save_state"); }   /* rla.c: not Ranked after a quick load */
         state_export();
         { void gte_log_start(void); gte_log_start(); } /* debug: RUGRATS_GTELOG */
-        rt_logf("state: %s, resuming at %08x (ra %08x sp %08x)\n", state_msg, RESUME_PC, cpu.r[31], cpu.r[29]);
+        rt_logf("state: %s, resuming at %08x (ra %08x sp %08x)\n", state_msg, resume_pc, cpu.r[31], cpu.r[29]);
         if (setjmp(boot_jb)) continue; /* another load while running the resumed chain */
-        uint32_t pc = RESUME_PC;
+        uint32_t pc = resume_pc;
         for (;;) {          /* each function returns to the guest return address: continue there */
             rt_dispatch(pc);
             pc = cpu.r[31];

@@ -3927,7 +3927,7 @@ void gpu_gp1(uint32_t v) {
     }
     case 0x06: g.h1 = v & 0xFFF; g.h2 = (v >> 12) & 0xFFF; break;
     case 0x07: g.v1 = v & 0x3FF; g.v2 = (v >> 10) & 0x3FF; break;
-    case 0x08: g.mode = v & 0xFF; break;
+    case 0x08: g.mode = v & 0xFF; video_pal = g.mode >> 3 & 1; break;
     case 0x10: {
         switch (v & 7) {
         case 2: g.gpuread = g.twmx | (g.twmy << 5) | (g.twox << 10) | (g.twoy << 15); break;
@@ -4025,11 +4025,12 @@ void gpu_vblank(void) {
     }
 }
 
+int video_pal;
 /* display info for the host */
 void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off) {
     static const int widths[4] = { 256, 320, 512, 640 };
     int ww = (g.mode & 0x40) ? 368 : widths[g.mode & 3];
-    int hh = ((g.mode & 4) && (g.mode & 0x20)) ? 480 : 240;
+    int hh = (video_pal ? 256 : 240) * ((g.mode & 4) && (g.mode & 0x20) ? 2 : 1);
     int lines = g.v2 - g.v1;
     if (lines > 0 && lines < hh && !(g.mode & 0x20)) hh = lines;
     if (lines > 0 && (g.mode & 0x20) && lines * 2 < hh) hh = lines * 2;
@@ -4051,7 +4052,7 @@ void gpu_state(StateIO *s) {
     ST(s, g.twmx); ST(s, g.twmy); ST(s, g.twox); ST(s, g.twoy);
     ST(s, g.dx1); ST(s, g.dy1); ST(s, g.dx2); ST(s, g.dy2); ST(s, g.offx); ST(s, g.offy);
     ST(s, g.mask_set); ST(s, g.mask_check); ST(s, g.rect_flipx); ST(s, g.rect_flipy);
-    ST(s, g.disp_x); ST(s, g.disp_y); ST(s, g.h1); ST(s, g.h2); ST(s, g.v1); ST(s, g.v2); ST(s, g.mode);
+    ST(s, g.disp_x); ST(s, g.disp_y); ST(s, g.h1); ST(s, g.h2); ST(s, g.v1); ST(s, g.v2); ST(s, g.mode); video_pal = g.mode >> 3 & 1;
     ST(s, g.disp_off); ST(s, g.dma_dir); ST(s, g.odd); ST(s, g.irq);
     ST(s, g.fifo); ST(s, g.fifo_n); ST(s, g.fifo_need);
     ST(s, g.xfer); ST(s, g.xx); ST(s, g.xy); ST(s, g.xw); ST(s, g.xh); ST(s, g.xcx); ST(s, g.xcy);

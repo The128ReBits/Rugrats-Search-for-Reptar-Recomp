@@ -8,8 +8,10 @@
    so the game gets clk_mul times more CPU time per real second while video/audio/CD stay real-time. */
 extern uint32_t clk_mul;
 #define CPU_HZ (33868800u * clk_mul)
-#define CYCLES_PER_FRAME (564480u * clk_mul)    /* 263 lines * 2146 cycles, ~60 Hz */
+extern int video_pal;    /* gpu.c: the game set a PAL picture: 50 Hz, 256 lines */
+#define CYCLES_PER_FRAME ((video_pal ? 677376u : 564480u) * clk_mul)    /* 50 or 60 Hz (263 lines * 2146 cycles) */
 #define CYCLES_PER_LINE (2146u * clk_mul)
+#define AUDIO_MAX 900    /* most sound samples in one vblank: 882 at 50 Hz, 735 at 60, and a little for the rate control */
 extern uint32_t present_count;  /* frames shown so far */
 /* frames presented per second right now: opt.fps, or lower while the PC can't keep up (set by the host) */
 extern int present_fps;

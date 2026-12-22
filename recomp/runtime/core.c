@@ -23,6 +23,10 @@ void rt_dispatch(uint32_t target) {
         return;
     }
     rt_func f = lookup(0x80000000u | phys);
+#ifdef RT_OVERLAYS   /* games whose code changes place in RAM: the game's own file knows which piece is loaded */
+    rt_func rt_overlay_func(uint32_t addr);
+    if (!f) f = rt_overlay_func(0x80000000u | phys);
+#endif
     if (!f) rt_fatal("dispatch to unknown code address %08x (ra=%08x)", target, cpu.r[31]);
     f();
 }
@@ -50,6 +54,7 @@ void rt_syscall(uint32_t pc) {
 
 void rt_break(uint32_t pc) {
     rt_logf("break at %08x (a0=%08x)\n", pc, cpu.r[4]);
+#ifndef RT_OVERLAYS
     if (pc == 0x80021948u) { /* the game's MemAlloc failure: its message is in 0x800C4E78 */
         char m[160];
         int i = 0;
@@ -58,6 +63,7 @@ void rt_break(uint32_t pc) {
         rt_logf("game message: %s(MemAlloc called from %08x, file id %u)\n", m, mem_r32(cpu.r[29] + 0x24u),
                 mem_r32(cpu.r[29] + 0x1cu));
     }
+#endif
 }
 
 void rt_invalid(uint32_t pc) {

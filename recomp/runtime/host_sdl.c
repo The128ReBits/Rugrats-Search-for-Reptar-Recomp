@@ -91,8 +91,8 @@ static void audio_init(void) {
 }
 
 static void audio_write(const int16_t *lr, int frames) {
-    static int16_t buf[800 * 2];
-    if (frames > 800) frames = 800;
+    static int16_t buf[AUDIO_MAX * 2];
+    if (frames > AUDIO_MAX) frames = AUDIO_MAX;
     memcpy(buf, lr, (size_t)frames * 4);
     if (opt.volume < 100) {
         int v = opt.volume < 0 ? 0 : opt.volume;
@@ -120,10 +120,10 @@ void host_audio_push(const int16_t *lr, int frames) {
     double ratio = 1.0 + (double)(AU_TARGET - qf) / AU_TARGET * 0.005;
     if (ratio > 1.005) ratio = 1.005;
     if (ratio < 0.995) ratio = 0.995;
-    static int16_t out[800 * 2];
+    static int16_t out[AUDIO_MAX * 2];
     int n = 0;
     double step = 1.0 / ratio, x = rpos;
-    while (x < frames && n < 800) {   /* linear interpolation over [prev, lr[0..frames-1]] */
+    while (x < frames && n < AUDIO_MAX) {   /* linear interpolation over [prev, lr[0..frames-1]] */
         int i = (int)x;
         double f = x - i;
         const int16_t *a = i == 0 ? prev : &lr[(i - 1) * 2], *b = &lr[i * 2];

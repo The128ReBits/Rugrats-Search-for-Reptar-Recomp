@@ -412,7 +412,7 @@ void host_frame_rgb32(uint32_t **fbp, size_t *cap, int *fb_w, int *fb_h) {
     int x, y, w, h, is24, off;
     gpu_display(&x, &y, &w, &h, &is24, &off);
     if (w > 640) w = 640;
-    if (h > 480) h = 480;
+    if (h > 512) h = 512;
     static uint32_t lut[32768];
     if (!lut[32767]) /* 15-bit BGR -> 0x00RRGGBB */
         for (int p = 0; p < 32768; p++)

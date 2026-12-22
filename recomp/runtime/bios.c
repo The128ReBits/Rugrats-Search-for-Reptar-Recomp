@@ -98,8 +98,8 @@ void bios_irq_exception(void) {
                 q = next;
             }
         }
-        /* BIOS default acknowledges */
-        if (clear_pad) i_stat &= ~(1u << IRQ_VBLANK);
+        /* BIOS default acknowledges (vblank: only its pad driver does, once started) */
+        if (clear_pad && pad_started) i_stat &= ~(1u << IRQ_VBLANK);
         for (int t = 0; t < 3; t++)
             if (clear_rcnt[t]) i_stat &= ~(1u << (IRQ_TMR0 + t));
         if (custom_exit) {
@@ -163,9 +163,103 @@ void bios_call(uint32_t t, uint32_t f) {
     rt_logf("mc: %02X:%02X(%08x, %08x, %08x) %s -> %08x (ra %08x)\n", t, f, a0, a1, a2, name, R[2], ra);
 }
 
+/* ---- the C library in the BIOS (games linked against libc's BIOS version) ---- */
+static int game_log(void) {   /* RUGRATS_GAMELOG=1: the game's debug printf goes to the log */
+    static int on = -1;
+    if (on < 0) on = getenv("RUGRATS_GAMELOG") != NULL;
+    return on;
+}
+
+static uint32_t guest_strlen(uint32_t s) {
+    uint32_t n = 0;
+    if (s) while (mem_r8(s + n)) n++;
+    return n;
+}
+
+static void guest_copy(uint32_t d, uint32_t s, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) mem_w8(d + i, mem_r8(s + i));
+}
+
+/* printf(fmt, ...): arguments in a1-a3, then on the stack from sp+16 */
+static void guest_printf(void) {
+    char out[512];
+    int n = 0, arg = 1;
+    for (uint32_t p = R[4]; n < (int)sizeof out - 1; p++) {
+        char c = (char)mem_r8(p);
+        if (!c) break;
+        if (c != '%') { out[n++] = c; continue; }
+        char spec[16] = "%";
+        int k = 1;
+        while ((c = (char)mem_r8(++p)) && strchr("0123456789-+ #.lh", c)) if (c != 'l' && c != 'h' && k < 13) spec[k++] = c;
+        if (!c) break;
+        if (c == '%') { out[n++] = '%'; continue; }
+        const uint32_t v = arg < 4 ? R[4 + arg] : mem_r32(R[29] + (uint32_t)arg * 4);
+        arg++;
+        spec[k++] = c; spec[k] = 0;
+        const size_t room = sizeof out - (size_t)n;
+        int w = 0;
+        if (c == 's') {
+            char s[256];
+            uint32_t i = 0;
+            if (v) for (; i < sizeof s - 1 && (s[i] = (char)mem_r8(v + i)); i++) {}
+            s[i] = 0;
+            w = snprintf(out + n, room, spec, s);
+        } else if (strchr("diuxXoc", c)) w = snprintf(out + n, room, spec, v);
+        else w = snprintf(out + n, room, "%08x", v);
+        n += w < (int)room ? w : (int)room - 1;
+    }
+    while (n && (out[n - 1] == '\n' || out[n - 1] == '\r')) n--;
+    out[n] = 0;
+    if (n) rt_logf("game: %s\n", out);
+}
+
+static int bios_libc(uint32_t f) {
+    const uint32_t a0 = R[4], a1 = R[5], a2 = R[6];
+    switch (f) {
+    case 0x10: { /* atoi */
+        char s[32];
+        uint32_t i = 0;
+        for (; i < sizeof s - 1 && (s[i] = (char)mem_r8(a0 + i)); i++) {}
+        s[i] = 0;
+        R[2] = (uint32_t)strtol(s, NULL, 10);
+        return 1;
+    }
+    case 0x13: /* setjmp: the layout bios_irq_exception reads (ra, sp, fp, s0..s7, gp) */
+        mem_w32(a0, R[31]); mem_w32(a0 + 4, R[29]); mem_w32(a0 + 8, R[30]);
+        for (uint32_t i = 0; i < 8; i++) mem_w32(a0 + 12 + i * 4, R[16 + i]);
+        mem_w32(a0 + 44, R[28]);
+        R[2] = 0;
+        return 1;
+    case 0x15: guest_copy(a0 + guest_strlen(a0), a1, guest_strlen(a1) + 1); R[2] = a0; return 1;   /* strcat */
+    case 0x17: case 0x18: { /* strcmp, strncmp */
+        const uint32_t n = f == 0x18 ? a2 : 0xFFFFFFFFu;
+        R[2] = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            const int x = mem_r8(a0 + i), y = mem_r8(a1 + i);
+            if (x != y) { R[2] = (uint32_t)(x - y); break; }
+            if (!x) break;
+        }
+        return 1;
+    }
+    case 0x19: guest_copy(a0, a1, guest_strlen(a1) + 1); R[2] = a0; return 1;                      /* strcpy */
+    case 0x1B: R[2] = guest_strlen(a0); return 1;                                                  /* strlen */
+    case 0x28: for (uint32_t i = 0; i < a1; i++) mem_w8(a0 + i, 0); R[2] = a0; return 1;             /* bzero */
+    case 0x2A: guest_copy(a0, a1, a2); R[2] = a0; return 1;                                        /* memcpy */
+    case 0x2B: for (uint32_t i = 0; i < a2; i++) mem_w8(a0 + i, (uint8_t)a1); R[2] = a0; return 1;   /* memset */
+    case 0x2E: /* memchr */
+        R[2] = 0;
+        for (uint32_t i = 0; i < a2; i++) if (mem_r8(a0 + i) == (a1 & 0xFF)) { R[2] = a0 + i; break; }
+        return 1;
+    case 0x3F: if (game_log()) guest_printf(); R[2] = 0; return 1;
+    case 0x70: R[2] = 0; return 1;                                                                 /* _bu_init */
+    }
+    return 0;
+}
+
 static void bios_call_impl(uint32_t t, uint32_t f) {
     uint32_t a0 = R[4], a1 = R[5], a2 = R[6], a3 = R[7];
     if (t == 0xA0) {
+        if (bios_libc(f)) return;
         switch (f) {
         case 0x39: heap_base = a0; heap_size = a1; R[2] = 0; return; /* InitHeap */
         case 0x44: R[2] = 0; return;                                /* FlushCache */
@@ -207,9 +301,7 @@ static void bios_call_impl(uint32_t t, uint32_t f) {
         case 0x34: R[2] = mc_read(a0, a1, a2); return;
         case 0x35:
             if (a0 == 1) { /* stdout: the game's debug printf. RUGRATS_GAMELOG=1 copies it to the log */
-                static int gl = -1;
-                if (gl < 0) gl = getenv("RUGRATS_GAMELOG") != NULL;
-                if (gl) {
+                if (game_log()) {
                     char b[256];
                     uint32_t n = a2 < 255 ? a2 : 255;
                     for (uint32_t i = 0; i < n; i++) b[i] = (char)mem_r8(a1 + i);
@@ -223,6 +315,11 @@ static void bios_call_impl(uint32_t t, uint32_t f) {
             R[2] = mc_write(a0, a1, a2);
             return;
         case 0x36: R[2] = mc_close(a0); return;
+        case 0x38: rt_fatal("the game called exit(%d)", (int)a0); return;
+        case 0x3F: /* puts */
+            if (game_log()) { char b[256]; uint32_t i = 0; for (; i < 255 && (b[i] = (char)mem_r8(a0 + i)); i++) {} b[i] = 0; rt_logf("game: %s\n", b); }
+            R[2] = 0;
+            return;
         case 0x41: R[2] = mc_format(a0); return;
         case 0x42: R[2] = mc_firstfile(a0, a1); return;
         case 0x43: R[2] = mc_nextfile(a0); return;

@@ -972,6 +972,7 @@ static int text_shift(uint32_t obj) {
     const int over = x + dx + text_width(s, TEXT_MAX, font, gap) - (width / 2 - TEXT_MARGIN + 2 * shadow);
     return over > 0 ? dx - over : dx;
 }
+#ifndef RT_OVERLAYS   /* (an address of this game) */
 void f_8002e67c(void);
 int rt_hook_8002e67c(void) {
     static int inside;
@@ -986,6 +987,7 @@ int rt_hook_8002e67c(void) {
     mem_w16(obj + 8, x);
     return 1;
 }
+#endif
 
 void mods_boot(void) { if (n_repl) mods_tables_apply(); mods_text_apply(0); }
 
