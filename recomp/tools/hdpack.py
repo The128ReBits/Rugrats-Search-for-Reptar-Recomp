@@ -298,6 +298,12 @@ def disc_pictures(game, levels):
     return pictures
 
 
+def write_list(folder, game, names):
+    """The pictures a complete pack has: with it a launcher can tell when a copy lacks some."""
+    with open(os.path.join(folder, "files.txt"), "w", encoding="ascii", newline="\n") as f:
+        f.write(f"# {game}\n" + "".join(n + "\n" for n in sorted(names)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder")
@@ -324,6 +330,8 @@ def main():
     names = [n for n in sorted(pictures)[:a.only] if n not in have]
     with open(os.path.join(a.folder, "mod.ini"), "w", encoding="utf-8") as f:
         f.write(MOD_INI)
+    if a.level is None and not a.only:
+        write_list(a.folder, "reptar", pictures)
 
     up = Upscaler(a.model, a.grain_model)
     print(f"{len(names)} textures, on {up.device}", flush=True)

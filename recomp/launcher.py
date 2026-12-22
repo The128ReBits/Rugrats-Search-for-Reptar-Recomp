@@ -470,6 +470,7 @@ def check_table():
     body = src[start:src.index("\n};", start)]
     body = re.sub(r"#ifdef __ANDROID__\n.*?#(else|endif)", "", body, flags=re.S)   # phone-only rows: not on the PC
     game = set(re.findall(r'"(video|audio|input|game|discord|textures)",\s*"(\w+)"', body))
+    game.discard(("input", "player2"))   # shown only in games for two (the menu's row hides in this one)
     mine = {(r[2], r[3]) for r in SETTINGS}
     for s, k in sorted(game - mine):
         print(f"missing in launcher: [{s}] {k}")
@@ -661,7 +662,8 @@ def disc_for_ini(disc):
     return p
 
 
-def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, remember=True, on_line=None):
+def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, remember=True, on_line=None,
+            jobs=0):
     """Verify the disc, build the game from it, put Rugrats.exe + rugrats.ini in dest. Returns the exe path.
     A .chd is unpacked into dest/disc/rugrats.bin first (copy_disc is then implied: the game reads the .bin)."""
     disc = resolve_disc(disc)
@@ -691,6 +693,8 @@ def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, rememb
     tmp = os.path.join(dest, "_build")
     log("Building the game from your disc (takes a moment)...")
     cmd = [console_python(), "-I", os.path.join(HERE, "build.py"), disc, "--out", tmp, "--cc", ccp]
+    if jobs:    # files compiled at once; without it, as many as processors
+        cmd += ["--jobs", str(jobs)]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                          creationflags=NO_WINDOW if os.name == "nt" else 0)
     for line in p.stdout:
