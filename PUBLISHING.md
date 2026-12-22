@@ -12,6 +12,9 @@ would have to be rewritten and the repo may already be copied). These rules are 
   screenshots, audio clips
 - **any built `Rugrats.exe`**, including the test build, and any Android `libmain.so` / `.apk` / `.aab`: they contain the game's code. Releases ship source and the
   setup bundle (see "Before a release"), which builds the game on the user's PC from the user's own disc.
+- **anything the TempleOS build makes** (`<game folder>/templeos/`): `rugrats.iso` holds the game's whole program and the
+  whole disc, `saves*.vmdk` a memory card; also the private `templeos/` folder in the repo root (first version, test
+  images). Only `recomp/templeos/` (source) is public
 - save states (`.state`) and memory cards (`.mcd`): they hold the game's RAM (code and data)
 - screenshots, VRAM dumps, recordings, audio/video clips of the game
 - `backup/`, `bench/`, `saves_kept/`, `Rugrats - Test Build/`, `HANDOFF.md` (private dev notes with local paths)
@@ -28,12 +31,18 @@ would have to be rewritten and the repo may already be copied). These rules are 
 (RecompLauncher setup file, written by `recomp/tools/recomplauncher_json.py`: paths and settings only),
 `RecompLauncher.cmd` (what that file runs: starts `recomp/launcher.py` with the bundled Python), `.gitignore`,
 `.gitattributes`, and `recomp/` source files (`.c .h .py
-.lua .md .txt .hlsl .java .html`; shader source we wrote, never compiled shaders: `.spv` files are build output; `.java` is the
+.lua .md .txt .hlsl .java .html .HC .S .ld`; the last three are `recomp/templeos/`; shader source we wrote, never compiled shaders: `.spv` files are build output; `.java` is the
 Android installer app in `recomp/android/`; `.html` is the pose editor `recomp/tools/posekit.html`, which loads three.js
 from a CDN and never holds game data: character exports from `posekit.py` and saved `.pose.json` projects stay local), plus `recomp/mods/<id>/mod.ini` (example mods we wrote: names, addresses and values only;
 never a file from the game, never a mod someone else made without their licence). Example mods may also carry
 `.txt` files we wrote ourselves (e.g. `custom_hint/hint01.txt`); never a file extracted from the disc, an edited
 copy of one, or a `.bps` patch (patches carry the changed game bytes; they belong to mod authors, not this repo). Hardware constants from the psx-spx docs are fine; tables copied out of the game are not.
+
+`recomp/templeos/icon.txt` is the one picture in the repo: the TempleOS version's icon (one hex digit per pixel), made from
+a picture the owner of this repo chose and decided to publish (2026-12-22). It passes `release_check.py` only because it is
+text, so nobody checked it for that reason: no other picture may be added this way.
+`recomp/templeos/tos_play.py` carries the 94 characters of TempleOS's 8x8 font (public domain) to read its screen.
+TempleOS itself is never shipped: the launcher downloads it from templeos.org and checks its SHA256.
 
 **Third-party code: `recomp/vendor/<name>/` only**, and only when all of this holds: a permissive licence that allows
 redistribution in a public repo (MIT, BSD, zlib, ...; **never GPL/LGPL**, this repo is MIT); the files are copied

@@ -103,6 +103,12 @@ This writes `build/Rugrats.exe` and `build/rugrats.ini` (the disc path is stored
 never changed). Run `build/Rugrats.exe`. Press **F1** for options, **F5/F7** for quick save/load, **F8** to change
 the frame rate, **F9** for widescreen, **F11** for fullscreen.
 
+## TempleOS (experimental)
+
+A novelty: the game also runs inside [TempleOS](https://templeos.org), in 16 colours, with sound and saves. Install the game
+as usual, get VMware Workstation Pro (free), then press **Play in TempleOS** in the launcher. It is built on your PC from
+your own disc image like everything else. Details and limits: [recomp/templeos/README.md](recomp/templeos/README.md).
+
 ## Android
 
 `RugratsInstaller.apk` (arm64, Vulkan, Android 7+) builds the game on the phone itself; no PC needed. On first start

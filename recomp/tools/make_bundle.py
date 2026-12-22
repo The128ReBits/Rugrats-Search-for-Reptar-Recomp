@@ -365,7 +365,7 @@ def drop_caches(out):
 def refuse_game_data(out):
     """Last check on the finished folder: no file type that could be game data, no built game, no .pyc (local paths)."""
     bad = []
-    ours = re.compile(r"\.(bin|cue|iso|img|chd|pbp|ecm|state|mcd|mcr|sav|str|xa|tim|vab|vh|vb|ini|log|bps|ips|xdelta|tex|fnt)$", re.I)
+    ours = re.compile(r"\.(bin|cue|iso|img|chd|pbp|ecm|state|mcd|mcr|sav|str|xa|tim|vab|vh|vb|ini|log|bps|ips|xdelta|tex|fnt|vmdk|vmx|vmem|elf)$", re.I)
     for d, _, names in os.walk(out):
         rel = os.path.relpath(d, out).replace(os.sep, "/")
         third = rel.split("/")[0] in ("python", "toolchain")

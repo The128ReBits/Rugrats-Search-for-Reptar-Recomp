@@ -64,6 +64,11 @@ __pycache__/
 # (recomp/android/*.java, the installer app's source, is allowed: no rule here blocks .java)
 *.so
 *.apk
+# The TempleOS version (recomp/templeos/): the CD image holds the game, the save disk the player's card
+*.vmdk
+*.vmx
+*.vmem
+*.elf
 *.aab
 # Example mods are plain text we wrote (no game data): only their mod.ini.
 !/recomp/mods/*/mod.ini
