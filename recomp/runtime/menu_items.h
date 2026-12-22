@@ -26,6 +26,7 @@ typedef struct {
 enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_ENH, T_DEBUG, T_COUNT, T_ACTIONS = T_COUNT };
 static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input", "Enhancements", "Debug" };
 static const char *const off_on[] = { "Off", "On" };
+static const char *const skip_names[] = { "Triangle", "Triangle, X, Start" };
 static const char *const finallevel_names[] = { "Default", "Enhanced" };
 static const char *const shotwalk_names[] = { "Original", "Fixed" };
 static const char *const fplimbs_names[] = { "Hidden", "Shown" };
@@ -265,6 +266,9 @@ static MenuItem menu_items[] = {
       "How fast left/right turns the aim in the golf holes, same at any frame rate. Uncorrected: faster at higher fps.", T_GAME },
     { "Skip intro", MI_CHOICE, &opt.skip_intro, v_bool, 2, off_on, NULL, NULL, "game", "skip_intro", NULL,
       "Boot straight to the title: skips the legal screen and logo movies. From the next start.", T_GAME },
+    { "Skip scenes with", MI_CHOICE, &opt.skip_scenes, v_bool, 2, skip_names, NULL, NULL, "game", "skip_scenes", NULL,
+      "The buttons that end a story scene. The original only takes Triangle.",
+      T_GAME },
 #ifndef MENU_NO_DISCORD
     { "Discord status", MI_CHOICE, &opt.discord, v_bool, 2, off_on, NULL, NULL, "discord", "enabled", NULL,
       "Shows the game and the current level in your Discord profile (Discord desktop app must be running).", T_GAME },

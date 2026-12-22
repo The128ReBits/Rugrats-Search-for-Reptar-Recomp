@@ -1770,6 +1770,13 @@ Skip intro (Game/Input page, ini `[game] skip_intro`, default 0): boots straight
 logos through their movie wrappers `8008b230` / `8008b27c` / `8008b0b4`; hooks skip exactly those calls (checked by
 return address). Attract demos and the credits still play. Takes effect at the next start. Debug: `RUGRATS_SKIPINTRO=0/1`.
 
+Skip scenes with (Game/Input page, ini `[game] skip_scenes`, default 1): the scene player `8007424c` ends on a new press
+of Triangle (input slot 13). With this on, a new press of Start or X while a scene runs reaches the game's pad decoder as
+Triangle too (hook `8001acc0`). 0 = only the buttons of the disc's own program.
+
+European discs, music tempo: their music player (`SsSetTickMode`, `800a8fa4`) reckons with 50 ticks a second and gets our
+60, which made every song a fifth too fast. `pal_music()` in `hooks.c` gives it the real rate.
+
 ## Discord Rich Presence
 
 Your Discord profile shows **Rugrats: Search for Reptar**, the level you are in (e.g. "Toy Palace", "Golf: hole 3",

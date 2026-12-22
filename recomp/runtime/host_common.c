@@ -228,6 +228,7 @@ void config_load(void) {
     if (opt.golf_aim < 0) opt.golf_aim = 0;
     if (opt.golf_aim > 400) opt.golf_aim = 400;
     opt.skip_intro = ini_int("game", "skip_intro", 0) != 0;
+    opt.skip_scenes = ini_int("game", "skip_scenes", 1) != 0;
     opt.tex_dump = ini_int("textures", "dump", 0) != 0;
     opt.discord = ini_int("discord", "enabled", 1) != 0;
     opt.ra = ini_int("retroachievements", "enabled", 0) != 0;

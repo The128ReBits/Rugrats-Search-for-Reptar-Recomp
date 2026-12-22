@@ -304,6 +304,8 @@ SETTINGS = [
      "How fast left/right turns the aim in the golf holes, same at any frame rate. Uncorrected: faster at higher fps."),
     ("Game/Input", "Skip intro", "game", "skip_intro", 0, BOOL, OFF_ON,
      "Boot straight to the title: skips the legal screen and logo movies."),
+    ("Game/Input", "Skip scenes with", "game", "skip_scenes", 1, BOOL, ["Triangle", "Triangle, X, Start"],
+     "The buttons that end a story scene. The original only takes Triangle."),
     ("Game/Input", "Discord status", "discord", "enabled", 1, BOOL, OFF_ON,
      "Shows the game and the current level in your Discord profile (Discord desktop app must be running)."),
     ("Game/Input", "Save slot", "game", "slot", 1, [1, 2, 3, 4], None, "Slot for quick save / quick load. In game: F6 next slot."),

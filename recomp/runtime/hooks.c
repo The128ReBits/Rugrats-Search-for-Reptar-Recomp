@@ -11,7 +11,13 @@ static int trace_fps = -1;
 static uint32_t frame_counter;
 uint32_t hooks_frame(void) { return frame_counter; }
 
+/* The European games' music player (libsnd SsSetTickMode) counts on 50 refreshes a second and runs at our 60, so every
+   song was a fifth too fast. 800c3390 = 5: it ticks once a refresh; 800e9cfc = the refreshes a second it reckons with. */
+static void pal_music(void) {
+    if (REGION_PAL && mem_r32(0x800C3390u) == 5 && mem_r32(0x800E9CFCu) == 50) mem_w32(0x800E9CFCu, 60);
+}
 void hooks_vblank(void) {
+    pal_music();
     frame_counter++;
     void hooks_level_vblank(void);
     hooks_level_vblank();
@@ -3003,7 +3009,19 @@ static uint8_t analog_byte(float c) {
 }
 int hooks_golf_holding(void);
 int hooks_freecam_engaged(void);
+/* "Skip scenes with": the scene player only ends on a new press of Triangle. While one runs, a new press of Start or
+   Cross reaches the decoder as Triangle too (slot n+1 holds button bit n's last frames, newest in bit 0). */
+static void skip_scene_press(void) {
+    enum { START = 3, TRIANGLE = 12, CROSS = 14 };
+    const uint32_t b = 0x800CDBB0u;
+    if (!opt.skip_scenes || !hooks_cutscene_running() || mem_r8(b) != 0) return;
+    const uint32_t up = mem_r16(b + 2);
+    if ((!(up >> START & 1) && !(mem_r32(0x800CDA18u + 4 * (START + 1)) & 1)) ||
+        (!(up >> CROSS & 1) && !(mem_r32(0x800CDA18u + 4 * (CROSS + 1)) & 1)))
+        mem_w16(b + 2, up & ~(1u << TRIANGLE));
+}
 int rt_hook_8001acc0(void) {
+    skip_scene_press();
     analog_live = 0;
     if (!opt.analog_move) return 0;
     const uint32_t b = 0x800CDBB0u;                 /* port 1 */
