@@ -182,7 +182,7 @@
     {
       "id": "video_widescreen",
       "label": "Widescreen",
-      "help": "16:9 view of the 3D world. Stretch 2D picks how menus, HUD and text are shown.",
+      "help": "A wider view of the 3D world, not a stretched one. Fill screen matches the screen's shape, up to 21:9. Stretch 2D picks how menus, HUD and text are shown (Off looks best at 21:9).",
       "group": "Display",
       "choices": [
         {
@@ -192,9 +192,21 @@
           }
         },
         {
-          "label": "On",
+          "label": "16:9",
           "set": {
             "video/widescreen": "1"
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "video/widescreen": "3"
+          }
+        },
+        {
+          "label": "Fill screen",
+          "set": {
+            "video/widescreen": "2"
           }
         }
       ],
@@ -205,7 +217,7 @@
     {
       "id": "video_stretch2d",
       "label": "Stretch 2D",
-      "help": "On: menus, HUD and text fill the 16:9 screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).",
+      "help": "On: menus, HUD and text fill the wide screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).",
       "group": "Display",
       "choices": [
         {
@@ -1100,6 +1112,29 @@
       ],
       "defaults": {
         "game/skip_intro": "0"
+      }
+    },
+    {
+      "id": "game_skip_scenes",
+      "label": "Skip scenes with",
+      "help": "The buttons that end a story scene. The original only takes Triangle.",
+      "group": "Game/Input",
+      "choices": [
+        {
+          "label": "Triangle",
+          "set": {
+            "game/skip_scenes": "0"
+          }
+        },
+        {
+          "label": "Triangle, X, Start",
+          "set": {
+            "game/skip_scenes": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/skip_scenes": "1"
       }
     },
     {
