@@ -11,10 +11,10 @@ each load, no "crc check failed", and the card holds one 'BASLUS-00650Games' fil
 'BESLES-<number>Games', so each language keeps its own saved games).
 Screenshots of every step go to <out>/shots_<n>/ for a human look.
 
-usage: python -I recomp/tools/memcard_test.py [--exe build/Rugrats.exe] [--out build/mctest]
+usage: python -I recomp/tools/memcard_test.py [--exe build/Rugrats.exe] [--out build/mctest] [--delay 0]
 Never touches the user's card or ini: the exe and ini are copied into <out>, saves go to <out>/saves.
 Input timings are 60 Hz test frames; if a future build changes boot/menu timing, the screenshots show where a
-step landed (adjust the times in STEPS).
+step landed (adjust the times in STEPS). The European discs show one more screen before the title: --delay 1100 for SLES-01538, 300 for the others.
 """
 import argparse, os, re, shutil, subprocess, sys
 
@@ -32,14 +32,15 @@ def presses(*items):
 TO_HOUSE = [(1400, START)] + [(t, X) for t in range(1700, 8001, 240)]           # new game, skip intro + hints
 LOAD_SLOT1 = [(1400, START), (2000, DOWN, 40), (2100, X), (2400, X), (2700, LEFT, 80), (2800, X)]
 LOAD_SLOT2 = [(1400, START), (2000, DOWN, 40), (2100, X), (2300, DOWN, 40), (2400, X), (2700, LEFT, 80), (2800, X)]
+INTO_HOUSE = [(t, X) for t in range(3400, 5601, 300)]   # what is shown before the house
 STEPS = [
     ("save new file, slot 1", TO_HOUSE + [(8600, START), (8700, DOWN, 40), (8800, X), (9000, LEFT, 80), (9100, X),
                                           (9400, X), (9700, X)], 10200),
-    ("load slot 1", LOAD_SLOT1 + [(t, X) for t in range(3400, 6401, 300)], 7000),
-    ("load slot 1, save slot 2", LOAD_SLOT1 + [(5000, START), (5100, DOWN, 40), (5200, X), (5400, DOWN, 40),
-                                               (5500, X), (5800, X)], 6600),
-    ("load slot 2, overwrite slot 1", LOAD_SLOT2 + [(5000, START), (5100, DOWN, 40), (5200, X), (5400, X),
-                                                    (5600, LEFT, 80), (5700, X), (6000, X)], 6600),
+    ("load slot 1", LOAD_SLOT1 + INTO_HOUSE, 7000),
+    ("load slot 1, save slot 2", LOAD_SLOT1 + INTO_HOUSE + [(6000, START), (6100, DOWN, 40), (6200, X), (6400, DOWN, 40),
+                                                            (6500, X), (6800, X)], 7600),
+    ("load slot 2, overwrite slot 1", LOAD_SLOT2 + INTO_HOUSE + [(6000, START), (6100, DOWN, 40), (6200, X), (6400, X),
+                                                                 (6600, LEFT, 80), (6700, X), (7000, X)], 7600),
 ]
 
 
@@ -58,6 +59,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=os.path.join(ROOT, "build", "Rugrats.exe"))
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "mctest"))
+    ap.add_argument("--delay", type=int, default=0, help="press everything this many frames later (Europe: 1100, other PAL discs: 300)")
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     os.makedirs(os.path.join(out, "saves"), exist_ok=True)
@@ -70,6 +72,9 @@ def main():
         os.remove(card)  # fresh card (the runtime creates a formatted one)
     ok_all = True
     for n, (name, steps, frames) in enumerate(STEPS, 1):
+        if a.delay:   # START until the title comes, then the menu presses later
+            steps = [(t, START) for t in range(1400, 1200 + a.delay, 200)] + [(i[0] + a.delay,) + i[1:] for i in steps[1:]]
+        frames += a.delay
         env = {k: v for k, v in os.environ.items() if not k.startswith("RUGRATS_")}
         env.update({"RUGRATS_INPUT": presses(*steps), "RUGRATS_TEST": f"{frames},100", "RUGRATS_RES": "1",
                     "RUGRATS_NOPRESENT": "1", "RUGRATS_HIDDEN": "1", "RUGRATS_MCLOG": "1", "RUGRATS_GAMELOG": "1"})
