@@ -1,4 +1,4 @@
-/* SIO0: controller port (digital pad on port 1, nothing on port 2, no raw memory card access).
+/* SIO0: controller port (digital pad on port 1, on port 2 only in games for two, no raw memory card access).
    MDEC lives in mdec.c. */
 #include <stdlib.h>
 #include "hw.h"
@@ -32,14 +32,23 @@ static void deselect(void) { xlog_flush(); s.step = 0; s.device = 0; }
 
 static int sio_trace(void);
 
+/* a pad on port 2: only games that have a use for it ask the host (Search for Reptar is for one player) */
+static int pad2_present(void) {
+#ifdef RT_OVERLAYS
+    return host_pad2_present();
+#else
+    return 0;
+#endif
+}
+
 static void transfer(uint8_t tx) {
     int port = (s.ctrl >> 13) & 1;
     uint8_t rx = 0xFF;
     int ack = 0;
     if (!(s.ctrl & 2)) { s.rx = 0xFF; s.rx_full = 1; return; } /* not selected */
     if (s.step == 0) {
-        if (tx == 0x01 && port == 0) {
-            s.device = 1; ack = 1; s.buttons = host_pad_buttons(0);
+        if (tx == 0x01 && (port == 0 || pad2_present())) {
+            s.device = 1; ack = 1; s.buttons = host_pad_buttons(port);
             static int nlog;
             if (s.buttons != 0xFFFF && getenv("RUGRATS_PADLOG") && (nlog++ % 5) == 0) rt_logf("pad read %04x\n", s.buttons);
         }

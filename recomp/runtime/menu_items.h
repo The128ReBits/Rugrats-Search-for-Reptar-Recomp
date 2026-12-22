@@ -33,6 +33,8 @@ static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Ga
 static const char *const off_on[] = { "Off", "On" };
 #ifndef RT_OVERLAYS
 static const char *const skip_names[] = { "Triangle", "Triangle, X, Start" };
+#else
+static const char *const pad2_names[] = { "2nd Xbox pad", "Keyboard", "Xbox pad" };
 #endif
 static const char *const finallevel_names[] = { "Default", "Enhanced" };
 static const char *const shotwalk_names[] = { "Original", "Fixed" };
@@ -63,6 +65,9 @@ static void show_golf(int v, char *out, int n) {
     else snprintf(out, n, "%d%%", v);
 }
 static const int v_bool[] = { 0, 1 };
+#ifdef RT_OVERLAYS
+static const int v_pad2[] = { 0, 1, 2 };
+#endif
 #ifdef RA_ENABLED   /* ra.c: builds with rcheevos */
 void ra_apply(void);
 void ra_status(char *out, int n);
@@ -306,6 +311,11 @@ static MenuItem menu_items[] = {
       "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.", T_GAME },
     { "Camera up/down", MI_CHOICE, &opt.rcam_invert, v_bool, 2, rcam_inv_names, NULL, NULL, "input", "rstick_invert", NULL,
       "Normal: stick up looks up. Inverted: stick up looks down.", T_GAME },
+#endif
+#ifdef RT_OVERLAYS
+    { "Player 2", MI_CHOICE, &opt.pad2, v_pad2, 3, pad2_names, NULL, NULL, "input", "player2", NULL,
+      "Who plays as player 2. 2nd Xbox pad: joins when it is connected. Keyboard: player 1 has the controller. "
+      "Xbox pad: player 1 has a PlayStation pad or the keyboard.", T_GAME, "Input" },
 #endif
     { "Control Bindings...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_binds,  /* last on its page */
       "Choose the keyboard key and controller button for each PS1 button.", T_GAME },

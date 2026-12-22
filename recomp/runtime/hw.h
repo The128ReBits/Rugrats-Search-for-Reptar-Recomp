@@ -129,6 +129,7 @@ void mdec_write(uint32_t off, uint32_t v);
 void host_init(void);
 void host_present(void);          /* show a frame, pump messages, pace */
 uint16_t host_pad_buttons(int port); /* PS1 active-low button mask */
+int host_pad2_present(void);         /* second player: a second controller is connected, or the keyboard is theirs */
 uint16_t host_pad_raw(int port);     /* same, ignoring game-side blocks (freecam input) */
 void host_lstick(float *x, float *y);  /* left stick, analog only (no keys): x right, y up, -1..1, dead zone applied */
 void host_rstick(float *x, float *y);  /* right stick for the camera: x right, y up, -1..1 */
@@ -187,6 +188,7 @@ typedef struct {
     int voice_hub;       /* 1 = Restored Lines also adds timed chatter in the hub (db 1, hooks.c hub_chatter) */
     int voice_golf;      /* 1 = Golf Reactions: score / fail / ball-rolling lines on the golf holes (hooks.c golf_*) */
     int voice_restore;   /* 1 = idle chatter also plays voice lines the game never requests (hooks.c), 0 = original */
+    int pad2;            /* games for two: who is player 2. 0 = the second Xbox pad, 1 = the keyboard, 2 = the first Xbox pad */
     int note_fade;       /* 1 = released notes fade over >= ~3 ms (game's instant release rate 0 clicks), 0 = original */
     int cine_music;      /* 1 = Fixed: a cutscene's music stop also stops level music with a resume pending (hooks.c cine_music_fix); 0 = original */
     int fp_limbs;        /* First Person Limbs (F1 Enhancements, ini [input] fp_limbs, default 0 = Hidden): 1 = arms / legs drawn in first person (hooks.c fp_head_hide_set) */

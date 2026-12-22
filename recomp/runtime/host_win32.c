@@ -295,12 +295,32 @@ static void key_name(int vk, char *out, int n) {
     if (!sc || !GetKeyNameTextA((LONG)(sc << 16), out, n)) snprintf(out, n, "Key %d", vk);
 }
 
-/* physical controller inputs held (PB_* bits): XInput pad `port`, plus Sony pads over HID on port 0 */
+/* which player has the keyboard, and the XInput pad of a player (-1: none). opt.pad2 is always 0 in games for one. */
+static int kbd_port(void) { return opt.pad2 == 1; }
+static int xpad_slot(int port) {
+    if (opt.pad2 == 0) return port;
+    return port == (opt.pad2 == 2) ? 0 : -1;
+}
+#ifdef RT_OVERLAYS
+static int test_input2(void);
+int host_pad2_present(void) {
+    if (opt.pad2 == 1 || getenv("RUGRATS_INPUT2")) return 1;
+    static DWORD asked;   /* asking for a pad that is not there takes long: every 2 s */
+    static int there;
+    if (!xget || (!there && asked && GetTickCount() - asked < 2000)) return 0;
+    XINPUT_STATE st;
+    asked = GetTickCount() | 1;
+    return there = xget(xpad_slot(1), &st) == ERROR_SUCCESS;
+}
+#endif
+
+/* physical controller inputs held (PB_* bits): XInput pad xpad_slot(port), plus Sony pads over HID on port 0 */
 static uint32_t pad_phys(int port) {
     uint32_t p = 0;
-    if (xget) {
+    const int slot = xpad_slot(port);
+    if (xget && slot >= 0) {
         XINPUT_STATE st;
-        if (xget(port, &st) == ERROR_SUCCESS) {
+        if (xget(slot, &st) == ERROR_SUCCESS) {
             WORD w = st.Gamepad.wButtons;
             SHORT lx = st.Gamepad.sThumbLX, ly = st.Gamepad.sThumbLY;
             if (w & XINPUT_GAMEPAD_BACK) p |= 1u << PB_SELECT;
@@ -338,7 +358,7 @@ int hooks_freecam_engaged(void);
 uint16_t host_pad_raw(int port) {
     uint16_t b = 0;
     if (port == 0) b |= (uint16_t)test_input();
-    if (port == 0 && GetForegroundWindow() == wnd)
+    if (port == kbd_port() && GetForegroundWindow() == wnd)
         for (int a = 0; a < BA_N; a++) if (keys[bind_key[a] & 255]) b |= (uint16_t)(1 << bind_def[a].bit);
     uint32_t p = pad_phys(port);
     for (int a = 0; a < BA_N; a++) if (p & (1u << bind_pad[a])) b |= (uint16_t)(1 << bind_def[a].bit);
@@ -349,7 +369,10 @@ uint16_t host_pad_buttons(int port) {
     if (hooks_golf_holding()) return 0xFFFF;     /* Golf Reactions: hole end waits for the line, no input */
     uint16_t b = 0;
     if (port == 0) b |= (uint16_t)test_input();
-    if (port == 0 && GetForegroundWindow() == wnd)
+#ifdef RT_OVERLAYS
+    if (port == 1) b |= (uint16_t)test_input2();
+#endif
+    if (port == kbd_port() && GetForegroundWindow() == wnd)
         for (int a = 0; a < BA_N; a++) if (keys[bind_key[a] & 255]) b |= (uint16_t)(1 << bind_def[a].bit);
     uint32_t p = pad_phys(port);
     for (int a = 0; a < BA_N; a++) if (p & (1u << bind_pad[a])) b |= (uint16_t)(1 << bind_def[a].bit);
@@ -908,6 +931,24 @@ static int test_input(void) {
     if (t > walk_after && (t / 90) % 2) m |= 1 << 4; /* walk forward in bursts */
     return m;
 }
+
+#ifdef RT_OVERLAYS
+/* RUGRATS_INPUT2=<t60>:<hex buttons>[:<frames held>],...: a second player who presses these (as RUGRATS_INPUT) */
+static int test_input2(void) {
+    const char *e = getenv("RUGRATS_INPUT2");
+    int m = 0;
+    while (e && *e) {
+        int a = 0, l = 6, used = 0;
+        unsigned b = 0;
+        if (sscanf(e, "%d:%x%n", &a, &b, &used) < 2) break;
+        e += used;
+        if (*e == ':') { used = 0; sscanf(e + 1, "%d%n", &l, &used); e += 1 + used; }
+        if (test_t60 >= a && test_t60 < a + l) m |= (int)b;
+        if (*e == ',') e++;
+    }
+    return m;
+}
+#endif
 
 /* Right stick for the camera (hooks.c): x = right, y = up, each -1..1 after a dead zone. Sources: XInput,
    DualSense/DS4 over HID, keys J/L (left/right) and I/K (up/down). Tests: RUGRATS_RSTICK=<t60 from>:<t60 to>:<x>:<y>,... */

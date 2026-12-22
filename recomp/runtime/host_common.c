@@ -190,6 +190,10 @@ void config_load(void) {
     opt.golf_aim = ini_int("game", "golf_aim", 100);
     opt.chatter = ini_int("audio", "chatter", 0);
     if (opt.chatter < 0 || opt.chatter > 3) opt.chatter = 0;
+#ifdef RT_OVERLAYS
+    opt.pad2 = ini_int("input", "player2", 0);
+    if (opt.pad2 < 0 || opt.pad2 > 2) opt.pad2 = 0;
+#endif
     opt.note_fade = ini_int("audio", "note_fade", 1) != 0;
     opt.cine_music = ini_int("audio", "cine_music", 1) != 0;
     opt.voice_restore = ini_int("audio", "voice_restore", 1) != 0;

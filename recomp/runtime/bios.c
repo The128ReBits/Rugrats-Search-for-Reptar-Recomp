@@ -42,6 +42,11 @@ void bios_deliver_event(uint32_t cls, uint32_t spec) {
 
 /* ---- pads ----------------------------------------------------------- */
 static uint32_t pad_buf[2], pad_started;
+#ifdef RT_OVERLAYS
+#define PAD2_THERE(b) host_pad2_present()
+#else
+#define PAD2_THERE(b) ((b) != 0xFFFF)
+#endif
 
 static void pad_update(void) {
     if (!pad_started) return;
@@ -49,7 +54,7 @@ static void pad_update(void) {
         if (!pad_buf[p]) continue;
         uint32_t a = pad_buf[p];
         uint16_t b = host_pad_buttons(p);
-        if (p == 0 || b != 0xFFFF) {
+        if (p == 0 || PAD2_THERE(b)) {
             mem_w8(a, 0x00);
             mem_w8(a + 1, 0x41);
             mem_w8(a + 2, b & 0xFF);
