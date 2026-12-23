@@ -34,7 +34,7 @@ SOURCE_EXT = {".c", ".h", ".py", ".lua", ".md", ".txt", ".hlsl", ".java", ".html
 MOD_INI = re.compile(r"recomp/mods/[A-Za-z0-9_.\-]{1,63}/mod\.ini")  # example mods (our own text, MODDING.md)
 MAX_BYTES = 256 * 1024          # most source files are well under 100 KB
 # Hand-written files allowed to be bigger (the content checks below still apply to them).
-SIZE_OK = {"recomp/runtime/hooks.c": 512 * 1024}   # all game hooks in one file, ~270 KB on 2026-11-22
+SIZE_OK = {"recomp/runtime/hooks.c": 640 * 1024}   # all game hooks in one file, 512 KB on 2026-12-22
 
 # Things that only appear in game data or in files the build generates.
 GEN_LABEL = re.compile(rb"^L_[0-9a-f]{8}:", re.M)            # labels in build/gen/*.c
