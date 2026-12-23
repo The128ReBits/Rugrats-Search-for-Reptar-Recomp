@@ -23,7 +23,7 @@ void irq_raise(int n);
 void irq_check(void);
 
 /* scheduler: absolute cycle deadlines; 0 = unused */
-enum { EV_VBLANK, EV_CDROM, EV_DMA, EV_SPU, EV_SIO, EV_PRESENT, EV_COUNT };
+enum { EV_VBLANK, EV_CDROM, EV_DMA, EV_TIMER, EV_SIO, EV_PRESENT, EV_COUNT };
 void sched(int ev, uint32_t delay);
 void sched_cancel(int ev);
 void sched_update(void);
@@ -114,7 +114,6 @@ void dma_event(void);
 
 uint32_t timer_read(uint32_t off);
 void timer_write(uint32_t off, uint32_t v);
-void timer_vblank(void);
 
 uint32_t sio_read(uint32_t off, int size);
 void sio_write(uint32_t off, uint32_t v, int size);
@@ -161,6 +160,7 @@ typedef struct {
     int fixed_timestep;  /* 1 = game time from real elapsed time (fixes double speed, enables high fps) */
     int vsync;
     int volume;          /* master volume 0..100 */
+    int clean;           /* 1 = clean sound: voices resampled with a sharp filter, no clipping inside the SPU; 0 = as the PS1 */
     int vol_music;       /* 0..100: SPU voices the libsnd sequencer owns (0 .. reserved count - 1) */
     int vol_sfx;         /* 0..100: the other SPU voices (the game's own key-ons: effects, ambient loops) */
     int vol_voice;       /* 0..100: CD / XA audio outside movies (voice lines, in-engine cutscene speech) */

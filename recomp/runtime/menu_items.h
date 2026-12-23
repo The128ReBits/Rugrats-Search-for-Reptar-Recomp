@@ -175,6 +175,8 @@ static MenuItem menu_items[] = {
       "Effects and ambient sounds.", T_AUDIO },
     { "Dialogue", MI_CHOICE, &opt.vol_voice, v_vol, 11, NULL, "%d%%", NULL, "audio", "dialogue", NULL,
       "Spoken lines in play and in-game cutscenes. Movies follow only the master volume.", T_AUDIO },
+    { "Clean Sound", MI_CHOICE, &opt.clean, v_bool, 2, off_on, NULL, NULL, "audio", "clean", NULL,
+      "On: music and effects keep their treble and loud moments don't distort. Off: muffled, as the PS1 plays them.", T_AUDIO },
     { "Chatter Frequency", MI_CHOICE, &opt.chatter, v_chatter, 4, chatter_names, NULL, NULL, "audio", "chatter", NULL,
       "How often the babies say random lines while you play. Cutscenes are not affected.", T_AUDIO,
       "Fixes/Enhancements" },

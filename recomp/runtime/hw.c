@@ -93,6 +93,7 @@ void irq_check(void) {
     }
 }
 
+static void timer_event(void);
 static void vblank(void) {
     static uint32_t fno;
     if (getenv("RUGRATS_TRACE") && (++fno % 30) == 0)
@@ -140,7 +141,6 @@ static void vblank(void) {
             }
     }
     gpu_vblank();
-    timer_vblank();
     spu_frame();
     irq_raise(IRQ_VBLANK);
     bios_vblank();
@@ -181,6 +181,7 @@ void rt_event(void) {
                 case EV_VBLANK: sched_periodic(EV_VBLANK, CYCLES_PER_FRAME); vblank(); break;
                 case EV_CDROM: cd_event(); break;
                 case EV_DMA: dma_event(); break;
+                case EV_TIMER: timer_event(); break;
                 case EV_SIO: sio_event(); break;
                 case EV_PRESENT: present_event(); break;
                 default: break;
@@ -448,6 +449,52 @@ uint32_t timer_read(uint32_t off) {
     return 0;
 }
 
+/* Root counter interrupts, at the rate the game sets. They used to come once per vblank whatever the target: Rugrats
+   in Paris runs its music sequencer on counter 2 at 120 Hz (libsnd SS_TICK120: system clock / 8, target 35280), so its
+   songs played at half speed (less than half at 50 Hz). */
+static uint32_t tmr_due[3];
+static uint8_t tmr_on[3];
+
+static void timer_arm(void) {   /* the scheduler event: the first counter due */
+    int32_t best = 0; int any = 0;
+    for (int i = 0; i < 3; i++) {
+        if (!tmr_on[i]) continue;
+        int32_t d = (int32_t)(tmr_due[i] - cpu.cycles);
+        if (!any || d < best) best = d;
+        any = 1;
+    }
+    if (any) sched(EV_TIMER, best > 0 ? (uint32_t)best : 0);
+    else sched_cancel(EV_TIMER);
+}
+
+static uint32_t timer_wrap(int i) {   /* counts from one interrupt to the next */
+    return (tmr[i].mode & 8) && tmr[i].target ? tmr[i].target + 1 : 0x10000;
+}
+
+static void timer_plan(int i) {   /* after a register write: when this counter interrupts next, if at all */
+    uint32_t m = tmr[i].mode, at;
+    tmr_on[i] = 0;
+    if ((m & 0x10) && tmr[i].target) at = tmr[i].target;
+    else if ((m & 0x20) && !((m & 8) && tmr[i].target)) at = 0xFFFF;
+    else { timer_arm(); return; }
+    uint32_t v = timer_value(i), left = at > v ? at - v : at + timer_wrap(i) - v;
+    tmr_due[i] = cpu.cycles + left * timer_div(i);
+    tmr_on[i] = 1;
+    timer_arm();
+}
+
+static void timer_event(void) {
+    for (int i = 0; i < 3; i++) {
+        if (!tmr_on[i] || (int32_t)(cpu.cycles - tmr_due[i]) < 0) continue;
+        irq_raise(IRQ_TMR0 + i);
+        if (!(tmr[i].mode & 0x40)) { tmr_on[i] = 0; continue; }   /* one-shot */
+        uint32_t period = timer_wrap(i) * timer_div(i);
+        tmr_due[i] += period;   /* from when it was due: a late safe point doesn't slow the tempo */
+        if ((int32_t)(cpu.cycles - tmr_due[i]) >= (int32_t)period) tmr_due[i] = cpu.cycles + period;   /* far behind */
+    }
+    timer_arm();
+}
+
 void timer_write(uint32_t off, uint32_t v) {
     int i = (off >> 4) & 3;
     if (i > 2) return;
@@ -455,13 +502,9 @@ void timer_write(uint32_t off, uint32_t v) {
     case 0: tmr[i].value_at_base = v & 0xFFFF; tmr[i].base_cycles = cpu.cycles; break;
     case 4: tmr[i].mode = v & 0x3FF; tmr[i].value_at_base = 0; tmr[i].base_cycles = cpu.cycles; break;
     case 8: tmr[i].target = v & 0xFFFF; break;
+    default: return;
     }
-}
-
-void timer_vblank(void) {
-    /* root counter IRQs are rarely used with irq-on-target by PsyQ games; approximate once per frame */
-    for (int i = 0; i < 3; i++)
-        if ((tmr[i].mode & 0x30) && (tmr[i].mode & 0x10)) irq_raise(IRQ_TMR0 + i);
+    timer_plan(i);
 }
 
 /* ---- I/O dispatch -------------------------------------------------- */
@@ -631,5 +674,9 @@ void hw_state(StateIO *s) {
         snprintf(n, sizeof n, "tmr%d.value_at_base", i); ST_N(s, n, &tmr[i].value_at_base, 4);
     }
     ST(s, io_misc);
-    if (st_loading(s)) { in_exception = 0; sched_update(); }
+    if (st_loading(s)) {
+        in_exception = 0;
+        for (int i = 0; i < 3; i++) timer_plan(i);   /* the interrupts' due times follow from the registers */
+        sched_update();
+    }
 }

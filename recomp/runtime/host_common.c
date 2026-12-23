@@ -162,6 +162,7 @@ int ini_set(const char *path, const char *sec, const char *key, const char *val)
 /* ---- options ------------------------------------------------------------ */
 void config_load(void) {
     opt.volume = ini_int("audio", "volume", 100);
+    opt.clean = ini_int("audio", "clean", 1) != 0;
     opt.vol_music = ini_int("audio", "music", 100);
     opt.vol_sfx = ini_int("audio", "sfx", 100);
     opt.vol_voice = ini_int("audio", "dialogue", 100);
@@ -360,6 +361,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_MINORFIXES"))) opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.portrait = opt.garage_opener = opt.toy_land = opt.minor_fixes = atoi(e) != 0;
     if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;      /* debug: one part alone */
     if ((e = getenv("RUGRATS_CIRCUSJUMP"))) opt.circus_jump = atoi(e) != 0;
+    if ((e = getenv("RUGRATS_CLEAN"))) opt.clean = atoi(e) != 0;
     if ((e = getenv("RUGRATS_CUTSMOOTHOPT"))) opt.cut_smooth = atoi(e) != 0;
     if ((e = getenv("RUGRATS_LIGHTFIXES"))) opt.light_fixes = atoi(e) != 0;
     if ((e = getenv("RUGRATS_CUSHION"))) opt.chair_cushion = atoi(e) != 0;

@@ -15,6 +15,7 @@
 #include "savestate.h"
 #include "host_common.h"
 #include "plat.h"
+#include "audio_out.h"
 #ifdef __ANDROID__
 #include <dlfcn.h>
 #include <unistd.h>
@@ -83,60 +84,31 @@ static double test_t60, test_load_t60 = -1;
 /* ---- audio ---------------------------------------------------------------- */
 static SDL_AudioStream *au;
 
+/* The device asks for what it needs; the queue in audio_out.c keeps it fed. SDL holds the stream's lock here. */
+static void SDLCALL audio_pull(void *user, SDL_AudioStream *st, int more, int total) {
+    (void)user; (void)total;
+    for (int left = (more + 3) / 4; left > 0;) {
+        int16_t buf[441 * 2];
+        const int n = left < 441 ? left : 441, v = opt.volume < 0 ? 0 : opt.volume;
+        ao_pull(buf, n);
+        if (v < 100) for (int i = 0; i < n * 2; i++) buf[i] = (int16_t)(buf[i] * v / 100);
+        SDL_PutAudioStreamData(st, buf, n * 4);
+        left -= n;
+    }
+}
+
 static void audio_init(void) {
     SDL_AudioSpec spec = { SDL_AUDIO_S16, 2, 44100 };
-    au = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+    au = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audio_pull, NULL);
     if (!au) { rt_logf("audio: %s\n", SDL_GetError()); return; }
     SDL_ResumeAudioStreamDevice(au);
 }
 
-static void audio_write(const int16_t *lr, int frames) {
-    static int16_t buf[800 * 2];
-    if (frames > 800) frames = 800;
-    memcpy(buf, lr, (size_t)frames * 4);
-    if (opt.volume < 100) {
-        int v = opt.volume < 0 ? 0 : opt.volume;
-        for (int i = 0; i < frames * 2; i++) buf[i] = (int16_t)(buf[i] * v / 100);
-    }
-    SDL_PutAudioStreamData(au, buf, frames * 4);
-}
-
-/* Same rate control as host_win32.c: keep ~AU_TARGET frames queued, resampling each chunk by up to +-0.5% (the game's
-   sample clock and the device's never match exactly); after an underrun refill a little silence once. */
 void host_audio_push(const int16_t *lr, int frames) {
-    if (!au || frames <= 0) return;
-    enum { AU_TARGET = 735 * 4 };
-    int qf = SDL_GetAudioStreamQueued(au) / 4;
-    static int started;
-    static int16_t prev[2];
-    static double rpos;
-    if (started && qf == 0) {
-        static const int16_t zero[735 * 2];
-        for (int i = 0; i < 2; i++) audio_write(zero, 735);
-        qf = 735 * 2;
-    }
-    started = 1;
-    if (qf > AU_TARGET * 3) return;   /* far ahead (fast-forward): drop */
-    double ratio = 1.0 + (double)(AU_TARGET - qf) / AU_TARGET * 0.005;
-    if (ratio > 1.005) ratio = 1.005;
-    if (ratio < 0.995) ratio = 0.995;
-    static int16_t out[800 * 2];
-    int n = 0;
-    double step = 1.0 / ratio, x = rpos;
-    while (x < frames && n < 800) {   /* linear interpolation over [prev, lr[0..frames-1]] */
-        int i = (int)x;
-        double f = x - i;
-        const int16_t *a = i == 0 ? prev : &lr[(i - 1) * 2], *b = &lr[i * 2];
-        out[n * 2] = (int16_t)(a[0] + (b[0] - a[0]) * f);
-        out[n * 2 + 1] = (int16_t)(a[1] + (b[1] - a[1]) * f);
-        n++;
-        x += step;
-    }
-    rpos = x - frames;
-    if (rpos < 0) rpos = 0;
-    prev[0] = lr[(frames - 1) * 2];
-    prev[1] = lr[(frames - 1) * 2 + 1];
-    audio_write(out, n);
+    if (!au) return;
+    SDL_LockAudioStream(au);
+    ao_push(lr, frames);
+    SDL_UnlockAudioStream(au);
 }
 
 /* ---- input ---------------------------------------------------------------- */
