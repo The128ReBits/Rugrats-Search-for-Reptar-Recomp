@@ -18,6 +18,7 @@ static int state_slot = 1; /* quick save / load slot (F6 cycles, F1 menu row) */
 static int show_fps;        /* on-screen FPS counter (F3, F1 row) */
 #include "pad_dualsense.h"
 #include "host_common.h"
+#include "audio_out.h"
 
 void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off);
 const uint16_t *gpu_present_hr(int *x, int *y, int *w, int *h, int *late);
@@ -45,17 +46,58 @@ static int display_hz; /* refresh rate of the window's monitor */
 static void query_hz(void);
 
 /* ---- audio ---------------------------------------------------------- */
-#define NBUF 12
+/* The sound card is fed by its own thread with small buffers, out of the queue in audio_out.c, so it never waits for the
+   picture. */
+enum { NBUF = 4, BUF_FRAMES = 441 };
 static HWAVEOUT wo;
 static WAVEHDR whdr[NBUF];
-static int16_t wbuf[NBUF][AUDIO_MAX * 2];
-static int wnext;
+static int16_t wbuf[NBUF][BUF_FRAMES * 2];
+static CRITICAL_SECTION ao_lock;
+static HANDLE wo_event;
+static volatile LONG au_under;   /* all the device's buffers had run out */
 
-/* RUGRATS_HIDDEN=1 (test runs in the background): the window is never shown, no sound device, low priority */
+/* RUGRATS_HIDDEN=1 (test runs in the background): the window is never shown, no sound device, low priority.
+   RUGRATS_HIDDEN=2: the same with the sound device open but silent, to test the output with RUGRATS_PACED=1 */
 static int run_hidden(void) { return getenv("RUGRATS_HIDDEN") != NULL; }
 
+static DWORD WINAPI audio_thread(LPVOID p) {
+    (void)p;
+    const int silent = run_hidden();
+    FILE *ow = NULL;   /* RUGRATS_OUTWAV=<file>: raw stereo exactly as sent to the device, before the volume (debug) */
+    { const char *e = getenv("RUGRATS_OUTWAV"); if (e) ow = fopen(e, "wb"); }
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    for (int i = 0; i < NBUF; i++) {
+        whdr[i].lpData = (LPSTR)wbuf[i];
+        whdr[i].dwBufferLength = sizeof wbuf[i];
+        waveOutPrepareHeader(wo, &whdr[i], sizeof whdr[i]);
+        whdr[i].dwFlags |= WHDR_DONE;
+    }
+    for (int next = 0, first = 1;; first = 0) {
+        int done = 0;
+        for (int i = 0; i < NBUF; i++) done += (whdr[i].dwFlags & WHDR_DONE) != 0;
+        if (done == NBUF && !first) InterlockedIncrement(&au_under);
+        while (done-- > 0 && (whdr[next].dwFlags & WHDR_DONE)) {
+            int16_t *o = wbuf[next];
+            EnterCriticalSection(&ao_lock);
+            ao_pull(o, BUF_FRAMES);
+            LeaveCriticalSection(&ao_lock);
+            if (ow) fwrite(o, 4, BUF_FRAMES, ow);
+            const int v = silent || opt.volume < 0 ? 0 : opt.volume;
+            if (v < 100) for (int i = 0; i < BUF_FRAMES * 2; i++) o[i] = (int16_t)(o[i] * v / 100);
+            whdr[next].dwFlags &= ~(DWORD)WHDR_DONE;
+            if (waveOutWrite(wo, &whdr[next], sizeof whdr[next]) != MMSYSERR_NOERROR) {   /* device gone */
+                whdr[next].dwFlags |= WHDR_DONE;
+                Sleep(100);
+                break;
+            }
+            next = (next + 1) % NBUF;
+        }
+        WaitForSingleObject(wo_event, 100);
+    }
+}
+
 static void audio_init(void) {
-    if (run_hidden()) return;
+    if (run_hidden() && atoi(getenv("RUGRATS_HIDDEN")) != 2) return;
     WAVEFORMATEX f = { 0 };
     f.wFormatTag = WAVE_FORMAT_PCM;
     f.nChannels = 2;
@@ -63,53 +105,17 @@ static void audio_init(void) {
     f.wBitsPerSample = 16;
     f.nBlockAlign = 4;
     f.nAvgBytesPerSec = 44100 * 4;
-    if (waveOutOpen(&wo, WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) wo = 0;
+    InitializeCriticalSection(&ao_lock);
+    wo_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (waveOutOpen(&wo, WAVE_MAPPER, &f, (DWORD_PTR)wo_event, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) { wo = 0; return; }
+    HANDLE t = CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
+    if (t) CloseHandle(t);
 }
 
-/* RUGRATS_AUDIOLOG=1: device underruns / drops every 2 s; RUGRATS_WAV=1: SPU output to audio.wav */
-static uint32_t au_under, au_drop, au_pushes;
+/* RUGRATS_AUDIOLOG=1: the output queue's figures every 2 s; RUGRATS_WAV=1: SPU output to audio.wav */
+static uint32_t au_pushes;
 static FILE *au_wav;
 static uint32_t au_wav_frames;
-
-static int audio_queued(void) {
-    int n = 0;
-    for (int i = 0; i < NBUF; i++)
-        if ((whdr[i].dwFlags & WHDR_PREPARED) && !(whdr[i].dwFlags & WHDR_DONE)) n++;
-    return n;
-}
-
-static int audio_queued_frames(void) {
-    int n = 0;
-    for (int i = 0; i < NBUF; i++)
-        if ((whdr[i].dwFlags & WHDR_PREPARED) && !(whdr[i].dwFlags & WHDR_DONE)) n += (int)whdr[i].dwBufferLength / 4;
-    return n;
-}
-
-/* one buffer to the device (volume applied); dropped only if all NBUF buffers are still queued */
-static void audio_write(const int16_t *lr, int frames) {
-    WAVEHDR *h = &whdr[wnext];
-    if (h->dwFlags & WHDR_PREPARED) {
-        if (!(h->dwFlags & WHDR_DONE)) { au_drop++; return; }
-        waveOutUnprepareHeader(wo, h, sizeof *h);
-    }
-    if (frames > AUDIO_MAX) frames = AUDIO_MAX;
-    {   /* RUGRATS_OUTWAV=<file>: raw stereo exactly as sent to the device, before the volume (debug) */
-        static FILE *ow; static int oi;
-        if (!oi) { const char *e = getenv("RUGRATS_OUTWAV"); oi = 1; if (e) ow = fopen(e, "wb"); }
-        if (ow) fwrite(lr, 4, (size_t)frames, ow);
-    }
-    memcpy(wbuf[wnext], lr, (size_t)frames * 4);
-    if (opt.volume < 100) {
-        int v = opt.volume < 0 ? 0 : opt.volume;
-        for (int i = 0; i < frames * 2; i++) wbuf[wnext][i] = (int16_t)(wbuf[wnext][i] * v / 100);
-    }
-    memset(h, 0, sizeof *h);
-    h->lpData = (LPSTR)wbuf[wnext];
-    h->dwBufferLength = frames * 4;
-    waveOutPrepareHeader(wo, h, sizeof *h);
-    waveOutWrite(wo, h, sizeof *h);
-    wnext = (wnext + 1) % NBUF;
-}
 
 static void wav_write(const int16_t *lr, int frames) {
     static int init = -1;
@@ -146,70 +152,35 @@ void host_audio_push(const int16_t *lr, int frames) {
     au_pushes++;
     wav_write(lr, frames);
     if (!wo) return;
-    {
-        static int log = -1;
-        static DWORD t0;
+    EnterCriticalSection(&ao_lock);
+    ao_push(lr, frames);
+    const AoStats now = ao_stats;
+    const int queued = ao_queued();
+    LeaveCriticalSection(&ao_lock);
+
+    static int log = -1;
+    static DWORD t0;
+    static AoStats seen;
+    static uint32_t gaps;
+    if (log < 0) { log = getenv("RUGRATS_AUDIOLOG") != NULL; t0 = GetTickCount(); }
+    if (GetTickCount() - t0 < 2000) return;
+    t0 = GetTickCount();
+    const uint32_t under = (uint32_t)InterlockedExchange(&au_under, 0), stalls = now.stalls - seen.stalls;
+    if (log) {
         extern uint32_t spu_stat_cd_under, spu_stat_cd_over, spu_stat_clip;
-        if (log < 0) { log = getenv("RUGRATS_AUDIOLOG") != NULL; t0 = GetTickCount(); }
-        if (log && GetTickCount() - t0 >= 2000) {
-            static uint32_t last_pc;
-            rt_logf("audio: %u pushes, device underruns %u, drops %u, queued %d | cd underruns %u, cd overflows %u,"
-                    " clipped %u | presents %u at %d fps\n", au_pushes, au_under, au_drop, audio_queued(),
-                    spu_stat_cd_under, spu_stat_cd_over, spu_stat_clip, present_count - last_pc, PRESENT_FPS);
-            last_pc = present_count;
-            au_pushes = au_under = au_drop = 0;
-            spu_stat_cd_under = spu_stat_cd_over = spu_stat_clip = 0;
-            t0 = GetTickCount();
-        }
-    }
-    /* Keep ~AU_TARGET frames queued. The game's sample clock and the sound card's never match exactly
-       (and frame times jitter), so each chunk is resampled by up to +-0.5% to hold the queue steady.
-       After an underrun (PC stalled) the queue is refilled with a little silence once, instead of
-       playing every following chunk with a gap in front of it. */
-    enum { AU_TARGET = 735 * 4 };
-    int qf = audio_queued_frames();
-    static int started;
-    static int16_t prev[2];
-    static double rpos;
-    {   /* always log audio gaps (a gap = an audible pop), at most one line per 2 s */
+        static uint32_t last_pc;
+        rt_logf("audio: %u pushes, queued %d, stretched %u, cut %u, stalls %u, device underruns %u | cd underruns %u,"
+                " cd overflows %u, clipped %u | presents %u at %d fps\n", au_pushes, queued, now.stretched - seen.stretched,
+                now.cut - seen.cut, stalls, under, spu_stat_cd_under, spu_stat_cd_over, spu_stat_clip,
+                present_count - last_pc, PRESENT_FPS);
+        last_pc = present_count;
+        spu_stat_cd_under = spu_stat_cd_over = spu_stat_clip = 0;
+        au_pushes = 0;
+    } else if ((stalls || under) && gaps++ < 50) {   /* always logged: a gap in the sound */
         extern uint32_t hooks_frame(void);
-        static uint32_t seen_d, tot_u, tot_d, pushes; static DWORD lt;
-        uint32_t u = (started && qf == 0) ? 1 : 0, d = au_drop >= seen_d ? au_drop - seen_d : au_drop;
-        seen_d = au_drop;
-        if (++pushes > 120) { tot_u += u; tot_d += d; } /* skip the start-up second */
-        if ((tot_u || tot_d) && GetTickCount() - lt >= 2000) {
-            rt_logf("audio gap: %u device underruns, %u dropped buffers (vblank %u, %d fps)\n", tot_u, tot_d, hooks_frame(),
-                    PRESENT_FPS);
-            tot_u = tot_d = 0; lt = GetTickCount();
-        }
+        rt_logf("audio gap: %u stalls, %u device underruns (vblank %u, %d fps)\n", stalls, under, hooks_frame(), PRESENT_FPS);
     }
-    if (started && qf == 0) {
-        au_under++;
-        static const int16_t zero[735 * 2];
-        for (int i = 0; i < 2; i++) audio_write(zero, 735);
-        qf = 735 * 2;
-    }
-    started = 1;
-    double ratio = 1.0 + (double)(AU_TARGET - qf) / AU_TARGET * 0.005;
-    if (ratio > 1.005) ratio = 1.005;
-    if (ratio < 0.995) ratio = 0.995;
-    static int16_t out[AUDIO_MAX * 2];
-    int n = 0;
-    double step = 1.0 / ratio, x = rpos;
-    while (x < frames && n < AUDIO_MAX) { /* linear interpolation over [prev, lr[0..frames-1]] */
-        int i = (int)x;
-        double f = x - i;
-        const int16_t *a = i == 0 ? prev : &lr[(i - 1) * 2], *b = &lr[i * 2];
-        out[n * 2] = (int16_t)(a[0] + (b[0] - a[0]) * f);
-        out[n * 2 + 1] = (int16_t)(a[1] + (b[1] - a[1]) * f);
-        n++;
-        x += step;
-    }
-    rpos = x - frames;
-    if (rpos < 0) rpos = 0;
-    prev[0] = lr[(frames - 1) * 2];
-    prev[1] = lr[(frames - 1) * 2 + 1];
-    audio_write(out, n);
+    seen = now;
 }
 
 /* ---- input ---------------------------------------------------------- */

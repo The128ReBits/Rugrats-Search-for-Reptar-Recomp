@@ -190,7 +190,7 @@ Debug: `RUGRATS_SFXSKIP=<hex id>,...` mutes those sound ids in that wrapper.
 SPU mix overflow (fixed 2026-11-10): the PS1 clamps the voice + reverb sum to 16 bits before the main volume. The
 port did not, and the int32 `sum * main volume` overflowed once the sum passed ~65535: samples flipped sign, heard
 as loud static. A Reptar 2010 landing stacks up to 5 near-full-scale stomp voices (sum ~3x full scale), so every
-landing hit it. Now clamped like the hardware (= plain clipping, as in PCSX-Redux). An Audio Limiter option was
+landing hit it. Now clamped like the hardware (= plain clipping, as in PCSX-Redux) when Clean Sound is off. An Audio Limiter option was
 tried the same day and removed again at the user's request once the overflow was fixed.
 
 
@@ -241,9 +241,17 @@ that object still steps at the packet rate and leads the blended picture by ~1 f
 
 ## Audio and auto frame rate
 
-- Output keeps ~4 buffers (~67 ms) queued; each chunk is resampled by up to ±0.5% to hold that level
-  (the game's sample clock and the sound card never match exactly). After a stall, a little silence
-  refills the queue once instead of every later chunk arriving late.
+- Output (`audio_out.c`, shared by the Windows and SDL hosts): the SPU pushes a block per vblank into a queue of ~45 ms
+  and the sound card pulls 10 ms pieces from its own thread, so a late picture doesn't stop the sound. The queue is
+  held by playing up to ±0.5% faster or slower (the game's sample clock and the sound card never match exactly). When
+  the game runs late the last few ms are repeated at the point where the wave matches best, cross-faded; it fades to
+  silence only after ~150 ms with nothing new. Before, every late block was a hard 33 ms hole (a pop).
+  `RUGRATS_AUDIOLOG=1` logs the queue; `RUGRATS_HIDDEN=2` with `RUGRATS_PACED=1` tests it silently in the background.
+- Clean sound (`[audio] clean`, F1 Audio row "Clean Sound", `RUGRATS_CLEAN=0/1`): SPU voices are resampled with an 8-tap
+  windowed sinc instead of the PS1's Gaussian table, which dulls the treble, and the mix is not cut to 16 bits before the
+  main volume; peaks over the top are bent instead of clipped. Off = as the PS1.
+- Root counter interrupts (hw.c `timer_event`) come at the rate the game sets, not once per vblank. Rugrats in Paris
+  runs its music sequencer on counter 2 at 120 Hz, so its songs played at half speed. Search for Reptar doesn't use them.
 - XA music (37.8/18.9 kHz) is resampled to 44.1 kHz with cubic interpolation (was nearest-neighbour: gritty).
 - CD sector reads are strictly periodic too (cdrom.c `cd_event`: next read = previous due time + one sector time).
   Before, each read was timed from the late event that ran it, so the drive ran ~4% slow: XA voice lines played

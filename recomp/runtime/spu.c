@@ -46,8 +46,48 @@ static int spu_stat_cd_play;
 
 #define REG(off) regs[(off) >> 1]
 
+/* Clean sound (opt.clean): the voices go through an 8-tap windowed sinc instead of the PS1's Gaussian, which takes away
+   a good part of the treble. A voice played faster than 44.1 kHz gets a lower cutoff so it doesn't alias. */
+enum { SINC_TAPS = 8, SINC_PHASES = 256, SINC_CUTS = 7 };
+static int16_t sinc_tab[SINC_CUTS][SINC_PHASES][SINC_TAPS];
+static int16_t sinc_hist[24][SINC_TAPS];   /* the voice's last samples, oldest first; not in the states: 8 samples */
+
+static void sinc_init(void) {
+    for (int c = 0; c < SINC_CUTS; c++) {
+        const double cut = c ? 1.0 / (1 + c * 0.5) : 0.95;   /* 1x, 1.5x .. 4x */
+        for (int p = 0; p < SINC_PHASES; p++) {
+            double k[SINC_TAPS], sum = 0;
+            for (int t = 0; t < SINC_TAPS; t++) {
+                const double x = t - (SINC_TAPS / 2 - 1) - p / (double)SINC_PHASES, a = 3.14159265358979 * x;
+                const double w = 0.42 + 0.5 * cos(a / (SINC_TAPS / 2)) + 0.08 * cos(2 * a / (SINC_TAPS / 2));
+                k[t] = (fabs(x) < 1e-9 ? cut : sin(a * cut) / a) * (fabs(x) >= SINC_TAPS / 2 ? 0 : w);
+                sum += k[t];
+            }
+            for (int t = 0; t < SINC_TAPS; t++) sinc_tab[c][p][t] = (int16_t)lrint(k[t] / sum * 16384);
+        }
+    }
+}
+
+static int32_t sinc_at(int n, int frac, uint32_t pitch) {
+    const int c = pitch <= 0x1000 ? 0 : (int)((pitch - 0x1000 + 0x7FF) / 0x800);
+    const int16_t *k = sinc_tab[c >= SINC_CUTS ? SINC_CUTS - 1 : c][frac >> 4], *h = sinc_hist[n];
+    int32_t s = 0;
+    for (int t = 0; t < SINC_TAPS; t++) s += k[t] * h[t];
+    s >>= 14;
+    return s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+}
+
+/* Over 16 bits: bend the peaks instead of cutting them flat */
+static int16_t soft_clip(int32_t s) {
+    const int32_t knee = 26000, a = s < 0 ? -s : s;
+    if (a <= knee) return (int16_t)s;
+    const double room = 32767 - knee, y = knee + room * tanh((a - knee) / room);
+    return (int16_t)(s < 0 ? -y : y);
+}
+
 void spu_init(void) {
     memset(vo, 0, sizeof vo);
+    sinc_init();
 }
 
 static void check_irq(uint32_t addr) {
@@ -301,6 +341,7 @@ static void key_on(int n) {
     v->bpos = 28;
     v->prev[0] = v->prev[1] = 0;
     memset(v->last, 0, sizeof v->last);
+    memset(sinc_hist[n], 0, sizeof sinc_hist[n]);
     v->phase = 1;
     v->level = 0;
     v->env_count = 0;
@@ -439,6 +480,8 @@ static void mix(int16_t *out, int frames) {
             if (interp_linear) {
                 int16_t s0 = v->last[2], s1 = v->last[3];
                 s = s0 + (((s1 - s0) * frac) >> 12);
+            } else if (opt.clean) {
+                s = sinc_at(n, frac, pitch);
             } else {
                 /* PS1 4-tap Gaussian: last[0] oldest .. last[3] newest, phase = 8 bits of the fraction */
                 int i = frac >> 4;
@@ -455,6 +498,8 @@ static void mix(int16_t *out, int frames) {
                 v->last[1] = v->last[2];
                 v->last[2] = v->last[3];
                 v->last[3] = v->buf[v->bpos++];
+                memmove(sinc_hist[n], sinc_hist[n] + 1, sizeof sinc_hist[n] - sizeof sinc_hist[n][0]);
+                sinc_hist[n][SINC_TAPS - 1] = v->last[3];
             }
             adsr(v, n);
             s = (s * v->level) >> 15;
@@ -515,10 +560,12 @@ static void mix(int16_t *out, int frames) {
            and L * mvl (int32) overflowed once the sum passed ~65535 (Reptar 2010 landings: up to 5 near-full-scale
            stomp voices): samples flipped sign = loud static. */
         if (L > 32767 || L < -32768 || Rr > 32767 || Rr < -32768) spu_stat_clip++;
-        if (L > 32767) L = 32767; else if (L < -32768) L = -32768;
-        if (Rr > 32767) Rr = 32767; else if (Rr < -32768) Rr = -32768;
-        L = (L * mvl) >> 15;
-        Rr = (Rr * mvr) >> 15;
+        if (!opt.clean) {
+            if (L > 32767) L = 32767; else if (L < -32768) L = -32768;
+            if (Rr > 32767) Rr = 32767; else if (Rr < -32768) Rr = -32768;
+        }
+        L = (int32_t)(((int64_t)L * mvl) >> 15);
+        Rr = (int32_t)(((int64_t)Rr * mvr) >> 15);
         if (!(cnt & 0x4000)) L = Rr = 0; /* muted */
         /* CD input */
         if ((cnt & 1) && cd_has) {
@@ -534,6 +581,7 @@ static void mix(int16_t *out, int frames) {
         }
         chime_mix(&L, &Rr, g_sfx);
         if (L > 32767 || L < -32768 || Rr > 32767 || Rr < -32768) spu_stat_clip++;
+        if (opt.clean) { out[f * 2] = soft_clip(L); out[f * 2 + 1] = soft_clip(Rr); continue; }
         out[f * 2] = (int16_t)(L > 32767 ? 32767 : L < -32768 ? -32768 : L);
         out[f * 2 + 1] = (int16_t)(Rr > 32767 ? 32767 : Rr < -32768 ? -32768 : Rr);
     }
