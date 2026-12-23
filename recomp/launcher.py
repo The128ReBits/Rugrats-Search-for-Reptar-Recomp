@@ -327,6 +327,8 @@ SETTINGS = [
     ("Audio", "Sound effects", "audio", "sfx", 100, VOL, _pct, "Effects and ambient sounds."),
     ("Audio", "Dialogue", "audio", "dialogue", 100, VOL, _pct,
      "Spoken lines in play and in-game cutscenes. Movies follow only the master volume."),
+    ("Audio", "Clean Sound", "audio", "clean", 1, BOOL, OFF_ON,
+     "On: music and effects keep their treble and loud moments don't distort. Off: muffled, as the PS1 plays them."),
     ("Audio", "Chatter Frequency", "audio", "chatter", 0, [0, 1, 2, 3], ["Original", "Less often", "Rarely", "Off"],
      "How often the babies say random lines while you play. Cutscenes are not affected."),
     ("Audio", "Restored Lines", "audio", "voice_restore", 1, BOOL, OFF_ON,
