@@ -2207,6 +2207,49 @@ static uint32_t fp_hide_mesh, fp_skip_mesh, fp_look_frame = 0x80000000u, fp_look
    gameplay camera runs). */
 static uint32_t fp_gf;
 static int fp_body;
+/* Plain hand in first person (user 2026-12-22): in Let There Be Light skeleton slot 5 is a hand + flashlight model; the
+   plain hand is still in the level's bank, right after the forearm (slot 4). With Limbs Shown it is used for the
+   first-person draw, if all its points are also in the flashlight hand.
+   RUGRATS_FPPLAINHAND=0 = off. */
+static uint32_t fp_hand_at, fp_hand_old;   /* changed pointer, its value */
+static int fp_hand_plain;   /* last drawn with the plain hand */
+static int flash_held(void);
+static uint32_t fp_hand_find(uint32_t arm, uint32_t hand) {
+    const uint32_t tab = mem_r32(0x800C412Cu), base = mem_r32(0x800C4B6Cu);
+    if (tab >> 24 != 0x80 || base >> 24 != 0x80 || arm < base || mem_r32(tab) != 0xc0de0001u) return 0;
+    const int n = (int16_t)mem_r16(0x800C4130u);
+    const uint32_t off = arm - base;
+    uint32_t next = 0xffffffffu;
+    for (int i = 0; i < n; i++) { const uint32_t o = mem_r32(tab + 8u + 4u * (uint32_t)i) & 0x1fffffu; if (o > off && o < next) next = o; }
+    if (next == 0xffffffffu) return 0;
+    const uint32_t m = base + next, nv = mem_r32(m + 0x10) & 0xFFFFu, vo = mem_r32(m + 0x14);
+    const uint32_t hv = mem_r32(hand + 0x10) & 0xFFFFu, ho = mem_r32(hand + 0x14);
+    if (nv < 4 || nv >= hv || hv > 200 || vo >> 24 != 0x80 || ho >> 24 != 0x80) return 0;
+    for (uint32_t i = 0; i < nv; i++) {
+        uint32_t k = 0;
+        while (k < hv && (mem_r32(ho + 8u * k) != mem_r32(vo + 8u * i) || mem_r16(ho + 8u * k + 4u) != mem_r16(vo + 8u * i + 4u))) k++;
+        if (k == hv) return 0;
+    }
+    return m;
+}
+static void fp_hand_set(void) {   /* after fp_head_hide_set */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_FPPLAINHAND"); on = e ? atoi(e) != 0 : 1; }
+    fp_hand_at = 0; fp_hand_plain = 0;
+    if (!on || !fp_body || !opt.fp_limbs || !flash_held()) return;
+    const uint32_t skel = mem_r32(RCAM_PLAYER + 0x154);
+    if (skel >> 24 != 0x80) return;
+    const uint32_t at = skel + 0x34u + 5u * 40u + 0x24u, arm = mem_r32(at - 40u), hand = mem_r32(at);
+    if (arm >> 24 != 0x80 || hand >> 24 != 0x80) return;
+    const uint32_t m = fp_hand_find(arm, hand);
+    if (!m) return;
+    fp_hand_at = at; fp_hand_old = hand; fp_hand_plain = 1;
+    mem_w32(at, m);
+}
+static void fp_hand_restore(void) {
+    if (fp_hand_at) mem_w32(fp_hand_at, fp_hand_old);
+    fp_hand_at = 0;
+}
 static void fp_head_hide_set(void) {
     static int keep = -1, lg = -1;
     if (keep < 0) { const char *e = getenv("RUGRATS_FPHEAD"); keep = e ? atoi(e) != 0 : 0; lg = getenv("RUGRATS_FPHEADLOG") != NULL; }
@@ -2246,9 +2289,9 @@ static void fp_carry(void) {
      more by its own draw (obj+0x40: 80031b84 or 8003205c) with its position and rotation swapped for a pose fixed to
      the camera: centre at screen (VM_SX, VM_SY) of the 160 x 120 half view (GTE units; the 16:9 squeeze is divided out), depth z = H * radius / VM_PIX (model
      radius = model+8, so every toy shows about as big), turned VM_SPIN about the view's up axis and VM_TILT toward
-     the eye; then put back (gameplay keeps the hand position, fp_carry). Drawn like the lights-off panel: no
-     hi-res depth and SZ / 4 in the ordering table, so walls in front of the toy never cut it, and z >= H keeps it
-     out of the near cull. The game's own draws of the held toy are skipped while it is shown (fp_vm_hidden).
+     the eye; then put back (gameplay keeps the hand position, fp_carry). Drawn with no
+     hi-res depth and after everything else (vm_top_draw), so walls and Tommy's body never cut it, and z >= H keeps
+     it out of the near cull. The game's own draws of the held toy are skipped while it is shown (fp_vm_hidden).
    - Throw: Triangle while standing with a toy (walking, the game ignores it) turns the body to the view (player+0x24 / +0x2c) every frame until the toy
      leaves the hand, so the game's throw goes straight along the camera's heading; meanwhile the corner pose
      lifts toward the middle (wind-up, VM_WIND s).
@@ -2259,7 +2302,7 @@ static void fp_carry(void) {
      person): the game draws it as part of Tommy's hand (skeleton slot 5 mesh, hidden with the limbs); the held object
      player+0x1f0 has no draw routine (obj+0x40 = 0) but a flashlight model at +0x88, so the corner draws that
      model with 80031b84, lens forward. Triangle there turns the light on, so no throw window for it. With First
-     Person Limbs Shown the hand (and the flashlight in it) is drawn, so the corner one is left out. */
+     Person Limbs Shown the drawn hand is the plain one (fp_hand_set), so there is only this flashlight. */
 void f_80031b84(void);
 void f_8003205c(void);
 #define VM_SX    125.0
@@ -2414,8 +2457,8 @@ static int fp_vm_hidden(uint32_t o) {
    (the model's +z end: vertices within 24 of the largest z, averaged) in camera space (fp_beam_cam), slid along its
    line of sight to fp_beam_z() (300) in front of the eye, because the corner model is drawn big and far away; the
    hook rebuilds it in the world from this frame's eye and view, so the order of the two draws doesn't matter. Closer
-   than ~150 the cone is near-clipped. The far end stays where the game aims it. Third person, First Person Limbs
-   Shown (no corner flashlight) and other levels are untouched. RUGRATS_FPBEAM=0 = off, RUGRATS_FPBEAMZ=<z> (debug),
+   than ~150 the cone is near-clipped. The far end stays where the game aims it. Third person
+   and other levels are untouched. RUGRATS_FPBEAM=0 = off, RUGRATS_FPBEAMZ=<z> (debug),
    RUGRATS_FPHELDLOG=1 logs. */
 static double fp_beam_cam[3];
 static double fp_beam_far[3];   /* the beam's far end (world), from its last draw */
@@ -2511,7 +2554,7 @@ static void fp_vm_draw(uint32_t a1, uint32_t a2) {
     if (!o || !fp_run || mem_r32(RCAM_PLAYER + 0x1f0) != o || vm_draw) return;
     const uint32_t fn = mem_r32(o + 0x40), model = mem_r32(o + 0x88);
     if ((fn != 0x80031b84u && fn != 0x8003205cu && fn != 0) || !model) return;   /* 0 = the flashlight (below) */
-    if (fn == 0 && opt.fp_limbs) return;   /* Limbs Shown: the flashlight is in the drawn hand already (user 2026-12-13) */
+    if (fn == 0 && opt.fp_limbs && !fp_hand_plain) return;   /* it is in the drawn hand */
     double ox, oy, H, ww;
     gte_proj_params(&ox, &oy, &H, &ww);
     static double vsx = VM_SX, vsy = VM_SY, vpix = VM_PIX, vspin = VM_SPIN, vtilt = VM_TILT, vfront = VM_FRONT; static int vinit;
@@ -4099,7 +4142,10 @@ static int prop_still(uint32_t obj) {
 static int flash_sort(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_FLASHSORT"); on = e ? atoi(e) != 0 : 1; }
-    if (!on || mem_r32(0x800C5678u) != 12) return 0;
+    return on && flash_held();
+}
+static int flash_held(void) {
+    if (mem_r32(0x800C5678u) != 12) return 0;
     const uint32_t held = mem_r32(RCAM_PLAYER + 0x1f0);
     if (held >> 24 != 0x80 || mem_r32(held + 0x40) || !mem_r32(held + 0x88)) return 0;   /* no draw routine = the flashlight */
     return 1;
@@ -4389,6 +4435,34 @@ static int dark_panel(uint32_t obj) {
     return on && opt.widescreen && obj && cpu.r[31] == 0x80033a10u && mem_r32(0x800C5678u) == 1 &&
            mem_r32(obj + 0x38) == 0x03000202u;
 }
+/* First person: the corner item is drawn over the rest of the world (Tommy's shirt covered it). It is
+   drawn into an emptied ordering table (2048 buckets: first, last packet; index OTZ / 8, 0 drawn last; a bit per used
+   bucket), then its packets are chained after bucket 0's last. RUGRATS_FPTOP=0 = the old depth / 4. */
+#define OT_TAB  0x800CE238u
+#define OT_BITS 0x800CE138u
+#define OT_N    2048u
+static void vm_top_draw(void (*fn)(void)) {
+    static int on = -1;
+    static uint32_t tab[OT_N * 2], bits[OT_N / 32];
+    if (on < 0) { const char *e = getenv("RUGRATS_FPTOP"); on = e ? atoi(e) != 0 : 1; }
+    if (!on) { gte_near_sort = 1; fn(); gte_near_sort = 0; return; }
+    for (uint32_t i = 0; i < OT_N * 2; i++) { tab[i] = mem_r32(OT_TAB + 4u * i); mem_w32(OT_TAB + 4u * i, 0); }
+    for (uint32_t i = 0; i < OT_N / 32; i++) { bits[i] = mem_r32(OT_BITS + 4u * i); mem_w32(OT_BITS + 4u * i, 0); }
+    fn();
+    uint32_t first = 0, last = 0;
+    for (uint32_t i = OT_N; i-- > 0; ) {
+        const uint32_t h = mem_r32(OT_TAB + 8u * i), t = mem_r32(OT_TAB + 8u * i + 4u);
+        if (!h) continue;
+        if (last) mem_w32(last, (mem_r32(last) & 0xFF000000u) | (h & 0xFFFFFFu)); else first = h;
+        last = t;
+    }
+    for (uint32_t i = 0; i < OT_N * 2; i++) mem_w32(OT_TAB + 4u * i, tab[i]);
+    for (uint32_t i = 0; i < OT_N / 32; i++) mem_w32(OT_BITS + 4u * i, bits[i]);
+    if (!first) return;
+    if (tab[0]) mem_w32(tab[1], (mem_r32(tab[1]) & 0xFF000000u) | (first & 0xFFFFFFu));
+    else { mem_w32(OT_TAB, first); mem_w32(OT_BITS, bits[0] | 0x80000000u); }
+    mem_w32(OT_TAB + 4u, last);
+}
 int rt_hook_80031b84(void) {
     static int in;
     if (!in) { void hooks_night_obj(uint32_t obj); hooks_night_obj(cpu.r[4]); }   /* "Let There Be Light" Fixes */
@@ -4396,9 +4470,9 @@ int rt_hook_80031b84(void) {
     if (!in) { void hooks_banister_obj(uint32_t obj); hooks_banister_obj(cpu.r[4]); }   /* Minor Fixes: banister gap */
     if (!in && vm_draw == 1) {   /* first person: the held toy in the view's corner (fp_vm_draw), over everything */
         const int prev = gte_dcls;
-        gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
-        f_80031b84();
-        gte_dcls = prev; gte_near_sort = 0; in = 0;
+        gte_dcls = DCLS_NONE; in = 1;
+        vm_top_draw(f_80031b84);
+        gte_dcls = prev; in = 0;
         near_pass = 0; near_hide = 0; near_slot = -1;
         return 1;
     }
@@ -4812,9 +4886,9 @@ int rt_hook_8003205c(void) {
     if (in) return 0;
     if (vm_draw == 1) {   /* first person: the held toy in the view's corner (fp_vm_draw), over everything */
         const int prev = gte_dcls;
-        gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
-        f_8003205c();
-        gte_dcls = prev; gte_near_sort = 0; in = 0;
+        gte_dcls = DCLS_NONE; in = 1;
+        vm_top_draw(f_8003205c);
+        gte_dcls = prev; in = 0;
         return 1;
     }
     if (fp_vm_hidden(cpu.r[4])) return 1;
@@ -4828,8 +4902,10 @@ int rt_hook_8003205c(void) {
     const uint32_t o = cpu.r[4], a1 = cpu.r[5], a2 = cpu.r[6];
     hooks_stu_stretch(o, 1);                  /* Stu's longer shins: foot offsets only for this draw */
     if (o == RCAM_PLAYER) fp_head_hide_set();   /* first person: no head, the rest of the body drawn (rt_hook_80010000) */
+    if (o == RCAM_PLAYER) fp_hand_set();
     const int r = obj_draw(f_8003205c, &in, DCLS_OBJ);
     if (!r) { in = 1; f_8003205c(); in = 0; }
+    fp_hand_restore();
     fp_hide_mesh = fp_skip_mesh = 0; fp_body = 0;
     hooks_stu_stretch(o, 0);
     if (o == RCAM_PLAYER) fp_vm_draw(a1, a2);   /* first person: the held toy in the corner */
