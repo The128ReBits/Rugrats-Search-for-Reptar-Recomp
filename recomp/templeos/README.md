@@ -23,6 +23,12 @@ by `edition.txt` in this folder, which `recomp/tools/make_bundle.py --templeos` 
 Keys: arrows, Z = Cross, X = Circle, A = Square, S = Triangle, Enter = Start, Esc = quit to TempleOS. There, click the
 picture to play again. Ctrl+Alt gives the mouse back to Windows. To stop, shut the virtual machine down in VMware.
 
+The button uses the same virtual machine every time, so nothing is downloaded or built twice: TempleOS.ISO is kept, and
+the game is built again only when the parts it is made from (`runtime/`, the build tools, this folder) or the disc
+change, not for launcher updates. If you closed the VMware window with **Suspend**, the button says **Resume in
+TempleOS** and carries on where you left off (after a game update it starts fresh instead; saves are kept). If
+TempleOS is still running, it says **Show its window**.
+
 Saving works with the game's own Save Game menu; wait a second after "Game saved." before closing the window. The
 memory card is separate from the Windows version's. It is in `templeos/saves-flat.vmdk` in the game folder.
 

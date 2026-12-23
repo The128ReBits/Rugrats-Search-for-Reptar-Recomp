@@ -862,19 +862,72 @@ def installed_dir():
 
 
 # ---- the TempleOS version (recomp/templeos/README.md) ------------------------------------------------------------
-TOS_KEY = "built.txt"   # build_key() of the finished rugrats.iso
+TOS_KEY = "built.txt"   # tos_key() of the finished rugrats.iso
+TOS_NOT_BUILT_FROM = {"tos_play.py", "README.md", "edition.txt", "mkicon.py"}   # in templeos/, not read by tos_build.py
+# what tos_build.py runs from tools/ (extract.py, analyze.py, recomp.py) and what those import or read: keep it in step
+TOS_TOOLS = ("extract.py", "analyze.py", "recomp.py", "mips.py", "psxdisc.py", "regions.py", "regions.txt", "tagsites.txt")
+_tos_key = {}
+
+
+def tos_inputs():
+    """the files tos_build.py builds the image from (besides the disc), in a fixed order"""
+    out = [os.path.join(HERE, "tools", n) for n in TOS_TOOLS]
+    for top in ("runtime", "templeos"):
+        for d, dirs, names in os.walk(os.path.join(HERE, top)):
+            dirs[:] = sorted(x for x in dirs if x != "__pycache__")
+            out += [os.path.join(d, n) for n in sorted(names)
+                    if not (top == "templeos" and d == os.path.join(HERE, top) and n in TOS_NOT_BUILT_FROM)]
+    return out
 
 
 def tos_folder(d):
     return os.path.join(d, "templeos")
 
 
-def tos_built(d):
+def tos_key(disc):
+    """Changes only when something tos_build.py reads changes: runtime/, tools/, the C and HolyC parts of templeos/,
+    and the disc. Not the launcher or the other docs, so updating those never rebuilds the 600 MB image."""
     try:
-        with open(os.path.join(tos_folder(d), TOS_KEY), encoding="ascii") as f:
-            return f.read().strip() == build_key() and os.path.isfile(os.path.join(tos_folder(d), "rugrats.iso"))
+        st = os.stat(disc)
+        what = f"{os.path.normcase(os.path.abspath(disc))}\0{st.st_size}\0{int(st.st_mtime)}"
     except OSError:
-        return False
+        what = "no disc"
+    if what not in _tos_key:   # the files don't change while the launcher runs: hashed once
+        h = hashlib.sha256(what.encode() + b"\0")
+        for p in tos_inputs():
+            h.update(os.path.relpath(p, HERE).replace(os.sep, "/").encode() + b"\0")
+            with open(p, "rb") as f:
+                h.update(hashlib.sha256(f.read()).digest())
+        _tos_key[what] = "tos1-" + h.hexdigest()
+    return _tos_key[what]
+
+
+def tos_built(d):
+    disc = ini_str(os.path.join(d, "rugrats.ini"), "game", "disc")
+    key, iso = os.path.join(tos_folder(d), TOS_KEY), os.path.join(tos_folder(d), "rugrats.iso")
+    try:
+        with open(key, encoding="ascii") as f:
+            got = f.read().strip()
+        if not os.path.isfile(iso):
+            return False
+        if got == tos_key(disc):
+            return True
+        # built.txt from before tos_key (a hash of all of recomp/, launcher included): the image is kept when it is
+        # newer than everything it is built from and than the disc, and the key is brought up to date
+        if re.fullmatch(r"[0-9a-f]{64}", got) and os.path.isfile(disc) and \
+                os.path.getmtime(iso) > max([os.path.getmtime(x) for x in tos_inputs()] + [os.path.getmtime(disc)]):
+            with open(key, "w", encoding="ascii") as f:
+                f.write(tos_key(disc) + "\n")
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def tos_needs(d):
+    """what the next TempleOS start has to do first: build the image, download TempleOS.ISO (both skipped when done)"""
+    t = tos_folder(d)
+    return {"build": not tos_built(d), "download": not os.path.isfile(os.path.join(t, "TempleOS.ISO"))}
 
 
 def tos_running(d):
@@ -882,16 +935,33 @@ def tos_running(d):
     return bool(exe) and os.path.exists(vmx) and tos_play.running(exe, vmx)
 
 
+def tos_state(d):
+    """none (never set up), off, suspended, running; "novmware" when VMware is missing"""
+    exe = tos_play.find_vmrun()
+    if not exe:
+        return "novmware"
+    try:
+        return tos_play.state(tos_folder(d), exe)
+    except tos_play.TosError:
+        return "off"
+
+
 def tos_play_game(d, cc="", log=print, gui=True):
-    """Build the TempleOS version from the installed game's disc if it isn't there (or is out of date), then start it."""
+    """Build the TempleOS version from the installed game's disc if it isn't there (or is out of date), then start it.
+    The virtual machine set up the first time is used again (tos_play.start): saves stay, a paused one is resumed, a
+    running one gets its window shown. -> "shown" when it was already running, else "started"."""
     t = tos_folder(d)
     try:
         if not tos_play.find_vmrun():
             raise InstallError("VMware Workstation Pro is needed to run TempleOS, and it is not installed.\n\nIt is free; get it from\n"
                                + tos_play.VMWARE_URL)
         if tos_running(d):
-            raise InstallError("TempleOS is already running: use its VMware window, or shut it down there first.")
-        if not tos_built(d):
+            log("TempleOS is already running: showing its VMware window.")
+            tos_play.show(t)
+            return "shown"
+        if tos_built(d):
+            log("The TempleOS version is already built: using it.")
+        else:
             disc = ini_str(os.path.join(d, "rugrats.ini"), "game", "disc")
             if not os.path.isfile(disc):
                 raise InstallError("The disc image is missing (moved or deleted?). Press Play once to pick it again.")
@@ -916,8 +986,9 @@ def tos_play_game(d, cc="", log=print, gui=True):
             if p.wait():
                 raise InstallError("Building the TempleOS version failed. See the log above.")
             with open(key, "w", encoding="ascii") as f:
-                f.write(build_key() + "\n")
+                f.write(tos_key(disc) + "\n")
         tos_play.start(t, log, gui)
+        return "started"
     except tos_play.TosError as e:
         raise InstallError(str(e))
 
@@ -932,7 +1003,7 @@ def tos_uninstall(d, purge, log):
         return
     if tos_running(d):
         raise InstallError("TempleOS is still running: shut its virtual machine down first.")
-    ours = re.compile(r"rugrats\.iso(\.part)?|TempleOS(-\d+)?\.(ISO|ISO\.part|vmx|vmx\.part|vmxf|vmsd|nvram|scoreboard)|nvram|built\.txt|vmware(-\d+)?\.log"
+    ours = re.compile(r"rugrats\.iso(\.part)?|TempleOS(-[0-9a-f\-]+)?\.(ISO|ISO\.part|vmx|vmx\.part|vmxf|vmsd|vmss|vmem|nvram|scoreboard)|nvram|built\.txt|vmware(-\d+)?\.log"
                       r"|[0-9a-f\-]{36}\.vmem" + (r"|saves(-flat)?\.vmdk" if purge else ""), re.I)
     for n in os.listdir(t):
         p = os.path.join(t, n)
@@ -2242,11 +2313,24 @@ def reptar_page(ui, parent, hooks):
     unin_btn = ttk.Button(acts, text="Uninstall...", style="Quiet.TButton")
     unin_btn.pack(side="right")
     tos_btns = []
-    tos_row = ttk.Frame(play_tab)
+    tos_row = ttk.Frame(play_tab)   # TempleOS Edition: a section of its own, below the game's buttons
     if TOS_EDITION:
-        tos_btns.append(ttk.Button(tos_row, text="Play in TempleOS"))
-        tos_btns[0].pack(side="left")
-        ui.label(tos_row, "Experimental, needs VMware Workstation", "Muted.TLabel").pack(side="left", padx=px(12))
+        ui.line(tos_row).pack(fill="x", pady=(0, px(20)))
+        tos_head = ttk.Frame(tos_row)
+        tos_head.pack(fill="x")
+        ui.label(tos_head, "TempleOS", "Head.TLabel").pack(side="left")
+        ui.label(tos_head, "Experimental", "Ok.TLabel").pack(side="left", padx=(px(10), 0), pady=(px(2), 0))
+        ui.label(tos_head, "Needs VMware Workstation Pro (free)", "Muted.TLabel").pack(side="right", pady=(px(2), 0))
+        tos_body = ttk.Frame(tos_row)
+        tos_body.pack(fill="x", pady=(px(12), 0))
+        tos_btns.append(ttk.Button(tos_body, text="Play in TempleOS"))
+        tos_btns[0].pack(side="left", anchor="n")
+        tos_said = ttk.Frame(tos_body)
+        tos_said.pack(side="left", fill="x", expand=True, padx=(px(16), 0))
+        tos_status = ui.label(tos_said)
+        tos_status.pack(anchor="w")
+        tos_status2 = ui.label(tos_said, style="Muted.TLabel", wrap=True)
+        tos_status2.pack(fill="x")
 
     # -- install options (on the Play page; folded away once the game is installed)
     fold = {"open": False, "was": False}
@@ -3117,7 +3201,7 @@ def reptar_page(ui, parent, hooks):
         for w in (facts, acts, tos_row, inst_head, inst_title, fold_btn, bar):
             w.pack_forget()
         prev = top   # what the page shows, in order
-        for w, gap, show in ((facts, 22, ok), (acts, 18, ok), (tos_row, 10, ok and tos_btns), (inst_head, 26, True)):
+        for w, gap, show in ((facts, 22, ok), (acts, 18, ok), (tos_row, 28, ok and tos_btns), (inst_head, 26, True)):
             if show:
                 w.pack(fill="x", pady=(px(gap), 0), after=prev)
                 prev = w
@@ -3127,6 +3211,8 @@ def reptar_page(ui, parent, hooks):
         play_btn.config(text="Play" if ok else "Install", state="normal")
         for b in [folder_btn, lnk_btn, steam_btn, unin_btn] + tos_btns:
             b.config(state="normal" if ok else "disabled")
+        if tos_btns and ok:
+            tos_refresh(d)
         inst_btn.config(state="normal")
         (inst_btn.grid if ok else inst_btn.grid_remove)()   # not installed: the big button is Install
         settings_load()
@@ -3285,6 +3371,38 @@ def reptar_page(ui, parent, hooks):
 
     play_btn.config(command=play)
 
+    TOS_SAY = {   # state -> button, status, what it means
+        "novmware": ("Get VMware...", "Needs VMware Workstation Pro",
+                     "TempleOS runs in a VMware virtual machine. VMware Workstation Pro is free; the button opens its page."),
+        "none": ("Set up and play", "Not set up yet", ""),   # the text says what setting up still needs (tos_needs)
+        "off": ("Play in TempleOS", "Ready",
+                "Starts the same virtual machine as last time, with your saves."),
+        "suspended": ("Resume in TempleOS", "Paused",
+                      "VMware kept TempleOS as you left it: it carries on from there."),
+        "running": ("Show its window", "Running",
+                    "TempleOS is on in VMware. Shut it down there before uninstalling."),
+        "rebuild": ("Update and play", "The game was updated",
+                    "The TempleOS version is built again from your disc first. Your saves are kept."),
+    }
+
+    def tos_first(need):
+        """what the first start still has to do, or "" when it is all there already"""
+        parts = (["builds the game for TempleOS from your disc (about 2 GB)"] if need["build"] else []) + \
+                (["downloads TempleOS (17 MB) from templeos.org"] if need["download"] else [])
+        return "The first start " + " and ".join(parts) + "." if parts else ""
+
+    def tos_refresh(d):
+        st = tos_state(d)
+        need = tos_needs(d) if st != "novmware" else {}
+        if st in ("off", "suspended") and need["build"]:
+            st = "rebuild"
+        btn, head, text = TOS_SAY[st]
+        if st == "none":
+            text = tos_first(need) or "Everything is there already: the first start only makes the virtual machine."
+        tos_btns[0].config(text=btn)
+        tos_status.config(text=head)
+        tos_status2.config(text=text)
+
     def play_templeos():
         d = installed_dir()
         if busy["on"] or not d:
@@ -3295,19 +3413,19 @@ def reptar_page(ui, parent, hooks):
                 import webbrowser
                 webbrowser.open(tos_play.VMWARE_URL)
             return
-        if not tos_built(d) and not messagebox.askokcancel(
-                APP, "This builds the game for TempleOS, a small 16-colour operating system, and starts it in a VMware window. "
-                     "It is an experiment: expect rough edges.\n\nIt needs about 2 GB of disk space and downloads TempleOS (17 MB) "
-                     "from templeos.org.\n\nThe commands are typed for you: leave the keyboard and mouse alone until the game shows up."):
+        first = tos_state(d) == "none"   # no virtual machine yet: say once what happens
+        if first and not messagebox.askokcancel(
+                APP, "This starts the game in TempleOS, a small 16-colour operating system, in a VMware window. "
+                     "It is an experiment: expect rough edges.\n\n" + (tos_first(tos_needs(d)) + "\n\n" if tos_first(tos_needs(d)) else "")
+                     + "The commands are typed for you: leave the keyboard and mouse alone until the game shows up."):
             return
         busy["on"] = True
-        working("Starting the TempleOS version", "The first time it is built from your disc. The steps show below.")
+        working("Starting the TempleOS version", "The steps show below.")
         cc = cc_var.get().strip()
 
         def work():
             try:
-                tos_play_game(d, cc, log=lambda s: q.put(("log", s)))
-                q.put(("tos_on", None))
+                q.put(("tos_on", tos_play_game(d, cc, log=lambda s: q.put(("log", s)))))
             except InstallError as e:
                 q.put(("fail", str(e)))
             except Exception as e:

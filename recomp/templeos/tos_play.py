@@ -70,6 +70,59 @@ def running(exe, vmx):
     return any(os.path.normcase(os.path.realpath(x.strip())) == want for x in vmrun(exe, "list")[1].splitlines()[1:] if x.strip())
 
 
+def vmx_get(vmx, key):
+    try:
+        for line in open(vmx, encoding="utf-8", errors="replace"):
+            k, _, v = line.partition("=")
+            if k.strip().lower() == key.lower():
+                return v.strip().strip('"')
+    except OSError:
+        pass
+    return ""
+
+
+def suspended(folder):
+    """-> the suspend file when VMware suspended the virtual machine (what closing its window usually does), else """""
+    vmx = os.path.join(folder, "TempleOS.vmx")
+    n = vmx_get(vmx, "checkpoint.vmState")
+    p = os.path.join(folder, n) if n else ""
+    return p if p and os.path.isfile(p) else ""
+
+
+def state(folder, exe=None):
+    """none (never set up), off, suspended or running"""
+    vmx = os.path.join(folder, "TempleOS.vmx")
+    if not os.path.isfile(vmx):
+        return "none"
+    exe = find_vmrun() if exe is None else exe
+    if exe and running(exe, vmx):
+        return "running"
+    return "suspended" if suspended(folder) else "off"
+
+
+def discard_suspend(folder):
+    """forgets the suspended state (the game was rebuilt: the old one in its memory no longer matches the CD). The save
+    disk is independent-persistent, so what the game saved stays."""
+    vmx, vmss = os.path.join(folder, "TempleOS.vmx"), suspended(folder)
+    for p in [vmss] + [os.path.join(folder, n) for n in os.listdir(folder) if n.lower().endswith(".vmem")]:
+        if p and os.path.isfile(p):
+            os.remove(p)
+    lines = [x for x in open(vmx, encoding="utf-8", errors="replace") if x.split("=")[0].strip().lower() != "checkpoint.vmstate"]
+    with open(vmx + ".part", "w", encoding="utf-8", newline="\n") as f:
+        f.write("".join(lines))
+    os.replace(vmx + ".part", vmx)
+
+
+def show(folder):
+    """brings the running virtual machine's window up (opens it in VMware Workstation)"""
+    exe = find_vmrun()
+    ws = os.path.join(os.path.dirname(exe), "vmware.exe") if exe else ""
+    if not os.path.isfile(ws):
+        raise TosError("TempleOS is already running: use its VMware window.")
+    subprocess.Popen([ws, os.path.join(folder, "TempleOS.vmx")], creationflags=0x00000008 if os.name == "nt" else 0,   # DETACHED_PROCESS
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -360,20 +413,35 @@ def command(v, line, seconds=30, done=None):
 
 
 def start(folder, say=print, gui=True, run="Rugrats;", shot=""):
+    """Starts the virtual machine of this folder: the same one every time (TempleOS.vmx keeps what VMware added to it,
+    the save disk is made once). Suspended = resumed where the player left it; off = TempleOS boots and the game is
+    loaded; running = an error (the launcher shows its window instead)."""
     folder = os.path.abspath(folder)
     exe = find_vmrun()
     if not exe:
         raise TosError("VMware Workstation Pro is needed to run TempleOS, and it is not installed.\n\nIt is free; get it from\n" + VMWARE_URL)
-    if not os.path.isfile(os.path.join(folder, "rugrats.iso")):
+    iso = os.path.join(folder, "rugrats.iso")
+    if not os.path.isfile(iso):
         raise TosError("The TempleOS version has not been built yet.")
     vmx = os.path.join(folder, "TempleOS.vmx")
-    if os.path.exists(vmx) and running(exe, vmx):
+    now = state(folder, exe)
+    if now == "running":
         raise TosError("TempleOS is already running: use its VMware window, or shut it down there first.")
+    if now == "suspended" and os.path.getmtime(iso) > os.path.getmtime(suspended(folder)):
+        say("The game was rebuilt since TempleOS was paused: starting it fresh (your saves are kept).")
+        discard_suspend(folder)
+        now = "off"
     get_iso(folder, say)
     make_disk(folder)
-    port = free_port()
-    write_vmx(vmx, port)
-    say("Starting the virtual machine...")
+    if now == "suspended":   # a suspended machine is resumed as it was: its settings (and VNC port) stay as they are
+        port = int(vmx_get(vmx, "RemoteDisplay.vnc.port") or 0)
+        if not port:
+            raise TosError(f"Can't read the screen port from {vmx}.")
+        say("Resuming TempleOS where you left it...")
+    else:
+        port = free_port()
+        write_vmx(vmx, port)
+        say("Starting the virtual machine...")
     rc, msg = vmrun(exe, "start", vmx, "gui" if gui else "nogui")
     if rc:
         raise TosError("VMware could not start the virtual machine:\n" + msg)
@@ -387,21 +455,10 @@ def start(folder, say=print, gui=True, run="Rugrats;", shot=""):
                 raise TosError(f"Can't see the virtual machine's screen: {e}")
             time.sleep(0.5)
     try:
-        say("TempleOS is starting. Please don't type or click in its window yet.")
-        ends = lambda s: lambda t: "".join(left(t)).replace(" ", "").endswith(s.replace(" ", ""))
-        wait_for(v, "the install question", ends("Install onto hard drive (y or n)?"), 180)
-        v.type("n")
-        wait_for(v, "the tour question", ends("Take Tour(y or n)?"), 60)
-        v.type("n")
-        wait_for(v, "the first prompt", at_prompt, 60)
-        say("Loading the game...")
-        for line in ("AutoComplete(OFF);",
-                     "CBlkDev *bd=BlkDevNextFreeSlot('U',BDT_ATAPI);",
-                     "bd->unit=0;bd->base0=0x170;bd->base1=0x376;BlkDevAdd(bd,,FALSE,FALSE);"):
-            command(v, line)
-        command(v, "U8 *b=MAlloc(65536);BlkRead(Let2Drv('U'),b,0,64);ExePutS(b);", 60, "(click to play)")
-        v.type(run + "\n")
-        wait_for(v, "the game's picture", lambda t: bool(t) and PROMPT not in "\n".join(t), 60)
+        if now == "suspended":
+            resume(v, say, run)
+        else:
+            boot(v, say, run)
         say("The game is running. Click inside the VMware window to play; Ctrl+Alt gives the mouse back.")
         if shot:
             time.sleep(float(os.environ.get("TOS_SHOT_WAIT", "5")))
@@ -413,6 +470,63 @@ def start(folder, say=print, gui=True, run="Rugrats;", shot=""):
         raise TosError(f"Lost the connection to the virtual machine: {e}")
     finally:
         v.close()
+
+
+INSTALL_Q, TOUR_Q = "Install onto hard drive (y or n)?", "Take Tour(y or n)?"
+LOADED = ("(click to play)", "Loader ready")   # loader.HC prints these: the game can be started with Rugrats;
+
+
+def ends(s):
+    return lambda t: "".join(left(t)).replace(" ", "").endswith(s.replace(" ", ""))
+
+
+def load(v, say, run):
+    """at TempleOS's prompt: the game's CD as drive U, loader.HC from it, then the game"""
+    say("Loading the game...")
+    for line in ("AutoComplete(OFF);",
+                 "CBlkDev *bd=BlkDevNextFreeSlot('U',BDT_ATAPI);",
+                 "bd->unit=0;bd->base0=0x170;bd->base1=0x376;BlkDevAdd(bd,,FALSE,FALSE);"):
+        command(v, line)
+    command(v, "U8 *b=MAlloc(65536);BlkRead(Let2Drv('U'),b,0,64);ExePutS(b);", 60, "(click to play)")
+    play(v, run)
+
+
+def play(v, run):
+    v.type(run + "\n")
+    wait_for(v, "the game's picture", lambda t: bool(t) and PROMPT not in "\n".join(t), 60)
+
+
+def boot(v, say, run):
+    say("TempleOS is starting. Please don't type or click in its window yet.")
+    wait_for(v, "the install question", ends(INSTALL_Q), 180)
+    v.type("n")
+    wait_for(v, "the tour question", ends(TOUR_Q), 60)
+    v.type("n")
+    wait_for(v, "the first prompt", at_prompt, 60)
+    load(v, say, run)
+
+
+def resume(v, say, run):
+    """carries on from wherever it was paused: in the game, at the prompt, or still starting up"""
+    time.sleep(1.5)   # the screen as it was paused, then as it is
+    t = wait_for(v, "the screen after resuming", lambda t: bool(t), 30)
+    s = "\n".join(left(t))
+    if ends(INSTALL_Q)(t):
+        v.type("n")
+        wait_for(v, "the tour question", ends(TOUR_Q), 60)
+    if ends(INSTALL_Q)(t) or ends(TOUR_Q)(t):
+        v.type("n")
+        wait_for(v, "the first prompt", at_prompt, 60)
+        load(v, say, run)
+    elif at_prompt(t):
+        if any(x in s for x in LOADED):
+            say("Starting the game again...")
+            play(v, run)
+        else:
+            load(v, say, run)
+    elif PROMPT in "\n".join(t):   # TempleOS busy with something else at its prompt: leave it to the player
+        say("TempleOS is back as you left it.")
+    # else: the game's picture, it carries on by itself
 
 
 def main():
