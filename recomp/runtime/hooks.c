@@ -4644,13 +4644,14 @@ static void near_room(void (*fn)(void), int *in, int nv) {
        not a flat function of their 3D corners (trapezoid stretch, up to ~30 texels off), so with perspective-correct
        pieces the bricks bend along whatever cut the pieces have, and the cut changes when the camera crosses the
        split distance: the texture jumps there. With perspective textures on, a face that is not at the lens (every
-       corner SZ >= RUGRATS_NOSPLITZ, default 1000) and within the PS1's polygon size limit (< 1024 x 512) is drawn
+       corner SZ >= RUGRATS_NOSPLITZ, default 160: below ~158 = H / 2 the GTE divide overflows; 1000 until 2026-12-22,
+       the Pig Cop's LAPD text jumped there) and within the PS1's polygon size limit (< 1024 x 512) is drawn
        whole (first try capped it at 512 x 256: tall hedge faces beside the wall kept their splits and still bent).
        RUGRATS_NOSPLIT=0 = the game's splits (old). */
     if ((int32_t)cpu.r[25] > 0 && (cpu.r[23] & (3u << 21)) && opt.perspective && gte_dcls == DCLS_ROOM) {
         static int ns = -1, zmin = -1;
         if (ns < 0) { const char *e = getenv("RUGRATS_NOSPLIT"); ns = e ? atoi(e) != 0 : 1; }
-        if (zmin < 0) { const char *e = getenv("RUGRATS_NOSPLITZ"); zmin = e ? atoi(e) : 1000; }
+        if (zmin < 0) { const char *e = getenv("RUGRATS_NOSPLITZ"); zmin = e ? atoi(e) : 160; }
         if (ns) {
             int x0 = 1 << 20, x1 = -(1 << 20), y0 = 1 << 20, y1 = -(1 << 20), ok = 1;
             for (int k = 0; k < nv && ok; k++) {
