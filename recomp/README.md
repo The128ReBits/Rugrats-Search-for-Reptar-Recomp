@@ -1276,10 +1276,13 @@ itself is CLUT 6d1d), the small green lamp on the dresser (model 388) and the un
 in the laundry the washer and dryer (models 958 / 959), the sink (963) and the bench (960), the kitchen hood (239), the
 living room floor lamp stand (138), the inside of the fireplace (953), the ball (954) and the frame of a side table
 (134; its drawer fronts are a dark texture already), and the upstairs bathroom's shower curtain rod and rings
-(model 61; the curtain itself is textured), and the inside of the fridge (2026-12-03: door inner panels and shelves
+(model 61: colour table, and since 2026-12-22 the rings' flat sides as a row of their own; the curtain itself is
+textured), and the inside of the fridge (2026-12-03: door inner panels and shelves
 5cdd / 521d / 515d / 511d / 719c, bottles 54dd, milk 71dc, scaled; from outside it showed as a white strip at the
 left door's edge), and the inside of the kitchen cabinet doors (models 213 / 214, flat faces: orange inside, brown
-edges; the fronts are the 575c texture above). A model with more than
+edges; the fronts are the 575c texture above), and in the bathroom the underside of the toilet's tank (model 65) and the
+bottom edge of the mirror (model 1081), flat faces the level left in their daytime greys: these two get the tone of the
+mirror's own night frame (red and green x 0.18, blue x 0.46). A model with more than
 128 colour words takes several rows (the golf clubs: two). Original puts
 the saved colours back. Save states keep the model rows by model id (`hooks.nm3_*` = rows 0..31 and, since the cabinet
 doors, `hooks.nm4_*` = rows 32..63; fixed 32 x 128 layout each, older states load with rows past 31 collected afresh); states

@@ -7129,8 +7129,10 @@ void night_upload(int x, int y, int w, int h) {
    -> saved and darkened again; Original writes the saved colours back if the words still hold ours. */
 #define NMF_TABLE 1
 #define NMF_FLAT  2
+#define NMF_FRAME 4   /* tone of db 12's own mirror frame (house 5e5e5e -> R 11 G 11 B 2b) instead of night_px's */
 /* part: a model with more than NM_COLS colour words takes several rows; row part p covers words p*NM_COLS.. */
-static const struct { uint16_t id; uint8_t flags, part; } night_model_tab[] = {
+/* sub: only tells two rows of one model apart in save states (a row added later for more of the model's words) */
+static const struct { uint16_t id; uint8_t flags, part, sub; } night_model_tab[] = {
     { 81, NMF_TABLE },              /* bathroom trash can (teal, 2 table colours) */
     { 950, NMF_FLAT },              /* potted plant: pot + soil (flat faces; leaves textured, stem greens left) */
     { 951, NMF_FLAT },              /* potted plant, blue-grey pot + soil */
@@ -7164,6 +7166,9 @@ static const struct { uint16_t id; uint8_t flags, part; } night_model_tab[] = {
     { 865, NMF_FLAT },
     { 213, NMF_FLAT },              /* kitchen cabinet doors: inside faces orange, edges brown (the fronts are CLUT 575c) */
     { 214, NMF_FLAT },
+    { 65, NMF_FLAT | NMF_FRAME },   /* toilet: underside of the tank (2 grey faces; the rest is textured) */
+    { 1081, NMF_FLAT | NMF_FRAME }, /* bathroom mirror: bottom edge (3 faces still the house's c8c8c8) */
+    { 61, NMF_FLAT, 0, 1 },         /* shower curtain rings: one flat side each (own row: older states keep the table's) */
 };
 #define NM_N (sizeof night_model_tab / sizeof night_model_tab[0])
 /* NM_ST / NM_COLS are part of the save-state layout ("hooks.nm3_*" = rows 0..31, "hooks.nm4_*" = rows 32..63 since
@@ -7173,13 +7178,15 @@ static const struct { uint16_t id; uint8_t flags, part; } night_model_tab[] = {
 #define NM_COLS 128
 static uint32_t nm_ptr[NM_MAX], nm_addr[NM_MAX][NM_COLS], nm_orig[NM_MAX][NM_COLS], nm_wrote[NM_MAX][NM_COLS];
 static uint8_t nm_n[NM_MAX], nm_dark[NM_MAX];
-static uint32_t night_col(uint32_t c) {                /* bytes R, G, B, code: same tone as night_px */
+static uint32_t night_col(uint32_t c, unsigned flags) {   /* bytes R, G, B, code: same tone as night_px (or NMF_FRAME) */
     const uint32_t r = c & 0xff, g = (c >> 8) & 0xff, b = (c >> 16) & 0xff;
+    if (flags & NMF_FRAME)
+        return (c & 0xff000000u) | ((r * 18 + 50) / 100) | ((g * 18 + 50) / 100) << 8 | ((b * 46 + 50) / 100) << 16;
     return (c & 0xff000000u) | ((r * 30 + 50) / 100) | ((g * 30 + 50) / 100) << 8 | ((b * 45 + 50) / 100) << 16;
 }
 #define NM_ALL (NM_COLS * 4)   /* colour words collected per model, all parts */
 _Static_assert(NM_N <= NM_MAX, "night_model_tab has more rows than the save-state layout (NM_MAX)");
-#define NM_KEY(k) ((uint16_t)(night_model_tab[k].id | night_model_tab[k].part << 12))   /* state row key */
+#define NM_KEY(k) ((uint16_t)(night_model_tab[k].id | (night_model_tab[k].part | night_model_tab[k].sub) << 12))   /* state row key */
 static unsigned night_collect_all(uint32_t m, unsigned flags, uint32_t *addr);
 static unsigned night_collect(uint32_t m, unsigned flags, unsigned part, uint32_t *addr) {   /* this row's words */
     static uint32_t all[NM_ALL];
@@ -7272,7 +7279,7 @@ static void night_model(unsigned k) {
     if (want && (!ours || !nm_dark[k])) {
         for (unsigned i = 0; i < nm_n[k]; i++) {
             if (!ours) nm_orig[k][i] = mem_r32(nm_addr[k][i]);
-            nm_wrote[k][i] = night_dbg ? (nm_orig[k][i] & 0xff000000u) | 0xffu : night_col(nm_orig[k][i]);
+            nm_wrote[k][i] = night_dbg ? (nm_orig[k][i] & 0xff000000u) | 0xffu : night_col(nm_orig[k][i], night_model_tab[k].flags);
             mem_w32(nm_addr[k][i], nm_wrote[k][i]);
         }
         nm_dark[k] = 1;
@@ -7848,7 +7855,7 @@ int rt_hook_80044b74(void) {
     for (unsigned k = 0; k < cnt; k++) {
         uint8_t *f = m + fo + k * 0x18u;
         f[0xe] = (uint8_t)leaf_clut; f[0xf] = (uint8_t)(leaf_clut >> 8);
-        uint32_t c; memcpy(&c, f + 8, 4); c = night_col(c); memcpy(f + 8, &c, 4);
+        uint32_t c; memcpy(&c, f + 8, 4); c = night_col(c, 0); memcpy(f + 8, &c, 4);
     }
     for (uint32_t i = 0; i < leaf_len; i++) mem_w8(LEAF_ADDR + i, m[i]);
     if (lg) rt_logf("leaf: db 12 lookup -> copy at %08x (clut %04x)\n", LEAF_ADDR, leaf_clut);
