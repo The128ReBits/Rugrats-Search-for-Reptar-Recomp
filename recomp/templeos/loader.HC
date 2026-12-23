@@ -82,22 +82,39 @@ I64 CbUSec(I64 a,I64 b,I64 c)
   return ToI64(tS*1000000.0);
 }
 
+#define NKEYS 15
+I64 g_ksc[NKEYS],g_kbit[NKEYS],g_nk=0; //scan code -> bit (tos.h, keys)
+
+U0 KeyAdd(I64 sc,I64 bit)
+{
+  g_ksc[g_nk]=sc;
+  g_kbit[g_nk++]=bit;
+}
+KeyAdd(SC_CURSOR_UP,0x10);
+KeyAdd(SC_CURSOR_RIGHT,0x20);
+KeyAdd(SC_CURSOR_DOWN,0x40);
+KeyAdd(SC_CURSOR_LEFT,0x80);
+KeyAdd(SC_ENTER,0x08);
+KeyAdd(Char2ScanCode('z'),0x4000);
+KeyAdd(Char2ScanCode('x'),0x2000);
+KeyAdd(Char2ScanCode('a'),0x8000);
+KeyAdd(Char2ScanCode('s'),0x1000);
+KeyAdd(SC_ESC,0x10000);
+KeyAdd(SC_F1,0x20000);
+KeyAdd(Char2ScanCode('j'),0x40000);
+KeyAdd(Char2ScanCode('l'),0x80000);
+KeyAdd(Char2ScanCode('i'),0x100000);
+KeyAdd(Char2ScanCode('k'),0x200000);
+
 I64 CbKeys(I64 a,I64 b,I64 c)
 {
-  I64 k=0,ch,sc;
-  while (ScanKey(&ch,&sc)) //also catches an Esc tap shorter than a frame
-    if (sc.u8[0]==SC_ESC) k|=0x10000;
-  if (Bt(kbd.down_bitmap,SC_CURSOR_UP)) k|=0x10;
-  if (Bt(kbd.down_bitmap,SC_CURSOR_RIGHT)) k|=0x20;
-  if (Bt(kbd.down_bitmap,SC_CURSOR_DOWN)) k|=0x40;
-  if (Bt(kbd.down_bitmap,SC_CURSOR_LEFT)) k|=0x80;
-  if (Bt(kbd.down_bitmap,SC_ENTER)) k|=0x08;
-  if (Bt(kbd.down_bitmap,Char2ScanCode('z'))) k|=0x4000;
-  if (Bt(kbd.down_bitmap,Char2ScanCode('x'))) k|=0x2000;
-  if (Bt(kbd.down_bitmap,Char2ScanCode('a'))) k|=0x8000;
-  if (Bt(kbd.down_bitmap,Char2ScanCode('s'))) k|=0x1000;
-  if (Bt(kbd.down_bitmap,SC_ESC)) k|=0x10000;
-  return k;
+  I64 k=0,ev=0,i,ch,sc;
+  while (ScanKey(&ch,&sc)) //also catches a tap shorter than a frame
+    for (i=0;i<g_nk;i++)
+      if ((sc.u8[0]&0x7F)==(g_ksc[i]&0x7F)) ev|=g_kbit[i];
+  for (i=0;i<g_nk;i++)
+    if (Bt(kbd.down_bitmap,g_ksc[i])) k|=g_kbit[i];
+  return k|ev<<32;
 }
 
 U0 RunC(I64 *tab)
@@ -138,7 +155,7 @@ U0 Icon()
 
 U0 Rugrats(I64 frames=0,Bool save=FALSE)
 {
-  I64 tab[11],i,n;
+  I64 tab[12],i,n;
   "Drive: offset %d, size %d blocks\n",g_dv->drv_offset,g_dv->size;
   g_dv->drv_offset=0;
   g_dv->size=@NBLKS@;
@@ -169,6 +186,7 @@ U0 Rugrats(I64 frames=0,Bool save=FALSE)
     tab[9]=&SvWrite;
   }
   tab[10]=img;
+  tab[11]=text.font;
   F64 t0=tS;
   CallStkGrow(0x800000,0x1000000,&RunC,tab);
   SettingsPop;

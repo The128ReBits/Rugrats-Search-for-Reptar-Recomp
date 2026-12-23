@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RECOMP = os.path.dirname(HERE)
 RT, TOOLS = os.path.join(RECOMP, "runtime"), os.path.join(RECOMP, "tools")
 RUNTIME = ("core bios gte gpu gpu_none spu cdrom hw mdec misc hooks savestate host_common mods rla icecream hubrooms crbath "
-           "ltbl_oven eggrival garage seasonal posefile ra").split()
+           "ltbl_oven eggrival garage seasonal posefile ra region").split()
 INI = b"[game]\nwall_bonk=1\n[video]\nwidescreen=0\ninternal=1\nrenderer=0\nfps=30\noverclock=1\n[discord]\nenabled=0\n"
 IMGBLK, DIRBLK, ICONBLK = 264, 256, 72
 R_RELATIVE = 8
@@ -121,7 +121,7 @@ def main():
              "-fno-asynchronous-unwind-tables", "-ffunction-sections", "-w", "-fwrapv", "-fno-strict-aliasing"]
     jobs = [(os.path.join(gen, f), "-O1") for f in sorted(os.listdir(gen)) if f.endswith(".c")]
     jobs += [(os.path.join(RT, f + ".c"), "-O2") for f in RUNTIME]
-    jobs += [(os.path.join(HERE, f), "-O2 -fno-builtin") for f in ("host_tos.c", "libc_tos.c", "math_tos.c", "sound_tos.c", "start.S")]
+    jobs += [(os.path.join(HERE, f), "-O2 -fno-builtin") for f in ("host_tos.c", "menu_tos.c", "libc_tos.c", "math_tos.c", "sound_tos.c", "start.S")]
 
     def one(j):
         o = os.path.join(obj, os.path.basename(j[0]) + ".o")

@@ -157,7 +157,8 @@ def write_vmx(path, port):
 # ---- the save disk: 16 MB, raw 512-byte sectors ------------------------------------------------------------------
 # 0 a partition table (one partition of type 52h at 64: TempleOS mounts it as an unknown file system and leaves it
 # alone), 64 the marker loader.HC looks for, 72 and 336 two copies of the memory card (libc_tos.c writes them in turn):
-# one header sector (magic, generation, size, sum) + 256 sectors.
+# one header sector (magic, generation, size, sum) + 256 sectors. 600 and 608: two copies of the F1 menu's settings
+# (menu_tos.c, 8 sectors each).
 SECTORS, MARK, SLOT, CARD = 32 * 16 * 63, b"RUGRATS TEMPLEOS SAVE DISK 1\0", (72, 336), 0x20000
 
 

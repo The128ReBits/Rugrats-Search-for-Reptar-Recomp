@@ -20,8 +20,8 @@ by `edition.txt` in this folder, which `recomp/tools/make_bundle.py --templeos` 
 3. A VMware window opens and everything is typed for you. Leave keyboard and mouse alone until the game shows up
    (under a minute), then click inside the window.
 
-Keys: arrows, Z = Cross, X = Circle, A = Square, S = Triangle, Enter = Start, Esc = quit to TempleOS. There, click the
-picture to play again. Ctrl+Alt gives the mouse back to Windows. To stop, shut the virtual machine down in VMware.
+Keys: arrows, Z = Cross, X = Circle, A = Square, S = Triangle, Enter = Start, J L I K = camera (right stick), F1 = options
+menu, Esc = quit to TempleOS. There, click the picture to play again. Ctrl+Alt gives the mouse back to Windows. To stop, shut the virtual machine down in VMware.
 
 The button uses the same virtual machine every time, so nothing is downloaded or built twice: TempleOS.ISO is kept, and
 the game is built again only when the parts it is made from (`runtime/`, the build tools, this folder) or the disc
@@ -31,6 +31,11 @@ TempleOS is still running, it says **Show its window**.
 
 Saving works with the game's own Save Game menu; wait a second after "Game saved." before closing the window. The
 memory card is separate from the Windows version's. It is in `templeos/saves-flat.vmdk` in the game folder.
+
+The **F1 menu** pauses the game. It has the settings that do something in this version: volumes and other audio options,
+dithering, golf aim speed, skipping the intro and scenes, camera, all enhancements and fixes, puzzle pieces, Reptar bars
+and Level Select. Changes apply at once and are kept on the save disk (separate from the Windows version's `rugrats.ini`)
+when the menu closes. Seasonal Decorations are always on here: in TempleOS it is always Christmas.
 
 ## If the automatic start fails
 
@@ -54,7 +59,7 @@ Rugrats;
 `tos_build.py` translates and compiles the game like the normal build, but to one flat program with the small C library
 in this folder (`libc_tos.c`, `math_tos.c`, `include/`), and puts it on a raw CD image with your disc. `loader.HC` is
 the HolyC side: it loads the program, draws the frames and passes keys, clock and disk blocks. `host_tos.c` reduces the
-picture to 16 colours, `sound_tos.c` drives the sound card, `start.S` is the entry point. `tos_play.py` makes the
+picture to 16 colours, `menu_tos.c` is the F1 menu (rows from `runtime/menu_items.h`), `sound_tos.c` drives the sound card, `start.S` is the entry point. `tos_play.py` makes the
 virtual machine and starts the game by reading TempleOS's screen. `mkicon.py` makes `icon.txt` from a picture.
 
 ## Credits
