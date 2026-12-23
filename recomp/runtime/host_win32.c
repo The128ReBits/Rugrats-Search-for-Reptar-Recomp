@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <xinput.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <math.h>
 #include "hw.h"
@@ -576,6 +577,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == VK_F1) { menu_open = !menu_open; if (!menu_open) pad_block = 1; return 0; }
         if (menu_open && bnd_wait && (lp & (1 << 30))) return 0; /* key repeat must not bind the key that started it */
         if (menu_open) { menu_key((int)wp); return 0; }
+        if (wp == VK_F2) { opt.plain = 1; return 0; }   /* held: the picture without the light and colour options */
         if (wp == VK_F3) { show_fps = !show_fps; return 0; }            /* FPS counter */
         if (wp == VK_F5) { state_request(1, state_slot); return 0; }  /* quick save (at the next game frame) */
         if (wp == VK_F7) { state_request(0, state_slot); return 0; }  /* quick load */
@@ -598,8 +600,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == VK_ESCAPE) { confirm_open(0); return 0; }                 /* quit, after a Yes/No prompt */
         keys[wp & 255] = 1;
         return 0;
-    case WM_KEYUP: case WM_SYSKEYUP: keys[wp & 255] = 0; return 0;
-    case WM_KILLFOCUS: memset(keys, 0, sizeof keys); return 0;
+    case WM_KEYUP: case WM_SYSKEYUP: keys[wp & 255] = 0; if (wp == VK_F2) opt.plain = 0; return 0;
+    case WM_KILLFOCUS: memset(keys, 0, sizeof keys); opt.plain = 0; return 0;
     case WM_MOUSEMOVE:
         /* hover selects only on a real move: Windows also sends WM_MOUSEMOVE without one (window shown, cursor
            hidden, ...), which made a parked cursor keep grabbing the row under it (e.g. Reptar 2010 in Level Select) */
@@ -1224,6 +1226,32 @@ static void fps_update(int ch) {
     d3d_overlay(1, px, w, h);
 }
 
+static void write_bmp(const char *name, const uint32_t *px, int w, int h);
+/* debug: RUGRATS_SHOTWIN=1 (test mode) also saves what goes to the window, colours included, as shots/wNNNNN.bmp */
+static void win_shot_write(const uint32_t *px, int w, int h) {
+    char name[24];
+    snprintf(name, sizeof name, "w%05d", frame_no + 1);
+    write_bmp(name, px, w, h);
+}
+void picture_test(int frame);   /* host_common.c */
+static void win_shot(void) {
+    static int on = -1, from;
+    if (on < 0) { const char *e = getenv("RUGRATS_SHOTFROM"); from = e ? atoi(e) : 0; on = getenv("RUGRATS_SHOTWIN") != NULL; }
+    picture_test(frame_no + 1);
+    if (on && test_frames && frame_no + 1 >= from && (frame_no + 1) % test_every == 0) d3d_shot(win_shot_write);
+}
+
+/* the colour options (hw.h) for the next presented picture. The menu keeps its text readable: colours only */
+static void picture_grade(int menu) {
+    static const float sharp[] = { 0, 0.09f, 0.15f, 0.20f }, corner[] = { 0, 0.45f, 0.85f }, grain[] = { 0, 0.05f, 0.11f };
+    const int on = opt.look || opt.brightness != 100 || opt.contrast != 100 || opt.saturation != 100 || opt.gamma != 100 ||
+                   opt.temperature || (!menu && (opt.sharpen || opt.vignette || opt.grain || opt.screen));
+    const D3DGrade g = { opt.brightness / 100.0f, opt.contrast / 100.0f, opt.saturation / 100.0f, opt.gamma / 100.0f,
+                         opt.temperature / 50.0f, menu ? 0 : sharp[opt.sharpen], menu ? 0 : corner[opt.vignette],
+                         menu ? 0 : grain[opt.grain], opt.look, menu ? 0 : opt.screen };
+    d3d_grade(on && !opt.plain ? &g : NULL);
+}
+
 static void show(void) {
     RECT rc;
     GetClientRect(wnd, &rc);
@@ -1249,6 +1277,8 @@ static void show(void) {
         fps_update(ch);
         { void ra_toast_update(int, int, int); ra_toast_update(cw, ch, menu_open); }   /* ra.c: unlock toasts */
         int sync = vsync_interval(), tear = !opt.vsync;
+        picture_grade(menu_open);
+        win_shot();
         if (menu_open) {
             compose_menu(cw, ch);
             d3d_present(back_px, cw, ch, 0, 0, cw, ch, 0, sync, tear);
@@ -2203,7 +2233,7 @@ static void menu_draw_panel(HDC dc, int cw, int ch) {
     int rowh = ch / (R + 9);
     if (rowh > cw / 22) rowh = cw / 22;
     if (rowh < 14) rowh = 14;
-    int pw = rowh * 21;   /* was 17: six tabs (Debug, 2026-11-23) were cramped */
+    int pw = rowh * (T_COUNT > 6 ? 27 : 21);   /* room for the names of all the tabs */
     if (pw > cw - 8) pw = cw - 8;
     int ph = rowh * (R + 7);
     int x0 = (cw - pw) / 2, y0 = (ch - ph) / 2, pad = rowh / 2;
@@ -2317,8 +2347,44 @@ static void menu_draw(HDC dc, int cw, int ch) {
     if (confirm_quit) confirm_draw(dc, cw, ch);
 }
 
+/* the launcher or the configurator changed rugrats.ini while the game runs: take over what is different from the last
+   look at the file, as if it had been changed in this menu. Returns how many options changed. */
+static int ini_seen[sizeof menu_items / sizeof menu_items[0]];
+static FILETIME ini_time;
+static int ini_written(void) {   /* 1: the file is newer than at the last look */
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExA(ini_path, GetFileExInfoStandard, &a) || !CompareFileTime(&a.ftLastWriteTime, &ini_time)) return 0;
+    ini_time = a.ftLastWriteTime;
+    return 1;
+}
+static int menu_reload(int apply) {
+    int n = 0;
+    for (int i = 0; i < MENU_N; i++) {
+        const MenuItem *it = &menu_items[i];
+        if (!it->key || !it->val) continue;
+        int v = GetPrivateProfileIntA(it->sec, it->key, INT_MIN, ini_path), known = !it->vals;
+        if (v == ini_seen[i]) continue;
+        ini_seen[i] = v;
+        if (!apply || v == INT_MIN) continue;
+        if (it->val == &want_fs) { want_fs = fullscreen; v = v != 0; }
+        for (int k = 0; k < it->nvals && !known; k++) known = it->vals[k] == v;
+        if (!known || *it->val == v) continue;
+        *it->val = v; n++;
+        if (it->apply) it->apply();
+        rt_logf("option changed from outside: %s = %d\n", it->key, v);
+    }
+    return n;
+}
+static void menu_watch(void) {   /* called once per frame */
+    static int look;
+    if (look++ % 30 || !ini_written()) return;
+    if (menu_reload(1)) update_title();
+    bind_load(ini_path);
+}
+
 static void menu_save(void) {
     if (test_frames && !getenv("RUGRATS_MENU_SAVE")) return; /* tests must not touch the user's ini */
+    if (ini_written()) menu_reload(1);   /* changed from outside while the menu was open */
     for (int i = 0; i < MENU_N; i++) {
         const MenuItem *it = &menu_items[i];
         if (!it->key) continue;
@@ -2326,6 +2392,8 @@ static void menu_save(void) {
         snprintf(buf, sizeof buf, "%d", it->val == &want_fs && fs_ini >= 0 && *it->val ? fs_ini : *it->val);
         WritePrivateProfileStringA(it->sec, it->key, buf, ini_path);
     }
+    ini_written();
+    menu_reload(0);
 }
 
 /* controller: either stick click opens/closes; d-pad or left stick navigates with key repeat */
@@ -2536,7 +2604,7 @@ static void menu_test_step(int step) {
         if (step > 4) menu_open = 0;
         return;
     }
-    /* RUGRATS_MENU_KEYS=<keys>: one key per step, U D L R = arrows, E = Enter, 0 = shot (menuN), then close; with
+    /* RUGRATS_MENU_KEYS=<keys>: one key per step, U D L R = arrows, E = Enter, T = next page, 0 = shot (menuN), then close; with
        RUGRATS_MENU_TAB=<page> that page is shown first (e.g. TAB=5 KEYS=0RR0D0LL0 for the Debug page) */
     const char *mk = getenv("RUGRATS_MENU_KEYS");
     if (mk) {
@@ -2548,7 +2616,7 @@ static void menu_test_step(int step) {
             char n[32]; snprintf(n, sizeof n, "menu%d", shot++);
             if (back_px) write_bmp(n, back_px, back_w, back_h);
             rt_logf("menu test: %s tab %d row %d\n", n, menu_tab, menu_sel);
-        } else menu_key(c == 'U' ? VK_UP : c == 'D' ? VK_DOWN : c == 'L' ? VK_LEFT : c == 'E' ? VK_RETURN : VK_RIGHT);
+        } else menu_key(c == 'U' ? VK_UP : c == 'D' ? VK_DOWN : c == 'L' ? VK_LEFT : c == 'E' ? VK_RETURN : c == 'T' ? VK_TAB : VK_RIGHT);
         return;
     }
     /* RUGRATS_MENU_ESC=1: the quit prompt instead (No shot, Yes shot, then =1 cancels with Esc, =2 quits) */
@@ -2894,7 +2962,8 @@ void host_present(void) {
         for (int i = 0; i < nops; i++)
             if (at[i] >= 0 && test_t60 >= at[i]) {
                 rt_logf("test: %s slot %d at test frame %.0f\n", ops[i], slot[i], test_t60);
-                state_request(!strcmp(ops[i], "save"), slot[i]);
+                if (!strcmp(ops[i], "goto")) hooks_level_request(slot[i]);   /* goto<db>@<t60>: change level */
+                else state_request(!strcmp(ops[i], "save"), slot[i]);
                 at[i] = -1;
             }
     }
@@ -2932,6 +3001,7 @@ void host_present(void) {
         if (getenv("RUGRATS_MENU_ESC")) confirm_open(0);
         else menu_open = 1;
     }
+    menu_watch();
     if (menu_open) menu_run();
     if (test_frames) {
         static int shot_from = -1; /* RUGRATS_SHOTFROM=<frame>: no shots before that frame (debug) */
@@ -2978,6 +3048,7 @@ static void load_config(void) {
     exe_dir(dir, sizeof dir);
     snprintf(ini_path, sizeof ini_path, "%s\\rugrats.ini", dir);
     ini_open(ini);
+    ini_written(); menu_reload(0);   /* what is changed from here on is seen by menu_watch */
     config_load();   /* host_common.c */
     show_fps = GetPrivateProfileIntA("video", "fps_counter", 0, ini) != 0;
     bind_load(ini);

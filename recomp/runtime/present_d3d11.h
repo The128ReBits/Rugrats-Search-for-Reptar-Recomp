@@ -7,6 +7,15 @@ int d3d_init(HWND w);
 /* the present calls' `smooth`: bit 0 = bilinear upscaling; D3D_AA(m) adds the anti-aliasing mode (0 off,
    1 downsample, 2 downsample + FXAA; see aa_present) */
 #define D3D_AA(m) (((m) & 3) << 1)
+/* colours of every presented picture (not of the messages drawn over it); set before each present, NULL = none */
+typedef struct {
+    float brightness, contrast, saturation, gamma;   /* 1 = neutral */
+    float temperature;                               /* -1 cold .. 1 warm */
+    float sharpen, vignette, grain;                  /* 0 = none */
+    int look, screen;                                /* hw.h opt.look / opt.screen */
+} D3DGrade;
+void d3d_grade(const D3DGrade *g);
+void d3d_shot(void (*fn)(const uint32_t *px, int w, int h));   /* tests: the next picture as the window gets it */
 int d3d_ok(void);
 int d3d_tearing(void);
 /* px: pw x ph 0x00RRGGBB, drawn into client rect (dx,dy,dw,dh); sync = vsync interval (0 = none);

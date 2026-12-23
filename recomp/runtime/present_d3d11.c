@@ -41,6 +41,50 @@ static ID3D11RenderTargetView *fx_rtv;
 static ID3D11ShaderResourceView *fx_srv;
 static int fx_w, fx_h;
 
+/* colours (d3d_grade): the picture is drawn into gr_tex at its size on the screen first */
+static ID3D11PixelShader *ps_grade;
+static ID3D11Buffer *gr_cb;
+static ID3D11Texture2D *gr_tex;
+static ID3D11RenderTargetView *gr_rtv;
+static ID3D11ShaderResourceView *gr_srv;
+static int gr_w, gr_h, gr_on;
+static D3DGrade gr;
+
+/* kept apart from shader_src: compiled when a colour option is first used */
+static const char grade_src[] =
+    "cbuffer G : register(b0) { float4 a; float4 b; float4 c; int4 d; };\n"   /* a: brightness, contrast, saturation, gamma
+        b: temperature, sharpen, vignette, grain; c: picture size, time, console lines; d: look, screen */
+    "Texture2D tx : register(t0); SamplerState ss : register(s0);\n"
+    "float lu(float3 x) { return dot(x, float3(0.2126, 0.7152, 0.0722)); }\n"
+    "float rnd(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233)) + c.z * 7.13) * 43758.5453); }\n"
+    "float3 tap(float2 p) { return tx.SampleLevel(ss, p / c.xy, 0).rgb; }\n"
+    "float4 ps_grade(float4 pp : SV_Position, float2 t : TEXCOORD0) : SV_Target {\n"
+    "  float2 u = t * 2.0 - 1.0; if (d.y == 3) u *= 1.0 + float2(u.y * u.y, u.x * u.x) * float2(0.022, 0.032);\n"
+    "  if (abs(u.x) > 1.0 || abs(u.y) > 1.0) return float4(0, 0, 0, 1);\n"
+    "  float2 p = (u * 0.5 + 0.5) * c.xy; float3 x = tap(p);\n"
+    "  if (d.x == 6) { float2 o = float2(c.x * 0.0022, 0); x = float3(tap(p + o).r, x.g, tap(p - o).b) * 0.7 + (tap(p - o * 2.0) + tap(p + o * 2.0)) * 0.15; }\n"
+    /* sharper by contrast: each pixel against its four neighbours, less where they are already far apart */
+    "  if (b.y > 0) { float3 n = tap(p - float2(0, 1)), s = tap(p + float2(0, 1)), w = tap(p - float2(1, 0)), e = tap(p + float2(1, 0));\n"
+    "    float3 lo = min(x, min(min(n, s), min(w, e))), hi = max(x, max(max(n, s), max(w, e)));\n"
+    "    float3 k = -sqrt(saturate(min(lo, 1.0 - hi) / max(hi, 0.004))) * b.y; x = saturate((x + (n + s + w + e) * k) / (1.0 + 4.0 * k)); }\n"
+    "  float l = lu(x);\n"
+    "  if (d.x == 1) { x = lerp(l.xxx, x, 1.28); x = lerp(x, x * x * (3.0 - 2.0 * x), 0.25); }\n"
+    "  else if (d.x == 2) { x = lerp(l.xxx, x, 0.92); x = lerp(x, x * x * (3.0 - 2.0 * x), 0.35); x += (1.0 - l) * l * float3(-0.06, 0.015, 0.08) * (1.0 - l) * 2.0 + l * l * float3(0.045, 0.012, -0.05); }\n"
+    "  else if (d.x == 3) { x = lerp(l.xxx, x, 0.86) * 0.90 + float3(0.075, 0.068, 0.066); }\n"
+    "  else if (d.x == 4) { x = lerp(l.xxx, x, 0.72) * float3(0.62, 0.74, 1.02); }\n"
+    "  else if (d.x == 5) { x = l.xxx; }\n"
+    "  else if (d.x == 6) { x = lerp(l.xxx, x, 0.82) * 0.92 + float3(0.05, 0.035, 0.05); x += (rnd(float2(floor(p.y * 0.5), 1.0)) - 0.5) * 0.018; }\n"
+    "  x *= float3(1.0 + 0.24 * b.x, 1.0 + 0.04 * b.x, 1.0 - 0.24 * b.x);\n"
+    "  x = (x - 0.5) * a.y + 0.5; x = lerp(lu(x).xxx, x, a.z) * a.x; x = pow(saturate(x), 1.0 / a.w);\n"
+    "  if (d.y > 0) { float s = p.y / c.y * c.w, h = c.y / c.w; float3 lin = pow(x, 2.2);\n"
+    "    if (h >= 2.0) { float f = abs(frac(s) - 0.5) * 2.0, wide = lerp(1.5, 3.2, saturate(lu(lin) * 1.5)); lin *= (1.0 - (d.y == 1 ? 0.55 : 0.75) * pow(f, wide)) * (d.y == 1 ? 1.18 : 1.32); }\n"
+    "    if (d.y >= 2 && h >= 3.0) { int m = int(pp.x) % 3; lin *= m == 0 ? float3(1.18, 0.88, 0.88) : m == 1 ? float3(0.88, 1.18, 0.88) : float3(0.88, 0.88, 1.18); }\n"
+    "    x = pow(saturate(lin), 1.0 / 2.2); }\n"
+    "  if (b.z > 0) x *= 1.0 - b.z * smoothstep(0.35, 1.5, dot(u, u) * 0.75);\n"
+    "  if (d.y == 3) x *= saturate((1.0 - max(abs(u.x), abs(u.y))) * 60.0);\n"
+    "  if (b.w > 0) x += (rnd(floor(pp.xy * min(1.0, 1080.0 / c.y))) - 0.5) * b.w * (1.0 - 0.6 * lu(x));\n"
+    "  return float4(x, 1); }\n";
+
 static const char shader_src[] =
     "struct V { float4 p : SV_Position; float2 t : TEXCOORD0; };\n"
     "V vs_main(uint id : SV_VertexID) {\n"
@@ -325,12 +369,79 @@ void d3d_overlay(int slot, const uint32_t *px, int w, int h) {
 }
 void d3d_osd(const uint32_t *px, int w, int h) { d3d_overlay(0, px, w, h); }
 
+void d3d_grade(const D3DGrade *g) {
+    gr_on = 0;
+    if (!g || !ok || dev == NULL) return;
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        ID3DBlob *b = NULL, *err = NULL;
+        d3d_comp(grade_src, sizeof grade_src - 1, "grade", NULL, NULL, "ps_grade", "ps_4_0", 0, 0, &b, &err);
+        if (!b) rt_logf("d3d11: colours: %s\n", err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "no shader");
+        else ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &ps_grade);
+        if (b) ID3D10Blob_Release(b);
+        if (err) ID3D10Blob_Release(err);
+        D3D11_BUFFER_DESC bd = { 64, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+        ID3D11Device_CreateBuffer(dev, &bd, NULL, &gr_cb);
+    }
+    gr = *g;
+    gr_on = ps_grade && gr_cb;
+}
+
+static int grade_target(int w, int h) {
+    if (gr_tex && gr_w == w && gr_h == h) return 1;
+    if (gr_srv) { ID3D11ShaderResourceView_Release(gr_srv); gr_srv = NULL; }
+    if (gr_rtv) { ID3D11RenderTargetView_Release(gr_rtv); gr_rtv = NULL; }
+    if (gr_tex) { ID3D11Texture2D_Release(gr_tex); gr_tex = NULL; }
+    D3D11_TEXTURE2D_DESC t = { 0 };
+    t.Width = (UINT)w; t.Height = (UINT)h; t.MipLevels = 1; t.ArraySize = 1;
+    t.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    t.SampleDesc.Count = 1;
+    t.Usage = D3D11_USAGE_DEFAULT;
+    t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &gr_tex))) {
+        ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)gr_tex, NULL, &gr_rtv);
+        ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)gr_tex, NULL, &gr_srv);
+    }
+    gr_w = w; gr_h = h;
+    return gr_rtv && gr_srv;
+}
+
+/* debug (RUGRATS_SHOTWIN, host_win32.c): the next presented picture, as it goes to the window, is handed to fn */
+static void (*shot_fn)(const uint32_t *px, int w, int h);
+void d3d_shot(void (*fn)(const uint32_t *px, int w, int h)) { shot_fn = fn; }
+static void shot_back(void) {
+    ID3D11Texture2D *bb = NULL, *cp = NULL;
+    D3D11_MAPPED_SUBRESOURCE m;
+    D3D11_TEXTURE2D_DESC t;
+    void (*fn)(const uint32_t *, int, int) = shot_fn;
+    shot_fn = NULL;
+    if (FAILED(IDXGISwapChain1_GetBuffer(sc, 0, &IID_ID3D11Texture2D, (void **)&bb))) return;
+    ID3D11Texture2D_GetDesc(bb, &t);
+    t.Usage = D3D11_USAGE_STAGING; t.BindFlags = 0; t.MiscFlags = 0; t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    uint32_t *px = malloc((size_t)t.Width * t.Height * 4);
+    if (px && SUCCEEDED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &cp))) {
+        ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)cp, (ID3D11Resource *)bb);
+        if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)cp, 0, D3D11_MAP_READ, 0, &m))) {
+            for (UINT y = 0; y < t.Height; y++) memcpy(px + (size_t)y * t.Width, (const char *)m.pData + (size_t)y * m.RowPitch, t.Width * 4);
+            ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)cp, 0);
+            fn(px, (int)t.Width, (int)t.Height);
+        }
+        ID3D11Texture2D_Release(cp);
+    }
+    free(px);
+    ID3D11Texture2D_Release(bb);
+}
+
 static void draw_present(ID3D11VertexShader *vshader, ID3D11PixelShader *shader, ID3D11ShaderResourceView *view, int dx, int dy, int dw, int dh,
                          int smooth, int sync, int tear) {
     static const float black[4] = { 0, 0, 0, 1 };
-    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
+    const int grade = gr_on && dw > 0 && dh > 0 && dw <= 16384 && dh <= 16384 && grade_target(dw, dh);
+    const D3D11_VIEWPORT shown = { (float)dx, (float)dy, (float)dw, (float)dh, 0, 1 };
+    D3D11_VIEWPORT vp = shown;
+    if (grade) vp.TopLeftX = vp.TopLeftY = 0;
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, grade ? &gr_rtv : &rtv, NULL);
     ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, black);
-    D3D11_VIEWPORT vp = { (float)dx, (float)dy, (float)dw, (float)dh, 0, 1 };
     ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
     ID3D11DeviceContext_IASetInputLayout(ctx, NULL);
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -343,6 +454,23 @@ static void draw_present(ID3D11VertexShader *vshader, ID3D11PixelShader *shader,
     ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &view);
     ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &samp[(smooth & 1) ? 1 : 0]);
     ID3D11DeviceContext_Draw(ctx, 3, 0);
+    if (grade) {
+        static unsigned n;
+        const struct { float a[4], b[4], c[4]; int32_t d[4]; } k = {
+            { gr.brightness, gr.contrast, gr.saturation, gr.gamma }, { gr.temperature, gr.sharpen, gr.vignette, gr.grain },
+            { (float)dw, (float)dh, (float)(n++ % 251) * 0.13f, 240.0f }, { gr.look, gr.screen, 0, 0 } };
+        ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)gr_cb, 0, NULL, &k, 0, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
+        ID3D11DeviceContext_RSSetViewports(ctx, 1, &shown);
+        ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(ctx, ps_grade, NULL, 0);
+        ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &gr_cb);
+        ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &gr_srv);
+        ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &samp[1]);
+        ID3D11DeviceContext_Draw(ctx, 3, 0);
+        ID3D11ShaderResourceView *none = NULL;
+        ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none);
+    }
     for (int i = 0; i < OSD_SLOTS; i++) {
         if (!osd[i].on || !osd[i].srv) continue;
         int margin = sc_h / 60 > 16 ? sc_h / 60 : 16;
@@ -357,6 +485,7 @@ static void draw_present(ID3D11VertexShader *vshader, ID3D11PixelShader *shader,
         ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &samp[0]);
         ID3D11DeviceContext_Draw(ctx, 3, 0);
     }
+    if (shot_fn) shot_back();
     static int nopresent = -1; /* RUGRATS_NOPRESENT=1 (debug): skip Present to measure the CPU-side frame limit */
     if (nopresent < 0) nopresent = getenv("RUGRATS_NOPRESENT") != NULL;
     if (nopresent) { ID3D11DeviceContext_Flush(ctx); return; }

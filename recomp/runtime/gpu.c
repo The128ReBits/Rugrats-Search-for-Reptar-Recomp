@@ -85,8 +85,6 @@ float gpu_depth_k(void) {   /* gap / 4096 */
    at a grazing angle (floors) get a larger margin than faces turned to the camera (RUGRATS_DEPTHSLOPE) */
 /* anisotropic filtering (opt.aniso, gpu_d3d11.c shade): most texel taps per pixel, 1 = off */
 int gpu_aniso(void) { return opt.aniso > 1 ? (opt.aniso > 16 ? 16 : opt.aniso) : 1; }
-/* contact shadows (opt.ao, gpu_d3d11.c ao_view): how dark the deepest corner gets, 0 = off */
-float gpu_ao(void) { return opt.ao >= 2 ? 1.0f : opt.ao == 1 ? 0.6f : 0; }
 /* MSAA samples for the GPU renderer's target (opt.msaa: 1 off, 2, 4, 8) */
 int gpu_msaa(void) { return opt.msaa >= 8 ? 8 : opt.msaa >= 4 ? 4 : opt.msaa >= 2 ? 2 : 1; }
 
@@ -413,6 +411,13 @@ static inline uint32_t subpx_hash(uint32_t k) { return (k * 2654435761u) >> (32 
    tagged words (vertex buffers, packets, copies); direct-mapped, another word hashing to the same slot evicted a live
    tag. A near wall vertex in the vertex buffer lost its tag in single frames, the game's splits of that wall then fell
    back to flat 2D midpoints, and the wall cap jumped up and back while standing still (mini golf, 2026-11-11). */
+/* pictures a packet's tag stays valid (the stored value is compared too): Rugrats in Paris shows what it projects two
+   flips later */
+#ifdef RT_OVERLAYS
+#define TAG_AGE 3
+#else
+#define TAG_AGE 1
+#endif
 #define TAG_BITS 17
 #define TAG_PROBE 4
 /* camera-space point of a tagged screen position (GTE x, y, z of the vertex; split points: the average of their ends).
@@ -435,7 +440,7 @@ static uint32_t tag_slot_put(uint32_t addr) {
     for (uint32_t k = 0; k < n; k++) {
         const uint32_t i = (h + k) & ((1u << TAG_BITS) - 1);
         if (subpx_at[i].addr == addr) return i;
-        if (subpx_gen - subpx_at[i].gen > 1) { if (free_i == 0xFFFFFFFFu) free_i = i; }
+        if (subpx_gen - subpx_at[i].gen > TAG_AGE) { if (free_i == 0xFFFFFFFFu) free_i = i; }
         else if (subpx_at[i].gen < old_g) { old_g = subpx_at[i].gen; old_i = i; }
     }
     if (free_i != 0xFFFFFFFFu) return free_i;
@@ -545,7 +550,7 @@ int subpx_tag_get(uint32_t addr, uint32_t val, int *fx, int *fy) {
     }
     addr &= 0x7FFFFC;
     const int h = tag_slot_get(addr);
-    if (h < 0 || subpx_at[h].val != val || subpx_gen - subpx_at[h].gen > 1) return -1;
+    if (h < 0 || subpx_at[h].val != val || subpx_gen - subpx_at[h].gen > TAG_AGE) return -1;
     tag_mid = subpx_at[h].has >> 1;
     tag_iz_out = subpx_at[h].iz; tp_out = subpx_at[h].p3;
     if (!(subpx_at[h].has & 1)) return 0;
@@ -1787,6 +1792,19 @@ static float sq_x(const St *st, float x) {
 }
 
 
+/* Light options in a game whose room and object draws are not known (RT_OVERLAYS: no hooks.c, so no polygon gets a
+   depth mode): the depth of what is drawn is noted for light_d3d11.c and nothing is tested, so the picture itself stays
+   as it was. The game paints far to near, so the last depth noted at a pixel is the one of what is seen there.
+   Opaque polygons with a known depth in every corner note it, all other opaque ones count as 2D, see-through ones
+   leave what is behind them. */
+static int note_ok;   /* the polygon being drawn: its corners' iz is set (exec_poly) */
+int gpu_light_note(void) {
+#ifdef RT_OVERLAYS
+    return (opt.ao || opt.gi || opt.shadows || opt.reflect || opt.bloom || opt.outline || opt.dof);
+#else
+    return 0;
+#endif
+}
 static uint32_t hw_flags(const St *st, int textured, int raw, int semi_on, int dither, int depth) {
     static int warned;
     if (st->mask_check && !warned) { warned = 1; rt_logf("hwgpu: game uses the mask check bit (not emulated)\n"); }
@@ -1869,24 +1887,30 @@ static void hw_tri(const St *st, Vtx a, Vtx b, Vtx c, int textured, int gouraud,
         v[k].zn = a.dm == DM_WNT && gpu_room_obj_wnt() == 2 ? p[k]->izn * (1.0f / 64) : 0;
         v[k].pw = textured && a.pw > 0 && b.pw > 0 && c.pw > 0 ? p[k]->pw : 0;   /* 0 = affine (shader uses 1) */        if (v[k].pw > 0) { v[k].u += p[k]->uf; v[k].v += p[k]->vf; }   /* split point: exact texture fraction */
     }
+    int dm = a.dm;
+    if (!dm && !semi_on && gpu_light_note()) {
+        dm = note_ok && a.iz > 0 && b.iz > 0 && c.iz > 0 ? HW_DM_NOTE : DM_HUD;
+        for (int k = 0; k < 3; k++) { const float z = p[k]->iz * (1.0f / 64); v[k].z = dm == DM_HUD ? 1.0f : z < 0.99f ? z : 0.99f; }
+    }
     if (occl_n && a.dm == DM_WRITE) occl_emit(st);   /* with the frame's first room piece: same batch, same drawing area */
-    hw_add(v, 3, semi_on && st->semi == 2, a.dm, st->dx1, st->dy1, st->dx2, st->dy2);
+    hw_add(v, 3, semi_on && st->semi == 2, dm, st->dx1, st->dy1, st->dx2, st->dy2);
     if (textured) hw_tex_read(tpx, tpy, depth, clutx, cluty);
 }
 
 static void hw_quad(float x0, float y0, float x1, float y1, float u1, float v1, int r, int gg, int b,
                     uint32_t clut, uint32_t tp, uint32_t fl, uint32_t lim, int sub, int cx0, int cy0, int cx1, int cy1) {
     HwVert c[4], o[6];
+    const int flat = !(fl & (HWF_FILL | HWF_SEMI)) && gpu_light_note();
     for (int k = 0; k < 4; k++) {
         c[k].x = (k & 1) ? x1 : x0; c[k].y = (k & 2) ? y1 : y0;
         c[k].r = (float)r; c[k].g = (float)gg; c[k].b = (float)b;
         c[k].u = (k & 1) ? u1 : 0; c[k].v = (k & 2) ? v1 : 0;
         c[k].clut = clut; c[k].tpage = tp; c[k].flags = fl; c[k].uvlim = lim;
-        c[k].z = 0; c[k].zn = 0; c[k].pw = 0;
+        c[k].z = flat ? 1.0f : 0; c[k].zn = 0; c[k].pw = 0;
     }
     o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; o[3] = c[1]; o[4] = c[3]; o[5] = c[2];
     /* a fill starts a new picture there: depth 0 (nothing) */
-    hw_add(o, 6, sub, ((fl >> 12) & 3) == 1 && opt.depthfix ? HW_DM_CLEAR : HW_DM_NONE, cx0, cy0, cx1, cy1);
+    hw_add(o, 6, sub, ((fl >> 12) & 3) == 1 && opt.depthfix ? HW_DM_CLEAR : flat ? HW_DM_HUD : HW_DM_NONE, cx0, cy0, cx1, cy1);
 }
 
 static void hw_rect(const St *st, int x0, int y0, int w, int h, int r, int gg, int b, int textured, int semi_on,
@@ -3461,6 +3485,9 @@ static void exec_poly(uint32_t *f) {
     }
     double gdk[4] = { 0, 0, 0, 0 };
     const int grow = !semi_on && dm != DM_TEST && dm != DM_TW && dm != DM_HUD && poly_grow(v, nv, f, vi, gdk);   /* not objects / 2D */
+    note_ok = !dm && !semi_on && gpu_light_note();
+    for (int k = 0; k < nv && note_ok; k++) note_ok = tiz[k] > 0;
+    for (int k = 0; k < nv && note_ok; k++) v[k].iz = tiz[k];
     /* repeated triangles (opt.dupfix): see tri_hr_skip */
     const int dupon = opt.dupfix && (hr.buf || hw_s) && !semi_on;
     uint32_t tstate = (uint32_t)(op & ~8) | (uint32_t)(g.twmx | g.twmy << 5 | g.twox << 10 | g.twoy << 15) << 8;   /* a tri may repeat half of a quad */

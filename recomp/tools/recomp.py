@@ -146,6 +146,7 @@ if os.path.exists(_ts):
 # The room renderer (mesh transform, near-polygon splits, packet building) gets full tracking: every lw / sw and
 # register moves too, so split points copied around by moves keep their tags (gpu.c subpx_split).
 TAG_RANGE = (0x80010e14, 0x80012820)   # f_80010e14 (calls the splits) up to the split routines
+TAG_COPIES = False   # follow points copied as two halfwords (x, then y) or with lwl + lwr too (Rugrats in Paris)
 def tag_here(a):
     return TAG_ALL or a in TAG_SITES or TAG_RANGE[0] <= a < TAG_RANGE[1]
 
@@ -566,11 +567,15 @@ class Emitter:
             elif n == "lw" and tag_here(x.addr):   # remember where it came from (gte.c tag_ld)
                 pc = f" tag_lpc[{rt}] = {x.addr:#x}u;" if TAG_ALL else ""
                 put(f"{{ const uint32_t a_ = {addr}; {W(rt)} = mem_r32(a_); tag_ld[{rt}] = a_;{pc} }}")
+            elif n in ("lh", "lhu") and TAG_COPIES and tag_here(x.addr):
+                put(f"{{ const uint32_t a_ = {addr}; {W(rt)} = {fn}(a_); tag_ld[{rt}] = a_; }}")
             else:
                 setr(rt, f"{fn}({addr})")
         elif n in ("lwl", "lwr"):
             addr = f"{R(rs)} + {x.simm & 0xFFFFFFFF:#x}u"
-            if rt:
+            if n == "lwr" and rt and TAG_COPIES and tag_here(x.addr):   # lwl went before it: the word is whole
+                put(f"{{ const uint32_t a_ = {addr}; {W(rt)} = mem_lwr({R(rt)}, a_); tag_ld[{rt}] = a_; }}")
+            elif rt:
                 setr(rt, f"mem_{n}({R(rt)}, {addr})")
         elif n in ("sb", "sh", "sw"):
             addr = f"{R(rs)} + {x.simm & 0xFFFFFFFF:#x}u"
@@ -581,11 +586,16 @@ class Emitter:
                 put(f"{{ const uint32_t a_ = {addr}; mem_w32(a_, {R(rt)}); if (tag_src(tag_ld[{rt}]) && subpx_tag_cp(a_, tag_ld[{rt}], {R(rt)})) tag_site(tag_lpc[{rt}], {x.addr:#x}u); }}")
             elif n == "sw" and rt and tag_here(x.addr):   # a copied screen position keeps its tag (gpu.c subpx_tag)
                 put(f"{{ const uint32_t a_ = {addr}; mem_w32(a_, {R(rt)}); if (tag_src(tag_ld[{rt}])) subpx_tag_cp(a_, tag_ld[{rt}], {R(rt)}); }}")
+            elif n == "sh" and rt and TAG_COPIES and tag_here(x.addr):   # y stored after x: the whole word is copied
+                put(f"{{ const uint32_t a_ = {addr}; mem_w16(a_, {R(rt)}); if (a_ & tag_ld[{rt}] & 2) subpx_tag_cph(a_, tag_ld[{rt}]); }}")
             else:
                 put(f"{fn}({addr}, {R(rt)});")
         elif n in ("swl", "swr"):
             addr = f"{R(rs)} + {x.simm & 0xFFFFFFFF:#x}u"
-            put(f"mem_{n}({addr}, {R(rt)});")
+            if n == "swr" and rt and TAG_COPIES and tag_here(x.addr):
+                put(f"{{ const uint32_t a_ = {addr}; mem_swr(a_, {R(rt)}); if (!((a_ | tag_ld[{rt}]) & 3) && tag_src(tag_ld[{rt}])) subpx_tag_cp(a_, tag_ld[{rt}], {R(rt)}); }}")
+            else:
+                put(f"mem_{n}({addr}, {R(rt)});")
         elif n == "lwc2" and 12 <= rt <= 15:   # screen position back into the GTE: keep its tag
             put(f"gte_lwc2_sxy({rt}, {R(rs)} + {x.simm & 0xFFFFFFFF:#x}u);")
         elif n == "lwc2":

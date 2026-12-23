@@ -224,6 +224,9 @@ enabled=1
 BOOL = [0, 1]
 OFF_ON = ["Off", "On"]
 VOL = list(range(0, 101, 10))
+PCT = [50, 60, 70, 80, 85, 90, 95, 100, 105, 110, 115, 120, 130, 140, 150]
+SAT = [0, 25, 50, 70, 80, 90, 100, 110, 120, 130, 150, 175, 200]
+TEMP = list(range(-50, 51, 10))
 
 
 def _pct(v):
@@ -233,6 +236,10 @@ def _pct(v):
 def _res(v):
     tag = {9: "4K", 6: "1440p", 4: "~1080p"}.get(v)
     return f"{v}x  ({tag})" if tag else f"{v}x  ({320 * v} x {240 * v})"
+
+
+def _temp(v):
+    return "Neutral" if v == 0 else f"{'Cold' if v < 0 else 'Warm'} {abs(v)}"
 
 
 def _golf(v):
@@ -266,8 +273,6 @@ SETTINGS = [
      "Far and slanted floors and walls stop shimmering: squeezed textures are averaged. Close-up texels stay sharp. GPU renderer."),
     ("Video", "MSAA", "video", "msaa", 1, [1, 2, 4, 8], ["Off", "2x", "4x", "8x"],
      "Smooth polygon edges by multisampling (GPU renderer). Uses a lot of video memory at high internal resolution (4x at 9x: ~2 GB)."),
-    ("Video", "Ambient occlusion", "video", "ao", 0, [0, 1, 2], ["Off", "Soft", "Strong"],
-     "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes."),
     ("Video", "Dithering", "video", "dither", 1, [1, 0, 2], ["Original", "Off", "Off + full colour"],
      "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer)."),
     ("Video", "Sub-pixel 3D", "video", "subpixel", 1, [0, 1, 2], ["Off", "Near only", "On"],
@@ -279,6 +284,44 @@ SETTINGS = [
     ("Video", "Renderer Fixes", "video", "render_fixes", 1, BOOL, OFF_ON,
      "Objects stay hidden behind nearer walls; doubled faces no longer flicker; a model's solid parts hide its parts "
      "behind them; props right at the camera keep their faces up to the screen edge. Off: original."),
+    ("Light", "Ambient occlusion", "video", "ao", 0, [0, 1, 2, 3], ["Off", "Soft", "Strong", "Very strong"],
+     "Horizon-based shadows in corners and where things touch the floor or a wall. The original has none. Hold F2 to compare. GPU renderer, needs Renderer Fixes."),
+    ("Light", "Occlusion reach", "video", "ao_range", 1, [0, 1, 2], ["Near", "Medium", "Far"],
+     "How far from a corner or an object the ambient occlusion reaches."),
+    ("Light", "Bounced light", "video", "gi", 0, [0, 1, 2, 3], ["Off", "Low", "Medium", "High"],
+     "Coloured surfaces light up what is next to them: a red wall gives the floor a red touch. Only adds light."),
+    ("Light", "Contact shadows", "video", "shadows", 0, [0, 1, 2], ["Off", "Soft", "Strong"],
+     "Characters and furniture throw a short shadow, as from a lamp above."),
+    ("Light", "Floor reflections", "video", "reflect", 0, [0, 1, 2, 3], ["Off", "Soft", "Waxed", "Mirror"],
+     "Floors reflect what stands on them, more at a flat angle. Only what is in the picture can be reflected."),
+    ("Light", "Glow", "video", "bloom", 0, [0, 1, 2, 3], ["Off", "Low", "Medium", "High"],
+     "Bright parts (lamps, windows, sky) glow into what is around them."),
+    ("Light", "Outlines", "video", "outline", 0, [0, 1, 2], ["Off", "Thin", "Thick"],
+     "Dark lines around characters and things, like the cartoon."),
+    ("Light", "Depth of field", "video", "dof", 0, [0, 1, 2, 3], ["Off", "Low", "Medium", "High"],
+     "Scenery far behind the player is out of focus."),
+    ("Light", "Light quality", "video", "light_quality", 1, [0, 1, 2], ["Low", "Medium", "High"],
+     "Samples and resolution of ambient occlusion, bounced light and shadows. Low is enough for a weak graphics card."),
+    ("Colour", "Look", "video", "look", 0, [0, 1, 2, 3, 4, 5, 6], ["Original", "Vivid", "Cinema", "Soft", "Night", "Black and white", "Old tape"],
+     "Changes all colours at once. Original: the colours of the disc. Hold F2 to compare."),
+    ("Colour", "Brightness", "video", "brightness", 100, PCT, _pct,
+     "Overall brightness."),
+    ("Colour", "Contrast", "video", "contrast", 100, PCT, _pct,
+     "Difference between dark and bright."),
+    ("Colour", "Saturation", "video", "saturation", 100, SAT, _pct,
+     "How strong the colours are. 0 % is black and white."),
+    ("Colour", "Gamma", "video", "gamma", 100, PCT, _pct,
+     "Brightness of the middle tones: higher shows more in dark levels."),
+    ("Colour", "Temperature", "video", "temperature", 0, TEMP, _temp,
+     "Colder (blue) or warmer (orange) picture."),
+    ("Colour", "Sharpening", "video", "sharpen", 0, [0, 1, 2, 3], ["Off", "Low", "Medium", "High"],
+     "Clearer edges and texture detail."),
+    ("Colour", "Dark corners", "video", "vignette", 0, [0, 1, 2], ["Off", "Soft", "Strong"],
+     "The corners of the picture get darker."),
+    ("Colour", "Film grain", "video", "grain", 0, [0, 1, 2], ["Off", "Soft", "Strong"],
+     "Fine moving grain, as on film."),
+    ("Colour", "Screen", "video", "screen", 0, [0, 1, 2, 3], ["Plain", "Scanlines", "CRT", "Curved CRT"],
+     "Scanlines or an old television. Best at a high internal resolution and in fullscreen."),
     ("Audio", "Volume", "audio", "volume", 100, VOL, _pct, "Master volume."),
     ("Audio", "Music", "audio", "music", 100, VOL, _pct, "Background music."),
     ("Audio", "Sound effects", "audio", "sfx", 100, VOL, _pct, "Effects and ambient sounds."),
@@ -381,7 +424,7 @@ SETTINGS = [
     ("Enhancements", "Final Level Behavior", "game", "final_level", 1, BOOL, ["Default", "Enhanced"],
      "Enhanced: after the last puzzle piece you stay in the level; the TV in the house starts Reptar 2010. Default: straight on."),
 ]
-TABS = ["Display", "Video", "Audio", "Game/Input", "Enhancements"]
+TABS = ["Display", "Video", "Light", "Colour", "Audio", "Game/Input", "Enhancements"]
 # sub-heading drawn above a row, like the in-game menu's `section` field: label -> heading
 SECTIONS = {"Frame overlap": "Fixes", "Volume": "Audio", "Chatter Frequency": "Fixes/Enhancements",
             "Real-time game step": "Game", "Right-stick camera": "Input"}

@@ -171,7 +171,25 @@ typedef struct {
     int smooth;          /* 1 = bilinear upscaling, 0 = sharp pixels */
     int aa;              /* anti-aliasing at present (D3D11): 0 off, 1 downsample (area filter), 2 downsample + FXAA */
     int aniso;           /* anisotropic filtering (GPU renderer): most texel taps per pixel, 1 off, 2 / 4 / 8 / 16 */
-    int ao;              /* ambient occlusion / contact shadows (D3D11 renderer): 0 off, 1 soft, 2 strong */
+    /* light over the finished 3D picture (light_d3d11.c), all 0 = as on the console */
+    int ao;              /* ambient occlusion: 0 off, 1 soft, 2 strong, 3 very strong */
+    int ao_range;        /* how far from a corner it reaches: 0 near, 1 medium, 2 far */
+    int gi;              /* light bounced off coloured surfaces: 0 off .. 3 strong */
+    int shadows;         /* contact shadows from a light above: 0 off, 1 soft, 2 strong */
+    int reflect;         /* reflections on floors: 0 off .. 3 mirror */
+    int bloom;           /* glow around bright parts: 0 off .. 3 strong */
+    int outline;         /* drawn outlines: 0 off, 1 thin, 2 thick */
+    int dof;             /* far scenery out of focus: 0 off .. 3 strong */
+    int light_quality;   /* samples and resolution of the above: 0 low, 1 medium, 2 high */
+    /* the picture's colours at present time (present_d3d11.c grade), neutral = as on the console */
+    int look;            /* 0 original, 1 vivid, 2 cinema, 3 soft, 4 night, 5 black and white, 6 old tape */
+    int brightness, contrast, saturation, gamma;   /* percent, 100 = neutral */
+    int temperature;     /* -50 cold .. 0 .. 50 warm */
+    int sharpen;         /* 0 off .. 3 strong */
+    int vignette;        /* darker corners: 0 off, 1 soft, 2 strong */
+    int grain;           /* film grain: 0 off, 1 soft, 2 strong */
+    int screen;          /* 0 plain, 1 scanlines, 2 CRT, 3 CRT with curved glass */
+    int plain;           /* while F2 is held: none of the light and colour options (to compare; not saved) */
     int msaa;            /* MSAA samples on the GPU renderer's target: 1 off, 2 / 4 / 8 */
     int internal;        /* internal resolution multiplier for 3D/2D drawing, 1..MAX_INTERNAL */
     int late_present;    /* 1 = show each hi-res frame one present later so raster workers overlap the guest */

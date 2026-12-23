@@ -23,11 +23,12 @@ void tex_bind(void *ctx);          /* texpack.c: atlas (t2), records (t3), sampl
 
 /* depth check modes of a draw: none / write z always (room geometry, fills with z 0) / keep the pixel only where
    it is not more than the depth gap behind the stored depth (world objects; ps_test widens z per pixel) */
-enum { HW_DM_NONE, HW_DM_WRITE, HW_DM_TEST, HW_DM_CLEAR, HW_DM_WNT, HW_DM_HUD, HW_DM_HTEST, HW_DM_TW };   /* CLEAR: fills (depth 0 = nothing);
+enum { HW_DM_NONE, HW_DM_WRITE, HW_DM_TEST, HW_DM_CLEAR, HW_DM_WNT, HW_DM_HUD, HW_DM_HTEST, HW_DM_TW, HW_DM_NOTE };   /* CLEAR: fills (depth 0 = nothing);
    TW: object tested like TEST, then stores its own depth pushed back by (room gap - object gap) (opt.objsort);
    WNT: room piece with an unsure corner depth: writes depth like WRITE but is never hidden by the room test;
    HUD: 2D overlay drawn after the 3D scene, writes depth 1.0 (nothing later with 3D corners paints over it);
-   HTEST: polygon with some 3D corners but no usable depth: hidden only on HUD pixels */
+   HTEST: polygon with some 3D corners but no usable depth: hidden only on HUD pixels;
+   NOTE: drawn as it comes, its depth only noted for the light options (gpu.c light_note) */
 
 enum {
     HWF_DEPTH = 3, HWF_TEX = 4, HWF_RAW = 8, HWF_SEMI = 16, /* semi mode at bits 5-6 */

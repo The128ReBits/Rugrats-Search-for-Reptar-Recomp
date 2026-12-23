@@ -71,6 +71,12 @@ static inline uint32_t mem_r32(uint32_t a) {
     if (is_scratch(a)) { uint32_t v; memcpy(&v, scratch + (a & 0x3FC), 4); return v; }
     return io_read(a & ~3u, 4);
 }
+
+/* the y half of a screen position was stored at dst, loaded from src (recomp.py TAG_COPIES): x went before it, so the
+   word is whole now and takes the tag of the word it came from (subpx_tag_cp compares the values) */
+static inline void subpx_tag_cph(uint32_t dst, uint32_t src) {
+    if (src < 0xFFFFFF00u && tag_src(src)) subpx_tag_cp(dst - 2, src - 2, mem_r32(dst - 2));
+}
 static inline uint32_t mem_r16(uint32_t a) {
     if (is_ram(a)) { uint16_t v; memcpy(&v, ram + (a & 0x7FFFFE), 2); return v; }
     if (is_scratch(a)) { uint16_t v; memcpy(&v, scratch + (a & 0x3FE), 2); return v; }

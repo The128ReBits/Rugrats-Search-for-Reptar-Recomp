@@ -23,12 +23,19 @@ typedef struct {
     int tight;                      /* MI_ACTION: right under the row above (no empty row before it) */
 } MenuItem;
 #include "plat.h"
+#ifdef PLAT_D3D11   /* light and colours exist in this renderer only */
+#define PICTURE_T T_LIGHT, T_COLOUR,
+#define PICTURE_TAB "Light", "Colour",
+#else
+#define PICTURE_T
+#define PICTURE_TAB
+#endif
 #ifndef RT_OVERLAYS
-enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_ENH, T_DEBUG, T_COUNT, T_ACTIONS = T_COUNT };
-static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input", "Enhancements", "Debug" };
+enum { T_DISPLAY, T_VIDEO, PICTURE_T T_AUDIO, T_GAME, T_ENH, T_DEBUG, T_COUNT, T_ACTIONS = T_COUNT };
+static const char *const tab_names[T_COUNT] = { "Display", "Video", PICTURE_TAB "Audio", "Game/Input", "Enhancements", "Debug" };
 #else   /* another game on this engine (overlay.h): no rows about this game's own fixes and levels */
-enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_COUNT, T_ACTIONS = T_COUNT, T_DEBUG = T_GAME };
-static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input" };
+enum { T_DISPLAY, T_VIDEO, PICTURE_T T_AUDIO, T_GAME, T_COUNT, T_ACTIONS = T_COUNT, T_DEBUG = T_GAME };
+static const char *const tab_names[T_COUNT] = { "Display", "Video", PICTURE_TAB "Audio", "Game/Input" };
 #endif
 static const char *const off_on[] = { "Off", "On" };
 #ifndef RT_OVERLAYS
@@ -45,7 +52,23 @@ static const char *const aa_names[] = { "Off", "Downsample", "Downsample + FXAA"
 static const int v_aa[] = { 0, 1, 2 };
 static const char *const aniso_names[] = { "Off", "2x", "4x", "8x", "16x" };
 static const int v_aniso[] = { 1, 2, 4, 8, 16 };
-static const char *const ao_names[] = { "Off", "Soft", "Strong" };
+#ifdef PLAT_D3D11
+static const char *const light_names[] = { "Off", "Soft", "Strong", "Very strong" };
+static const char *const range_names[] = { "Near", "Medium", "Far" };
+static const char *const quality_names[] = { "Low", "Medium", "High" };
+static const char *const bounce_names[] = { "Off", "Low", "Medium", "High" };
+static const char *const reflect_names[] = { "Off", "Soft", "Waxed", "Mirror" };
+static const char *const outline_names[] = { "Off", "Thin", "Thick" };
+static const char *const look_names[] = { "Original", "Vivid", "Cinema", "Soft", "Night", "Black and white", "Old tape" };
+static const char *const screen_names[] = { "Plain", "Scanlines", "CRT", "Curved CRT" };
+static const int v_n[] = { 0, 1, 2, 3, 4, 5, 6 };
+static const int v_pct[] = { 50, 60, 70, 80, 85, 90, 95, 100, 105, 110, 115, 120, 130, 140, 150 };
+static const int v_sat[] = { 0, 25, 50, 70, 80, 90, 100, 110, 120, 130, 150, 175, 200 };
+static const int v_temp[] = { -50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50 };
+static void show_temp(int v, char *out, int n) {
+    if (v) snprintf(out, n, "%s %d", v < 0 ? "Cold" : "Warm", abs(v)); else snprintf(out, n, "Neutral");
+}
+#endif
 static const char *const msaa_names[] = { "Off", "2x", "4x", "8x" };
 static const int v_msaa[] = { 1, 2, 4, 8 };
 static const char *const rcam_names[] = { "Off", "On", "On, auto-center" };
@@ -139,7 +162,7 @@ static MenuItem menu_items[] = {
       "Stretch 2D picks how menus, HUD and text are shown (Off looks best at 21:9).", T_DISPLAY },
     { "Stretch 2D", MI_CHOICE, &opt.stretch2d, v_bool, 2, off_on, NULL, NULL, "video", "stretch2d", NULL,
       "On: menus, HUD and text fill the wide screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).", T_DISPLAY },
-    { "Frame rate", MI_CHOICE, &opt.fps, v_fps, 7, NULL, "%d fps", NULL, "video", "fps", ap_title,
+    { "Frame rate", MI_CHOICE, &opt.fps, v_fps, 8, NULL, "%d fps", NULL, "video", "fps", ap_title,
       "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion.", T_DISPLAY },
     { "VSync", MI_CHOICE, &opt.vsync, v_bool, 2, NULL, NULL, show_vsync, "video", "vsync", NULL,
       "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync.", T_DISPLAY },
@@ -157,10 +180,6 @@ static MenuItem menu_items[] = {
       "Far and slanted floors and walls stop shimmering: squeezed textures are averaged. Close-up texels stay sharp. GPU renderer.", T_VIDEO },
     { "MSAA", MI_CHOICE, &opt.msaa, v_msaa, 4, msaa_names, NULL, NULL, "video", "msaa", ap_res,
       "Smooth polygon edges by multisampling (GPU renderer). Uses a lot of video memory at high internal resolution (4x at 9x: ~2 GB).", T_VIDEO },
-#ifdef PLAT_D3D11
-    { "Ambient occlusion", MI_CHOICE, &opt.ao, v_aa, 3, ao_names, NULL, NULL, "video", "ao", NULL,
-      "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes.", T_VIDEO },
-#endif
     { "Dithering", MI_CHOICE, &opt.dither, v_dither, 3, dither_names, NULL, NULL, "video", "dither", NULL,
       "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer).", T_VIDEO },
     { "Sub-pixel 3D", MI_CHOICE, &opt.subpixel, v_rcam, 3, subpx_names, NULL, NULL, "video", "subpixel", NULL,
@@ -178,6 +197,46 @@ static MenuItem menu_items[] = {
 #else
     { "Renderer Fixes", MI_CHOICE, &opt.render_fixes, v_bool, 2, off_on, NULL, NULL, "video", "render_fixes", ap_renderfix,
       "Objects stay hidden behind nearer walls; doubled faces no longer flicker (toy store stands); a model's solid parts hide its parts behind them (toy store box tops); props right at the camera keep their faces up to the screen edge. Off: original.", T_VIDEO },
+#endif
+#ifdef PLAT_D3D11
+    { "Ambient occlusion", MI_CHOICE, &opt.ao, v_n, 4, light_names, NULL, NULL, "video", "ao", NULL,
+      "Horizon-based shadows in corners and where things touch the floor or a wall. The original has none. Hold F2 to compare. GPU renderer, needs Renderer Fixes.", T_LIGHT },
+    { "Occlusion reach", MI_CHOICE, &opt.ao_range, v_n, 3, range_names, NULL, NULL, "video", "ao_range", NULL,
+      "How far from a corner or an object the ambient occlusion reaches.", T_LIGHT },
+    { "Bounced light", MI_CHOICE, &opt.gi, v_n, 4, bounce_names, NULL, NULL, "video", "gi", NULL,
+      "Coloured surfaces light up what is next to them: a red wall gives the floor a red touch. Only adds light.", T_LIGHT },
+    { "Contact shadows", MI_CHOICE, &opt.shadows, v_n, 3, light_names, NULL, NULL, "video", "shadows", NULL,
+      "Characters and furniture throw a short shadow, as from a lamp above.", T_LIGHT },
+    { "Floor reflections", MI_CHOICE, &opt.reflect, v_n, 4, reflect_names, NULL, NULL, "video", "reflect", NULL,
+      "Floors reflect what stands on them, more at a flat angle. Only what is in the picture can be reflected.", T_LIGHT },
+    { "Glow", MI_CHOICE, &opt.bloom, v_n, 4, bounce_names, NULL, NULL, "video", "bloom", NULL,
+      "Bright parts (lamps, windows, sky) glow into what is around them.", T_LIGHT },
+    { "Outlines", MI_CHOICE, &opt.outline, v_n, 3, outline_names, NULL, NULL, "video", "outline", NULL,
+      "Dark lines around characters and things, like the cartoon.", T_LIGHT },
+    { "Depth of field", MI_CHOICE, &opt.dof, v_n, 4, bounce_names, NULL, NULL, "video", "dof", NULL,
+      "Scenery far behind the player is out of focus.", T_LIGHT },
+    { "Light quality", MI_CHOICE, &opt.light_quality, v_n, 3, quality_names, NULL, NULL, "video", "light_quality", NULL,
+      "Samples and resolution of ambient occlusion, bounced light and shadows. Low is enough for a weak graphics card.", T_LIGHT },
+    { "Look", MI_CHOICE, &opt.look, v_n, 7, look_names, NULL, NULL, "video", "look", NULL,
+      "Changes all colours at once. Original: the colours of the disc. Hold F2 to compare.", T_COLOUR },
+    { "Brightness", MI_CHOICE, &opt.brightness, v_pct, 15, NULL, "%d%%", NULL, "video", "brightness", NULL,
+      "Overall brightness.", T_COLOUR },
+    { "Contrast", MI_CHOICE, &opt.contrast, v_pct, 15, NULL, "%d%%", NULL, "video", "contrast", NULL,
+      "Difference between dark and bright.", T_COLOUR },
+    { "Saturation", MI_CHOICE, &opt.saturation, v_sat, 13, NULL, "%d%%", NULL, "video", "saturation", NULL,
+      "How strong the colours are. 0 % is black and white.", T_COLOUR },
+    { "Gamma", MI_CHOICE, &opt.gamma, v_pct, 15, NULL, "%d%%", NULL, "video", "gamma", NULL,
+      "Brightness of the middle tones: higher shows more in dark levels.", T_COLOUR },
+    { "Temperature", MI_CHOICE, &opt.temperature, v_temp, 11, NULL, NULL, show_temp, "video", "temperature", NULL,
+      "Colder (blue) or warmer (orange) picture.", T_COLOUR },
+    { "Sharpening", MI_CHOICE, &opt.sharpen, v_n, 4, bounce_names, NULL, NULL, "video", "sharpen", NULL,
+      "Clearer edges and texture detail.", T_COLOUR },
+    { "Dark corners", MI_CHOICE, &opt.vignette, v_n, 3, light_names, NULL, NULL, "video", "vignette", NULL,
+      "The corners of the picture get darker.", T_COLOUR },
+    { "Film grain", MI_CHOICE, &opt.grain, v_n, 3, light_names, NULL, NULL, "video", "grain", NULL,
+      "Fine moving grain, as on film.", T_COLOUR },
+    { "Screen", MI_CHOICE, &opt.screen, v_n, 4, screen_names, NULL, NULL, "video", "screen", NULL,
+      "Scanlines or an old television. Best at a high internal resolution and in fullscreen.", T_COLOUR },
 #endif
     { "Volume", MI_CHOICE, &opt.volume, v_vol, 11, NULL, "%d%%", NULL, "audio", "volume", NULL,
       "Master volume.", T_AUDIO, "Audio" },

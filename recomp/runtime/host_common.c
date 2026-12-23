@@ -80,6 +80,47 @@ int ini_int(const char *sec, const char *key, int def) {
     return (int)(unsigned)(neg ? 0u - n : n);   /* wraps like Windows (4294967295 = -1) */
 }
 
+/* the light and colour options (hw.h): [video] key = value, or RUGRATS_<KEY> for tests; out of range = the default */
+static const struct { const char *key; int *val, def, lo, hi; } picture_opts[] = {
+    { "ao", &opt.ao, 0, 0, 3 }, { "ao_range", &opt.ao_range, 1, 0, 2 }, { "gi", &opt.gi, 0, 0, 3 },
+    { "shadows", &opt.shadows, 0, 0, 2 }, { "reflect", &opt.reflect, 0, 0, 3 }, { "bloom", &opt.bloom, 0, 0, 3 },
+    { "outline", &opt.outline, 0, 0, 2 }, { "dof", &opt.dof, 0, 0, 3 }, { "light_quality", &opt.light_quality, 1, 0, 2 },
+    { "look", &opt.look, 0, 0, 6 }, { "brightness", &opt.brightness, 100, 50, 150 }, { "contrast", &opt.contrast, 100, 50, 150 },
+    { "saturation", &opt.saturation, 100, 0, 200 }, { "gamma", &opt.gamma, 100, 50, 150 },
+    { "temperature", &opt.temperature, 0, -50, 50 }, { "sharpen", &opt.sharpen, 0, 0, 3 },
+    { "vignette", &opt.vignette, 0, 0, 2 }, { "grain", &opt.grain, 0, 0, 2 }, { "screen", &opt.screen, 0, 0, 3 } };
+#define PICTURE_N (sizeof picture_opts / sizeof *picture_opts)
+static void picture_options(int env) {
+    for (size_t i = 0; i < PICTURE_N; i++) {
+        int v;
+        if (env) {
+            char name[40] = "RUGRATS_";
+            for (size_t k = 0; picture_opts[i].key[k]; k++) name[8 + k] = (char)(picture_opts[i].key[k] >= 'a' ? picture_opts[i].key[k] - 32 : picture_opts[i].key[k]);
+            const char *e = getenv(name);
+            if (!e) continue;
+            v = atoi(e);
+        } else v = ini_int("video", picture_opts[i].key, picture_opts[i].def);
+        *picture_opts[i].val = v < picture_opts[i].lo || v > picture_opts[i].hi ? picture_opts[i].def : v;
+    }
+}
+/* tests: RUGRATS_PICTURE="6000:ao=3,gi=0;6010:ao=0" sets these options at those frames (one run shows many) */
+void picture_test(int frame) {
+    static const char *p;
+    static int read;
+    if (!read) { read = 1; p = getenv("RUGRATS_PICTURE"); }
+    while (p && *p && atoi(p) <= frame) {
+        p = strchr(p, ':');
+        while (p && *p && *p != ';') {
+            char key[32]; int v;
+            if (sscanf(++p, "%31[a-z_]=%d", key, &v) == 2)
+                for (size_t i = 0; i < PICTURE_N; i++)
+                    if (!strcmp(key, picture_opts[i].key) && v >= picture_opts[i].lo && v <= picture_opts[i].hi) *picture_opts[i].val = v;
+            p += strcspn(p, ",;");
+        }
+        if (p && *p) p++;
+    }
+}
+
 void ini_str(const char *sec, const char *key, const char *def, char *out, size_t n) {
     const char *v = ini_find(sec, key);
     if (!n) return;
@@ -174,8 +215,7 @@ void config_load(void) {
     if (opt.aa < 0 || opt.aa > 2) opt.aa = 1;
     opt.aniso = ini_int("video", "aniso", 16);   /* 1 off, 2 / 4 / 8 / 16 (default) */
     if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 16;
-    opt.ao = ini_int("video", "ao", 0);   /* 0 off (default), 1 soft, 2 strong */
-    if (opt.ao < 0 || opt.ao > 2) opt.ao = 0;
+    picture_options(0);
     opt.msaa = ini_int("video", "msaa", 1);   /* 1 off (default), 2 / 4 / 8 */
     if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1;
     opt.internal = ini_int("video", "internal", 2);
@@ -339,7 +379,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_OBJSORT"))) opt.objsort = atoi(e) != 0;
     if ((e = getenv("RUGRATS_PERSP"))) opt.perspective = atoi(e) != 0;
     if ((e = getenv("RUGRATS_MSAA"))) { opt.msaa = atoi(e); if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1; }
-    if ((e = getenv("RUGRATS_AO"))) { opt.ao = atoi(e); if (opt.ao < 0 || opt.ao > 2) opt.ao = 0; }
+    picture_options(1);
     if ((e = getenv("RUGRATS_ANISO"))) { opt.aniso = atoi(e); if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 1; }
     if ((e = getenv("RUGRATS_AA"))) { opt.aa = atoi(e); if (opt.aa < 0 || opt.aa > 2) opt.aa = 1; }
     if ((e = getenv("RUGRATS_DITHER"))) { opt.dither = atoi(e); if (opt.dither < 0 || opt.dither > 2) opt.dither = 1; }
