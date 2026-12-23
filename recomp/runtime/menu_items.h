@@ -215,8 +215,8 @@ static MenuItem menu_items[] = {
       "jumps in every other level go much further until the game is restarted.", T_ENH },
     { "\"Let There Be Light\" Fixes", MI_CHOICE, &opt.light_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "light_fixes", NULL,
       "Fixed: the power is out, so the kitchen ceiling fan stands still and various objects that kept their daytime "
-      "colours get night colours; hedges shed leaves instead of stray markers; the stair banister is whole as "
-      "in the house; the garage windows show the night sky. Original: as on the disc.", T_ENH },
+      "colours get night colours; hedges shed leaves; the stair banister is whole as "
+      "in the house; the garage windows show the night sky; the oven has its front. Original: as on the disc.", T_ENH },
     { "Cookie Race Fixes", MI_CHOICE, &opt.cookie_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "cookie_fixes", NULL,
       "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is "
       "back and the trash can and rug are where they belong; the cookie bowl and tray sit on the kitchen table; the "

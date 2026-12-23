@@ -1209,6 +1209,12 @@ room 27 (hook on the room draw `80033818`). Its three one-colour palettes get db
 own room polygons use in place of the hub's (55dd -> 4cdd, 559d -> 4c9d, 561d -> 4d1d). Not drawn once the power is back
 on in the ending cutscene.
 
+Oven front part (2026-12-22, debug `RUGRATS_OVENFRONT=0` = this part off, `RUGRATS_OVENLOG=1` logs; `runtime/ltbl_oven.c`):
+the oven next to the fridge is an open box in the dark kitchen (object 1061, the night copy of the house's object 221,
+lacks the two door triangles; same on a PS1). The level also loads model 221, for the lit kitchen of its ending cutscene,
+with its own night picture and palette of the door, so the two triangles are taken from there: the object is drawn with a
+copy of its model (at 0x807FE000 in the RAM extension) that has them added. Nothing is kept between frames.
+
 Stair banister part (2026-12-03, debug `RUGRATS_LTBLSTAIRS=0` = this part off; `runtime/crbath.c` build_stairs,
 `RUGRATS_CRLOG=1` logs, `RUGRATS_CRDUMP=<dir>` writes the served files): every other house level (the house, Chuckie's
 Glasses, Cookie Race, Egg Hunt, db 22) builds the banister down the stairs from four models made for it (objects 129,

@@ -1465,7 +1465,7 @@
     {
       "id": "game_light_fixes",
       "label": "\"Let There Be Light\" Fixes",
-      "help": "Fixed: the power is out in Let There Be Light, so the kitchen ceiling fan stands still and various objects that kept their daytime colours get night colours; hedges shed leaves instead of stray markers; the stair banister is whole as in the house; the garage windows show the night sky. Original: as on the disc.",
+      "help": "Fixed: the power is out in Let There Be Light, so the kitchen ceiling fan stands still and various objects that kept their daytime colours get night colours; hedges shed leaves instead of stray markers; the stair banister is whole as in the house; the garage windows show the night sky; the kitchen oven has its front. Original: as on the disc.",
       "group": "Enhancements",
       "choices": [
         {

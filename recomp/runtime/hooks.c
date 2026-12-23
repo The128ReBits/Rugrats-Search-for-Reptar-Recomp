@@ -4498,6 +4498,16 @@ int rt_hook_80031b84(void) {
         if (obj_trace) rt_logf("f%u objtrace %08x draw (ra %08x, stamp %08x now %08x, gp+194 %d)\n", present_count, cpu.r[4], cpu.r[31],
                                mem_r32(cpu.r[4] + 0x60), mem_r32(0x800C3F24u), (int16_t)mem_r16(0x800C3E80u + 0x194));
     }
+    if (!in) {   /* "Let There Be Light" Fixes: the oven next to the fridge gets the house's front (ltbl_oven.c) */
+        uint32_t hooks_oven_front(uint32_t obj);
+        const uint32_t o = cpu.r[4], m = hooks_oven_front(o);
+        if (m) {
+            if (!obj_draw(f_80031b84, &in, DCLS_OBJ)) { in = 1; f_80031b84(); in = 0; }
+            mem_w32(o + 0x88, m);
+            near_pass = 0; near_hide = 0; near_slot = -1; obj_trace = 0;
+            return 1;
+        }
+    }
     const int outer = !in;
     const int r = obj_draw(f_80031b84, &in, DCLS_OBJ);
     if (r) { near_pass = 0; near_hide = 0; near_slot = -1; }

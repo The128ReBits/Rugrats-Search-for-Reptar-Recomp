@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RECOMP = os.path.dirname(HERE)
 RT, TOOLS = os.path.join(RECOMP, "runtime"), os.path.join(RECOMP, "tools")
 RUNTIME = ("core bios gte gpu gpu_none spu cdrom hw mdec misc hooks savestate host_common mods rla icecream hubrooms crbath "
-           "eggrival garage seasonal posefile ra").split()
+           "ltbl_oven eggrival garage seasonal posefile ra").split()
 INI = b"[game]\nwall_bonk=1\n[video]\nwidescreen=0\ninternal=1\nrenderer=0\nfps=30\noverclock=1\n[discord]\nenabled=0\n"
 IMGBLK, DIRBLK, ICONBLK = 264, 256, 72
 R_RELATIVE = 8
