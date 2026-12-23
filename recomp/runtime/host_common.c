@@ -234,6 +234,7 @@ void config_load(void) {
 #ifdef RT_OVERLAYS
     opt.pad2 = ini_int("input", "player2", 0);
     if (opt.pad2 < 0 || opt.pad2 > 2) opt.pad2 = 0;
+    opt.motion = ini_int("video", "smooth_motion", 1) != 0;
 #endif
     opt.note_fade = ini_int("audio", "note_fade", 1) != 0;
     opt.cine_music = ini_int("audio", "cine_music", 1) != 0;
@@ -406,6 +407,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;      /* debug: one part alone */
     if ((e = getenv("RUGRATS_CIRCUSJUMP"))) opt.circus_jump = atoi(e) != 0;
     if ((e = getenv("RUGRATS_CLEAN"))) opt.clean = atoi(e) != 0;
+    if ((e = getenv("RUGRATS_MOTION"))) opt.motion = atoi(e) != 0;
     if ((e = getenv("RUGRATS_CUTSMOOTHOPT"))) opt.cut_smooth = atoi(e) != 0;
     if ((e = getenv("RUGRATS_LIGHTFIXES"))) opt.light_fixes = atoi(e) != 0;
     if ((e = getenv("RUGRATS_CUSHION"))) opt.chair_cushion = atoi(e) != 0;

@@ -213,6 +213,7 @@ typedef struct {
     int first_person;    /* First Person Camera (F1 Enhancements, ini [input] first_person, default 0): eye at the player's head (hooks.c fp_*) */
     int rcam_override;   /* 1 = right-stick camera also in levels where it is off by default (hooks.c rcam_excluded) */
     int wall_bonk;       /* 1 = original: walking into a wall bonks (anim, sound, short lock); 0 = just stop */
+    int motion;          /* 1 = pictures in between the game's own 20-30 a second (gpu_lerp.c; RT_OVERLAYS builds), 0 = original */
     int cut_smooth;      /* 1 = in-engine cutscenes blended between their 18.75/s CD packets (hooks.c), 0 = original */
     int shot_walk;       /* 1 = Fixed: the walk goes back to 1x after shooting while walking; 0 = original (stays 2x) */
     int circus_jump;     /* 1 = Fixed: Circus Angelicus' ride state (gp+0xd50) is cleared outside db 11; 0 = original (long jumps carry over) */

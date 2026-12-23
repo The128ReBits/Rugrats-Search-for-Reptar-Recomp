@@ -263,6 +263,10 @@ static MenuItem menu_items[] = {
 #endif
     { "Note Fade-out", MI_CHOICE, &opt.note_fade, v_bool, 2, off_on, NULL, NULL, "audio", "note_fade", NULL,
       "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).", T_AUDIO },
+#if defined(RT_OVERLAYS) && defined(PLAT_D3D11)
+    { "Smooth Motion", MI_CHOICE, &opt.motion, v_bool, 2, off_on, NULL, NULL, "video", "smooth_motion", NULL,
+      "On: the pictures between the game's own 20 to 30 a second are drawn too, so everything moves smoothly. Same speed, no delay. Off: original.", T_VIDEO },
+#endif
 #ifndef RT_OVERLAYS
     { "Cutscene Music", MI_CHOICE, &opt.cine_music, v_bool, 2, shotwalk_names, NULL, NULL, "audio", "cine_music", NULL,
       "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should. "

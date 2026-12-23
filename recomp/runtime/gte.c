@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "hw.h"
+#include "gpu_lerp.h"
 
 typedef struct { int16_t x, y, z; } V3;
 
@@ -18,7 +19,7 @@ static int16_t SXY[4][2]; /* fifo 0..2, [3] unused */
 static int16_t SXF[3][2];
 static uint8_t SXK[3];
 static float SXZ[3];   /* 4096*4096/z of each entry (-1 unknown): tags carry the exact depth too */
-static float SXP[3][3]; static uint8_t SXPK[3];   /* camera-space point of each entry (SXPK 0 unknown) */
+static float SXP[3][4]; static uint8_t SXPK[3];   /* camera-space point of each entry (SXPK 0 unknown), [3]: vertex id (gpu_lerp.h) */
 void subpx_tag_p3(const float *p);
 const float *subpx_tag_p3out(void);
 void subpx_tag(uint32_t addr, uint32_t val, int has, int fx, int fy);
@@ -397,6 +398,7 @@ static void rtp(int i, int last) {
     SXZ[2] = z > 0 ? (float)(4096.0 * 4096.0 / (double)z) : -1.0f;
     memcpy(SXP[0], SXP[1], sizeof SXP[0]); memcpy(SXP[1], SXP[2], sizeof SXP[1]); SXPK[0] = SXPK[1]; SXPK[1] = SXPK[2];
     SXP[2][0] = (float)(x / 4096.0); SXP[2][1] = (float)(y / 4096.0); SXP[2][2] = (float)(z / 4096.0); SXPK[2] = (uint8_t)sf;
+    SXP[2][3] = opt.motion ? (float)lerp_vid(V[i].x, V[i].y, V[i].z) : 0;
     SXF[2][0] = (int16_t)(precise ? (int)floor(fxp * 256.0 + 0.5) : 0);
     SXF[2][1] = (int16_t)(precise ? (int)floor(fyp * 256.0 + 0.5) : 0);
     if (last) {

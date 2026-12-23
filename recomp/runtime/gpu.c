@@ -5,6 +5,7 @@
 #include "fastmath.h"
 #include "hw.h"
 #include "gpu_d3d11.h"
+#include "gpu_lerp.h"
 #include "plat.h"
 
 uint16_t vram[512 * 1024];
@@ -331,7 +332,7 @@ static inline uint16_t rgb15(int r, int gg, int b, int x, int y, int dith) {
 /* ---- triangles ------------------------------------------------------ */
 /* fx/fy: sub-pixel offset in 1/256 px (hi-res only); iz: 4096 / camera z for the depth check, dm: depth mode
    of the primitive (DM_*, same in all its vertices) */
-typedef struct { int x, y, r, g, b, u, v; int fx, fy; float iz; int dm; int oid; float zl; float izn; float pw; uint32_t seq; float uf, vf; float zs; } Vtx;   /* pw: perspective weight (1/z), 0 = affine */   /* izn: see gpu_room_obj_wnt */   /* oid: model id (objsort), 0 = none */
+typedef struct { int x, y, r, g, b, u, v; int fx, fy; float iz; int dm; int oid; float zl; float izn; float pw; uint32_t seq; float uf, vf; float zs; uint32_t vid; } Vtx;   /* pw: perspective weight (1/z), 0 = affine */   /* izn: see gpu_room_obj_wnt */   /* oid: model id (objsort), 0 = none */
 /* zl (room polygons, same in all vertices): depth_reach of the polygon's nearest corner, see gpu_room_obj */
 enum { DM_NONE, DM_WRITE, DM_TEST, DM_WNT = 4, DM_HUD = 5, DM_HTEST = 6, DM_TW = 7 };   /* values = HW_DM_* (gpu_d3d11.h); WNT: writes
    depth, skips the room test; HUD / HTEST: HUD protection (see exec_poly); TW: object test + store (objsort_store) */
@@ -424,9 +425,9 @@ static inline uint32_t subpx_hash(uint32_t k) { return (k * 2654435761u) >> (32 
    Kept also for points clamped at the screen limit or behind the camera, whose screen position says nothing about
    where they are (see clamp_uv in exec_poly). Same side channel as the depth: tp_in is stored by the next subpx_tag /
    subpx_tag_reg, tp_out is the last hit's. */
-typedef struct { float p[3]; uint8_t ok; } TagP;
+typedef struct { float p[4]; uint8_t ok; } TagP;   /* p[3]: id of the model vertex (gpu_lerp.h), 0 = none */
 static TagP tp_in, tp_out;
-void subpx_tag_p3(const float *p) { if (p) { tp_in.p[0] = p[0]; tp_in.p[1] = p[1]; tp_in.p[2] = p[2]; tp_in.ok = 1; } else tp_in.ok = 0; }
+void subpx_tag_p3(const float *p) { if (p) { tp_in.p[0] = p[0]; tp_in.p[1] = p[1]; tp_in.p[2] = p[2]; tp_in.p[3] = p[3]; tp_in.ok = 1; } else tp_in.ok = 0; }
 const float *subpx_tag_p3out(void) { return tp_out.ok ? tp_out.p : NULL; }
 #define TP_STORE(d) do { (d) = tp_in; tp_in.ok = 0; } while (0)
 static struct { uint32_t addr, val, gen; int32_t fx, fy; uint8_t has; float iz; TagP p3; } subpx_at[1 << TAG_BITS];   /* 32-bit: split points move far */
@@ -1035,7 +1036,7 @@ void subpx_split(int n, const uint32_t *v, const uint32_t *src, int nm, const in
         float zm;
         subpx_mid_ex(a, b, m, e[ia][0] >= 0 ? e[ia] : NULL, e[ib][0] >= 0 ? e[ib] : NULL, o, ez[ia], ez[ib], &zm);
         val[n + i] = m; e[n + i][0] = o[0]; e[n + i][1] = o[1]; e[n + i][2] = o[2]; ez[n + i] = zm;
-        ep[n + i].ok = ep[ia].ok && ep[ib].ok;
+        ep[n + i].ok = ep[ia].ok && ep[ib].ok; ep[n + i].p[3] = 0;
         for (int c = 0; c < 3; c++) ep[n + i].p[c] = 0.5f * (ep[ia].p[c] + ep[ib].p[c]);
         if (gpu_cmdlog && getenv("RUGRATS_SPLITLOG"))   /* debug: every split point */
             rt_logf("SPLIT m %08x <- %08x [%d %d,%d z%.3f] + %08x [%d %d,%d z%.3f] -> %d,%d z%.3f n%d i%d\n", m, a, e[ia][0], e[ia][1],
@@ -1820,6 +1821,14 @@ static void hw_tex_read(int tpx, int tpy, int depth, int clutx, int cluty) {
     hw_note_read(tpx, tpy, tpx + (depth == 0 ? 64 : depth == 1 ? 128 : 256) - 1, tpy + 255);
     if (depth < 2) hw_note_read(clutx, cluty, clutx + (depth == 0 ? 16 : 256) - 1, cluty);
 }
+/* the same for the smooth motion (gpu_lerp.c), only the part of the page that is used: games change one texture of a
+   page while they draw with the others */
+static void tex_used(const St *st, int tpx, int tpy, int depth, int clutx, int cluty, int u0, int v0, int u1, int v1) {
+    if (st->twmx | st->twmy || u1 > 255 || v1 > 255 || u0 > u1 || v0 > v1) { u0 = v0 = 0; u1 = v1 = 255; }
+    const int sh = depth == 0 ? 2 : depth == 1 ? 1 : 0;
+    lerp_read(tpx + (u0 >> sh), tpy + v0, tpx + (u1 >> sh), tpy + v1);
+    if (depth < 2) lerp_read(clutx, cluty, clutx + (depth == 0 ? 16 : 256) - 1, cluty);
+}
 
 /* Occlusion boxes (hooks.c low-wall rule, gpu_d3d11.c hw_occl_add): room boxes projected by the hook while the game
    picks the frame's rooms, as triangles {GTE screen x, y, 4096 / z}. They wait here until the frame's first room
@@ -1892,9 +1901,13 @@ static void hw_tri(const St *st, Vtx a, Vtx b, Vtx c, int textured, int gouraud,
         dm = note_ok && a.iz > 0 && b.iz > 0 && c.iz > 0 ? HW_DM_NOTE : DM_HUD;
         for (int k = 0; k < 3; k++) { const float z = p[k]->iz * (1.0f / 64); v[k].z = dm == DM_HUD ? 1.0f : z < 0.99f ? z : 0.99f; }
     }
+    lerp_ids(a.vid, b.vid, c.vid);
     if (occl_n && a.dm == DM_WRITE) occl_emit(st);   /* with the frame's first room piece: same batch, same drawing area */
     hw_add(v, 3, semi_on && st->semi == 2, dm, st->dx1, st->dy1, st->dx2, st->dy2);
-    if (textured) hw_tex_read(tpx, tpy, depth, clutx, cluty);
+    if (textured) {
+        hw_tex_read(tpx, tpy, depth, clutx, cluty);
+        tex_used(st, tpx, tpy, depth, clutx, cluty, umin, vmin, umax, vmax);
+    }
 }
 
 static void hw_quad(float x0, float y0, float x1, float y1, float u1, float v1, int r, int gg, int b,
@@ -1921,7 +1934,10 @@ static void hw_rect(const St *st, int x0, int y0, int w, int h, int r, int gg, i
     hw_quad(sq_x(st, (float)x0) * s, (float)(y0 * s), sq_x(st, (float)(x0 + w)) * s, (float)((y0 + h) * s), (float)w, (float)h,
             r, gg, b, (uint32_t)clutx | (uint32_t)cluty << 16, hw_tpage(st, st->tpx, st->tpy), fl,
             (uint32_t)(u0 & 255) | (uint32_t)(v0 & 255) << 8, semi_on && st->semi == 2, st->dx1, st->dy1, st->dx2, st->dy2);
-    if (textured) hw_tex_read(st->tpx, st->tpy, st->tdepth, clutx, cluty);
+    if (textured) {
+        hw_tex_read(st->tpx, st->tpy, st->tdepth, clutx, cluty);
+        tex_used(st, st->tpx, st->tpy, st->tdepth, clutx, cluty, u0 & 255, v0 & 255, (u0 & 255) + w - 1, (v0 & 255) + h - 1);
+    }
 }
 
 /* a line is drawn as native pixels (s x s blocks), like the software renderer */
@@ -3030,7 +3046,7 @@ static void exec_poly(uint32_t *f) {
     int quad = op & 8, tex = op & 4, gour = op & 0x10, semi_on = op & 2, raw = op & 1;
     int nv = quad ? 4 : 3;
     Vtx v[4];
-    for (int k = 0; k < 4; k++) { v[k].oid = 0; v[k].izn = 0; v[k].pw = 0; v[k].seq = poly_seq; v[k].uf = v[k].vf = 0; v[k].zs = 0; }
+    for (int k = 0; k < 4; k++) { v[k].oid = 0; v[k].izn = 0; v[k].pw = 0; v[k].seq = poly_seq; v[k].uf = v[k].vf = 0; v[k].zs = 0; v[k].vid = 0; }
     int vi[4], tagged[4] = { 0, 0, 0, 0 };
     float tiz[4] = { -1.0f, -1.0f, -1.0f, -1.0f };   /* exact depth from the tag (perspective weight) */
     TagP cp3[4] = { { { 0 }, 0 }, { { 0 }, 0 }, { { 0 }, 0 }, { { 0 }, 0 } };   /* camera-space point from the tag */
@@ -3058,6 +3074,7 @@ static void exec_poly(uint32_t *f) {
                 if (e[0]) { v[k].fx = e[1]; v[k].fy = e[2]; }
             }
             else subpx_hit += subpx_get(xy, &v[k].fx, &v[k].fy);
+            if (cp3[k].ok) v[k].vid = (uint32_t)cp3[k].p[3];
             uvf_want = tex && opt.perspective && (mid || t < 0);   /* split point: exact texture fraction (uvf_tab) */
         }
         if (gpu_cmdlog) {
@@ -3963,6 +3980,7 @@ void gpu_gp1(uint32_t v) {
         if (nx != g.disp_x || ny != g.disp_y) {
             if (glass_n) gpu_glass_flush();
             gpu_flips++;
+            if (hw_s) lerp_flip(cpu.cycles);
             if (subpx_byflip()) { subpx_gen++; subpx_noflip = 0; }
             static int fl = -1;
             if (fl < 0) fl = getenv("RUGRATS_FLIPLOG") != NULL;
@@ -4111,6 +4129,7 @@ void gpu_state(StateIO *s) {
     nl_any = 0;
     if (hw_s) {
         hw_flush();
+        lerp_reset();
         hw_mark(0, 511);
         hw_area(0, 0, 1024, 512, HWF_BLIT, 0);
         hw_flush();

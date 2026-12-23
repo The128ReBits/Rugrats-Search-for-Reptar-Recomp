@@ -27,6 +27,7 @@
 #include <string.h>
 #include "gpu_d3d11.h"
 #include "light_d3d11.h"
+#include "gpu_lerp.h"
 #include "present_d3d11.h"
 
 void rt_logf(const char *fmt, ...);
@@ -723,6 +724,7 @@ int hw_samples(void) { return S ? NS : 0; }
 void hw_end(void) {
     if (!S) return;
     hw_flush();
+    lerp_reset();
     free_target();
     S = 0;
 }
@@ -826,7 +828,7 @@ void hw_mark(int y0, int y1) {
     if (y1 > dirty_y1) dirty_y1 = y1;
 }
 
-void hw_note_read(int x0, int y0, int x1, int y1) {
+void hw_queue_read(int x0, int y0, int x1, int y1) {
     if (rd_x0 > rd_x1) { rd_x0 = x0; rd_x1 = x1; rd_y0 = y0; rd_y1 = y1; return; }
     if (x0 < rd_x0) rd_x0 = x0;
     if (x1 > rd_x1) rd_x1 = x1;
@@ -834,9 +836,12 @@ void hw_note_read(int x0, int y0, int x1, int y1) {
     if (y1 > rd_y1) rd_y1 = y1;
 }
 
+void hw_note_read(int x0, int y0, int x1, int y1) { hw_queue_read(x0, y0, x1, y1); }
+
 void hw_guard(int x0, int y0, int x1, int y1) {
     if (!S) return;
     if (x1 > 1023 || y1 > 511) { x0 = y0 = 0; x1 = 1023; y1 = 511; }
+    lerp_write(x0, y0, x1, y1);
     if (rd_x0 <= rd_x1 && !(x1 < rd_x0 || x0 > rd_x1 || y1 < rd_y0 || y0 > rd_y1)) hw_flush();
     hw_mark(y0, y1);
 }
@@ -959,28 +964,19 @@ static void cover_add(Cover *c, const HwVert *v, int n, int room) {
     if (!room && cover_n(c->flat) >= 173) { memset(c->room, 0, sizeof c->room); memset(c->flat, 0, sizeof c->flat); }
 }
 
-void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, int cy1) {
-    if (!S || n <= 0) return;
-    if (!dsv) dm = HW_DM_NONE;
+/* a draw as it is, joined with an earlier one of the same state where that changes nothing */
+enum { ADD_MAX = 6 };   /* most vertices of one draw (a quad) */
+void hw_queue(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, int cy1) {
     if (nverts + n > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
-    if (n > VB_MAX) return;
     int K = -1;
     for (int i = nruns - 1; i >= 0 && i >= nruns - LOOK_RUNS; i--)
         if (runs[i].sub == sub && runs[i].dm == dm && runs[i].x0 == cx0 && runs[i].y0 == cy0 && runs[i].x1 == cx1 && runs[i].y1 == cy1) { K = i; break; }
         else if (!run_merge()) break;
     float bb[4];
     tri_box(v, n, bb);
-    if (v->flags & (HWF_FILL | HWF_BLIT)) cover_add(cover_at((int)bb[0] / S, (int)bb[1] / S), v, n, 0);
-    else {
-        Cover *c = cover_at(cx0, cy0);
-        c->x = cx0; c->y = cy0; c->w = cx1 - cx0 + 1; c->h = cy1 - cy0 + 1;
-        if (dm == HW_DM_WRITE || dm == HW_DM_WNT || dm == HW_DM_TW || dm == HW_DM_NOTE) cover_add(c, v, n, 1);
-        else if (dm != HW_DM_TEST && dm != HW_DM_HTEST && !(v->flags & HWF_SEMI)) cover_add(c, v, n, 0);
-    }
     int join = K >= 0 && K == nruns - 1 && dm != HW_DM_TW;   /* old rule: right after a run with the same state */
     if (!join && K >= 0 && run_merge()) join = seg_clear(K, dm == HW_DM_TW, v, n, bb);
     memcpy(verts + nverts, v, (size_t)n * sizeof *v);
-    for (int t = 0; t + 3 <= n; t += 3) tex_tag(verts + nverts + t, cx0, cy0, cx1, cy1);   /* texture packs; also clears rep for all */
     if (join) {
         runs[K].n += n;
         float *rb = run_bb[K];
@@ -1004,6 +1000,25 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
         run_segl[K] = nsegs++;
     }
     nverts += n;
+}
+
+void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, int cy1) {
+    if (!S || n <= 0 || n > ADD_MAX) return;
+    if (!dsv) dm = HW_DM_NONE;
+    if (v->flags & (HWF_FILL | HWF_BLIT)) {
+        float bb[4];
+        tri_box(v, n, bb);
+        cover_add(cover_at((int)bb[0] / S, (int)bb[1] / S), v, n, 0);
+    } else {
+        Cover *c = cover_at(cx0, cy0);
+        c->x = cx0; c->y = cy0; c->w = cx1 - cx0 + 1; c->h = cy1 - cy0 + 1;
+        if (dm == HW_DM_WRITE || dm == HW_DM_WNT || dm == HW_DM_TW || dm == HW_DM_NOTE) cover_add(c, v, n, 1);
+        else if (dm != HW_DM_TEST && dm != HW_DM_HTEST && !(v->flags & HWF_SEMI)) cover_add(c, v, n, 0);
+    }
+    HwVert o[ADD_MAX];
+    memcpy(o, v, (size_t)n * sizeof *v);
+    for (int t = 0; t + 3 <= n; t += 3) tex_tag(o + t, cx0, cy0, cx1, cy1);   /* texture packs; also clears rep for all */
+    if (!lerp_note(o, n, sub, dm, cx0, cy0, cx1, cy1)) hw_queue(o, n, sub, dm, cx0, cy0, cx1, cy1);
 }
 
 /* RUGRATS_ANISOSHOW=1 (debug): pixels that take anisotropic taps are drawn red */
@@ -1342,6 +1357,7 @@ static void copy_piece(int sx, int sy, int dx, int dy, int w, int h) {
 /* VRAM -> VRAM copy of the detailed pixels (mask bits are not checked here) */
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
     if (!S) return;
+    lerp_copy(sx, sy, dx, dy, w, h);
     hw_flush();
     copy_piece(sx, sy, dx, dy, w, h);
     hw_mark(dy, dy + h - 1);
@@ -1358,6 +1374,7 @@ static ID3D11ShaderResourceView *view_lit(int x, int y, int w, int h) {
 /* the whole hi-res picture, with the shown part as on the screen, for the CPU to read (unmap staging after) */
 static int map_picture(D3D11_MAPPED_SUBRESOURCE *m) {
     if (!S) return 0;
+    lerp_exact();
     hw_flush();
     if (!staging) {
         D3D11_TEXTURE2D_DESC t = { 0 };
@@ -1410,6 +1427,7 @@ const uint16_t *hw_readback(void) {
    batched work first and waits for the GPU (used rarely: save states, scale changes, first read of a GPU-only area). */
 int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out) {
     if (!S || x0 > x1 || y0 > y1) return 0;
+    lerp_exact();
     hw_flush();
     if (!staging) {
         D3D11_TEXTURE2D_DESC t = { 0 };
@@ -1507,6 +1525,7 @@ void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, in
     if (!S) return;
     gt_frame_start();
     oc_read();
+    lerp_present(S, &sx, &sy, w, h);
     hw_flush();
     if (NS > 1) {   /* resolve only the shown region (wraps at the VRAM edge: clamp, like the view) */
         int rx = sx * S - 2, ry = sy * S - 2, rw = w * S + 4, rh = h * S + 4;   /* + 2 px: filters read the border */
