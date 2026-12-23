@@ -183,6 +183,14 @@ dr_flac (public domain / MIT-0), each licence in its files).
   "nocash" Korth and contributors).
 - [PCSX-Redux](https://github.com/grumpycoders/pcsx-redux) was used as a reference to compare behaviour while
   debugging; none of its code is included.
+- TempleOS Edition: [TempleOS](https://templeos.org) is the work of Terry A. Davis, who put it in the public domain. Its
+  own source and documentation, read through the
+  [cia-foundation archive](https://github.com/cia-foundation/TempleOS/tree/archive), showed how to load and run the game
+  there, and `tos_play.py` carries part of its 8x8 font.
+- Jack Whitham's 2015 [port of Frotz to TempleOS](https://github.com/jwhitham/frotz) and his article
+  [Porting third-party programs to TempleOS](https://www.jwhitham.org/2015/07/porting-third-party-programs-to-templeos.html)
+  showed that a compiled C program can be started there by a small HolyC loader, the approach used here. None of his code
+  is included.
 - Pull requests: [The128ReBits](https://github.com/The128ReBits) (every disc in its own language, HD texture packs,
   ambient occlusion, steadier pacing) and [Xarishark](https://github.com/Xarishark) (Discord status in RecompLauncher).
 - Bug reports, ideas and feedback on GitHub: [flamespeedy](https://github.com/flamespeedy),

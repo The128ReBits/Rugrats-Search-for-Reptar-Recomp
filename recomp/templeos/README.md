@@ -56,3 +56,13 @@ in this folder (`libc_tos.c`, `math_tos.c`, `include/`), and puts it on a raw CD
 the HolyC side: it loads the program, draws the frames and passes keys, clock and disk blocks. `host_tos.c` reduces the
 picture to 16 colours, `sound_tos.c` drives the sound card, `start.S` is the entry point. `tos_play.py` makes the
 virtual machine and starts the game by reading TempleOS's screen. `mkicon.py` makes `icon.txt` from a picture.
+
+## Credits
+
+- Terry A. Davis wrote TempleOS and put it in the public domain. Its source and documentation, read through the
+  [cia-foundation archive](https://github.com/cia-foundation/TempleOS/tree/archive), were the reference for `loader.HC`,
+  `start.S` and the CD layout. `tos_play.py` carries 94 characters of its 8x8 font (`Kernel/FontStd.HC`).
+- Jack Whitham's [Frotz for TempleOS](https://github.com/jwhitham/frotz) and his article
+  [Porting third-party programs to TempleOS](https://www.jwhitham.org/2015/07/porting-third-party-programs-to-templeos.html)
+  (2015) are where the approach comes from: compile the C program elsewhere and start it with a small HolyC loader. The
+  loader here was written separately; none of his code is included.
