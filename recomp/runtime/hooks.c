@@ -7876,8 +7876,8 @@ void hooks_leaf_state(StateIO *s) {
    Fix: the model record is read once from the user's disc (the game's file table 0x800B2C40, id 243 = DB01MOD.BIN:
    +0 c0de0001, +4 count, +8 count x (id << 21 | offset), records from 8 + 4 * count; record length = up to the next
    offset), offsets turned into pointers the way the game's loader does (+0 = 1, +0xc / +0x14 / +0x1c = record + offset,
-   +0x18 = 0 when it equals the face list), copied to ARCH_MESH in the port's RAM extension (after the hedge leaf's
-   4 KB slot), with a minimal object at ARCH_OBJ (+0 flags 0, +4 identity matrix, +0x18 position, +0x3b room,
+   +0x18 = 0 when it equals the face list), copied to arch_tab's mesh address in the port's RAM extension (after the hedge leaf's
+   4 KB slot), with a minimal object at its obj address (+0 flags 0, +4 identity matrix, +0x18 position, +0x3b room,
    +0x40 draw 80031b84, +0x88 model). The room draw 80033818(room, cam, rect) is hooked: in db 12, after the game drew
    room 27 (and its objects), the arch object is drawn with the same camera and rect through the normal object draw
    80031b84 (all of the port's depth / sort fixes apply; obj+0x60 = the game's frame stamp keeps it to one draw).
@@ -7888,19 +7888,22 @@ void hooks_leaf_state(StateIO *s) {
    CLUTs (ARCH_CLUT) and keep the neutral 0x808080 face colour, like db 12's room polygons. A face whose CLUT is not
    in the table, or a db 12 CLUT whose entry 0 is 0 (transparent: VRAM not as expected), skips the arch.
    Not drawn while the power is back on (night_want(): the ending cutscene's lit kitchen, room 44).
+   Second arch (2026-12-22, user: "squares of the ceiling" missing): the passage kitchen -> laundry room (room 34) has
+   the same kind of piece, object 416 = bank id 0x17d at 33291,-3591,17404. db 12 does list that object there, but its
+   bank lacks the model too, so it has a dummy mesh and no draw function. Same colours, same treatment; turned 90 degrees.
    RUGRATS_KITCHENARCH=0 = this part off; RUGRATS_ARCHLOG=1 logs the load and the first draws. */
-#define ARCH_OBJ   0x807FF400u
-#define ARCH_MESH  0x807FF500u
-#define ARCH_MAX   0x400u
+#define ARCH_N     2
+#define ARCH_MAX   0x200u        /* both records are 464 bytes */
 #define ARCH_FILE  243u          /* DATA/DB01/DB01MOD.BIN */
-#define ARCH_ID    0x17au
-#define ARCH_ROOM  27u
-static const int32_t arch_pos[3] = { 29706, -3597, 4102 };
+static const struct { uint32_t room, id, obj, mesh; uint16_t prop; uint8_t turned; int32_t pos[3]; } arch_tab[ARCH_N] = {
+    { 27, 0x17a, 0x807FF400u, 0x807FF500u, 205, 0, { 29706, -3597, 4102 } },
+    { 34, 0x17d, 0x807FFD00u, 0x807FF700u, 416, 1, { 33291, -3591, 17404 } },   /* turned: matrix rows (0,0,1) (0,1,0) (-1,0,0) */
+};
 static const uint16_t arch_clut[][2] = { { 0x55dd, 0x4cdd }, { 0x559d, 0x4c9d }, { 0x561d, 0x4d1d } };
-static uint8_t arch_rec[ARCH_MAX];
-static uint32_t arch_len;
-static uint32_t arch_index;
-static int arch_state;           /* 0 = not loaded yet, 1 = loaded, -1 = failed (never retried) */
+static uint8_t arch_rec[ARCH_N][ARCH_MAX];
+static uint32_t arch_len[ARCH_N];
+static uint32_t arch_index[ARCH_N];
+static int arch_state[ARCH_N];   /* 0 = not loaded yet, 1 = loaded, -1 = failed (never retried) */
 static int arch_file_read(uint32_t lba, uint32_t size, uint32_t off, uint8_t *out, uint32_t n) {
     if (off + n > size) return 0;
     uint8_t sec[2352];
@@ -7952,28 +7955,29 @@ static int mod_rec_load(uint32_t file, uint32_t id, uint8_t *rec, uint32_t max, 
     if (lg) rt_logf("%s: model %03x from the disc, %u bytes, %u vertices, bank index %u\n", tag, id, len, nv, idx);
     return 1;
 }
-static void arch_load(int lg) {
-    arch_state = mod_rec_load(ARCH_FILE, ARCH_ID, arch_rec, ARCH_MAX, &arch_len, &arch_index, "arch", lg) ? 1 : -1;
+static void arch_load(int n, int lg) {
+    arch_state[n] = mod_rec_load(ARCH_FILE, arch_tab[n].id, arch_rec[n], ARCH_MAX, &arch_len[n], &arch_index[n], "arch", lg) ? 1 : -1;
 }
 /* write the model (pointers, night CLUTs) and the object to the RAM extension; 0 = can't (skip the arch) */
-static int arch_write(int lg) {
+static int arch_write(int n, int lg) {
+    const uint32_t obj = arch_tab[n].obj, mesh = arch_tab[n].mesh, len = arch_len[n];
     uint8_t m[ARCH_MAX];
-    memcpy(m, arch_rec, arch_len);
+    memcpy(m, arch_rec[n], len);
     uint32_t w;
     w = 1; memcpy(m, &w, 4);
-    w = arch_index; memcpy(m + 4, &w, 4);
+    w = arch_index[n]; memcpy(m + 4, &w, 4);
     const uint32_t fo = arch_rd32(m + 0x1c);
     if (arch_rd32(m + 0x18) == fo) { w = 0; memcpy(m + 0x18, &w, 4); }
-    else { w = ARCH_MESH + arch_rd32(m + 0x18); memcpy(m + 0x18, &w, 4); }
-    for (int k = 0xc; k <= 0x1c; k += 8) { w = ARCH_MESH + arch_rd32(m + k); memcpy(m + k, &w, 4); }
+    else { w = mesh + arch_rd32(m + 0x18); memcpy(m + 0x18, &w, 4); }
+    for (int k = 0xc; k <= 0x1c; k += 8) { w = mesh + arch_rd32(m + k); memcpy(m + k, &w, 4); }
     uint32_t a = fo;                                     /* face groups: type low 16, count high 16; 0xff ends */
-    for (int g = 0; g < 16 && a + 4 <= arch_len; g++) {
+    for (int g = 0; g < 16 && a + 4 <= len; g++) {
         const uint32_t hd = arch_rd32(m + a), type = hd & 0xffff, cnt = hd >> 16;
         a += 4;
         if (type == 0xff || !cnt) break;
         const uint32_t st = (type == 0x34 || type == 0x24 || type == 0x3c || type == 0x2c) ? 0x18 :
                             (type == 0x30 || type == 0x20 || type == 0x28 || type == 0x38) ? 0xc : 0;
-        if (!st || a + cnt * st > arch_len) { if (lg) rt_logf("arch: face group type %x unknown\n", type); return 0; }
+        if (!st || a + cnt * st > len) { if (lg) rt_logf("arch: face group type %x unknown\n", type); return 0; }
         for (uint32_t k = 0; k < cnt; k++, a += st) {
             if (st != 0x18) continue;
             uint8_t *f = m + a;
@@ -7987,15 +7991,17 @@ static int arch_write(int lg) {
             f[0xe] = (uint8_t)to; f[0xf] = (uint8_t)(to >> 8);
         }
     }
-    for (uint32_t i = 0; i < arch_len; i++) mem_w8(ARCH_MESH + i, m[i]);
-    for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(ARCH_OBJ + i, 0);
-    mem_w16(ARCH_OBJ + 0x04, 0x1000); mem_w16(ARCH_OBJ + 0x0c, 0x1000); mem_w16(ARCH_OBJ + 0x14, 0x1000);
-    for (int i = 0; i < 3; i++) mem_w32(ARCH_OBJ + 0x18 + 4u * i, (uint32_t)arch_pos[i]);
-    mem_w8(ARCH_OBJ + 0x3b, (uint8_t)ARCH_ROOM);
-    mem_w32(ARCH_OBJ + 0x40, 0x80031b84u);
-    mem_w32(ARCH_OBJ + 0x88, ARCH_MESH);
-    mem_w16(ARCH_OBJ + 0x96, 205);
-    if (lg) rt_logf("arch: object at %08x, model at %08x\n", ARCH_OBJ, ARCH_MESH);
+    for (uint32_t i = 0; i < len; i++) mem_w8(mesh + i, m[i]);
+    for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(obj + i, 0);
+    mem_w16(obj + 0x0c, 0x1000);
+    if (arch_tab[n].turned) { mem_w16(obj + 0x08, 0x1000); mem_w16(obj + 0x10, 0xf000); }
+    else { mem_w16(obj + 0x04, 0x1000); mem_w16(obj + 0x14, 0x1000); }
+    for (int i = 0; i < 3; i++) mem_w32(obj + 0x18 + 4u * i, (uint32_t)arch_tab[n].pos[i]);
+    mem_w8(obj + 0x3b, (uint8_t)arch_tab[n].room);
+    mem_w32(obj + 0x40, 0x80031b84u);
+    mem_w32(obj + 0x88, mesh);
+    mem_w16(obj + 0x96, arch_tab[n].prop);
+    if (lg) rt_logf("arch: object at %08x, model at %08x\n", obj, mesh);
     return 1;
 }
 /* ---- Family Portrait (part of Minor Fixes, 2026-12-06, user) -----------------------------------------------------
@@ -8017,7 +8023,7 @@ static int arch_write(int lg) {
    sets this part alone; RUGRATS_PORTRAITLOG=1 logs the load and the first draws. */
 #define PORT_OBJ   0x807FF900u
 #define PORT_MESH  0x807FFA00u
-#define PORT_MAX   0x400u
+#define PORT_MAX   0x300u          /* the record is 560 bytes; 0x807FFD00 = the second arch's object */
 #define PORT_MODF  263u          /* DATA/DB21/DB21MOD.BIN */
 #define PORT_RAWF  520u          /* DATA/DB21/DB21A.RAW (576 x 256 halfwords, VRAM 0,256) */
 #define PORT_ID    0x37cu
@@ -8181,7 +8187,7 @@ static int port_want(uint32_t room) {
 void f_80033818(void);
 void f_80031b84(void);
 int rt_hook_80033818(void) {
-    static int in, lg = -1, run = -1, ok, draws;
+    static int in, lg = -1, run[ARCH_N] = { -1, -1 }, ok[ARCH_N], draws[ARCH_N];
     if (in) return 0;
     if (port_want(cpu.r[4])) {
         static int pdraws;
@@ -8195,24 +8201,27 @@ int rt_hook_80033818(void) {
         if (port_lg && pdraws < 3) { pdraws++; rt_logf("portrait: drawn with the front room (frame stamp %08x)\n", mem_r32(PORT_OBJ + 0x60)); }
         return 1;
     }
-    if (cpu.r[4] != ARCH_ROOM || !opt.light_fixes || !opt.kitchen_arch || (int32_t)mem_r32(0x800C5678u) != 12)
+    int n = 0;
+    while (n < ARCH_N && cpu.r[4] != arch_tab[n].room) n++;
+    if (n == ARCH_N || !opt.light_fixes || !opt.kitchen_arch || (int32_t)mem_r32(0x800C5678u) != 12)
         return 0;
     if (lg < 0) lg = getenv("RUGRATS_ARCHLOG") != NULL;
     if (mem_r8(0x800E00C0u) == 44) return 0;           /* power back on (ending cutscene's lit kitchen) */
-    if (arch_state == 0) arch_load(lg);
-    if (arch_state != 1) return 0;
-    if (run != (int)hooks_level_vbl) { run = (int)hooks_level_vbl; ok = -1; draws = 0; }
+    if (arch_state[n] == 0) arch_load(n, lg);
+    if (arch_state[n] != 1) return 0;
+    const uint32_t obj = arch_tab[n].obj, mesh = arch_tab[n].mesh;
+    if (run[n] != (int)hooks_level_vbl) { run[n] = (int)hooks_level_vbl; ok[n] = -1; draws[n] = 0; }
     /* (re)write when this level run has not yet, or the extension no longer holds it (state load, other build) */
-    if (ok < 0 || mem_r32(ARCH_OBJ + 0x88) != ARCH_MESH || mem_r32(ARCH_OBJ + 0x40) != 0x80031b84u ||
-        mem_r32(ARCH_MESH) != 1) ok = arch_write(lg);
-    if (!ok) return 0;
+    if (ok[n] < 0 || mem_r32(obj + 0x88) != mesh || mem_r32(obj + 0x40) != 0x80031b84u || mem_r32(mesh) != 1)
+        ok[n] = arch_write(n, lg);
+    if (!ok[n]) return 0;
     const uint32_t cam = cpu.r[5], rect = cpu.r[6];
     in = 1;
     f_80033818();                                        /* the room as the game draws it */
-    cpu.r[4] = ARCH_OBJ; cpu.r[5] = cam; cpu.r[6] = rect;
+    cpu.r[4] = obj; cpu.r[5] = cam; cpu.r[6] = rect;
     f_80031b84();                                        /* + the arch, like one of the room's objects */
     in = 0;
-    if (lg && draws < 3) { draws++; rt_logf("arch: drawn with room %u (frame stamp %08x)\n", ARCH_ROOM, mem_r32(ARCH_OBJ + 0x60)); }
+    if (lg && draws[n] < 3) { draws[n]++; rt_logf("arch: %d drawn with room %u (frame stamp %08x)\n", n, arch_tab[n].room, mem_r32(obj + 0x60)); }
     return 1;
 }
 

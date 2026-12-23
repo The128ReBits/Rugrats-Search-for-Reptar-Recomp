@@ -1208,12 +1208,23 @@ extension with a small object at 0x807FF400, and drawn through the game's own ob
 room 27 (hook on the room draw `80033818`). Its three one-colour palettes get db 12's night versions, the ones db 12's
 own room polygons use in place of the hub's (55dd -> 4cdd, 559d -> 4c9d, 561d -> 4d1d). Not drawn once the power is back
 on in the ending cutscene.
+Since 2026-12-22 the same for the passage kitchen -> laundry room (room 34): object 416 = bank id 0x17d at
+33291,-3591,17404, turned 90 degrees (model at 0x807FF700, object at 0x807FFD00). db 12 does list that object at the
+same place, but its model bank has no copy, so it has a dummy mesh and draws nothing; the top of both side openings showed
+the clear colour. Both arches are rows of `arch_tab[]` in hooks.c.
 
 Oven front part (2026-12-22, debug `RUGRATS_OVENFRONT=0` = this part off, `RUGRATS_OVENLOG=1` logs; `runtime/ltbl_oven.c`):
 the oven next to the fridge is an open box in the dark kitchen (object 1061, the night copy of the house's object 221,
 lacks the two door triangles; same on a PS1). The level also loads model 221, for the lit kitchen of its ending cutscene,
 with its own night picture and palette of the door, so the two triangles are taken from there: the object is drawn with a
 copy of its model (at 0x807FE000 in the RAM extension) that has them added. Nothing is kept between frames.
+
+Missing toys part (2026-12-22, debug `RUGRATS_LTBLTOYS=0` = this part off; `runtime/crbath.c`, in build_stairs, so it needs
+the stair banister part): DB12LP places three more of the house's objects than DB12MOD has models for: the clown punching
+bag in the nursery (842, bank id 0x4a4), the square lamp on the front room ceiling (568, 0x37d) and the stacking blocks on
+the patio wall (613, 0x3ac). Their models are added from DB01MOD. The level's sheet still holds their pictures and night
+palettes nothing else uses (53 rows above the house's for the clown, 36 for the others); the untextured faces get the same
+tone. The nursery's toy train (956), which stands in the clown's place, goes where the house has it. Read when the level loads: a save state made in the level keeps it without them until the level is entered again.
 
 Stair banister part (2026-12-03, debug `RUGRATS_LTBLSTAIRS=0` = this part off; `runtime/crbath.c` build_stairs,
 `RUGRATS_CRLOG=1` logs, `RUGRATS_CRDUMP=<dir>` writes the served files): every other house level (the house, Chuckie's

@@ -387,7 +387,45 @@ static int stairs_recolour(uint8_t *m, uint32_t len) {
     }
     return faces > 0;
 }
+/* ---- Let There Be Light's missing toys and lamp (2026-12-22, user) ----
+   DB12LP places three more of the house's objects than DB12MOD has models for, so they are never drawn: the clown
+   punching bag in the nursery (842, bank 0x4a4), the square lamp on the front room ceiling (568, bank 0x37d) and the
+   stacking blocks on the patio wall (613, bank 0x3ac; placed 400 higher than in the house, as is the wall). Their
+   models are added from DB01MOD the same way. Their pictures are still in this level's sheet, texel for texel, and so
+   are night palettes that nothing uses: the house's palettes 53 rows (clown) / 36 rows (lamp, blocks) further up.
+   Untextured faces get the tone of those palettes against the house's (white 7fff -> 4803, grey 4210 -> 2401, yellow
+   03bd -> 0003, blue 4041 -> 2400): red / 10, no green, blue * 0.58.
+   The nursery's toy train (956) stands where the clown goes: moved to the house's place for it (object 403 there).
+   616, the blocks' invisible trigger, is left as it is. Debug: RUGRATS_LTBLTOYS=0 leaves this part out. */
+static const struct { uint32_t bank, rows; } toy[3] = { { 0x4a4, 53 }, { 0x37d, 36 }, { 0x3ac, 36 } };
+static void toy_col(uint8_t *c) {   /* bytes R G B code */
+    c[0] = (uint8_t)((c[0] * 10 + 50) / 100); c[1] = 0; c[2] = (uint8_t)((c[2] * 58 + 50) / 100);
+}
+static int toy_night(uint8_t *m, uint32_t len, uint32_t rows) {   /* palettes + colours -> night; 0 = unexpected data */
+    if (len < 0x20) return 0;
+    uint32_t a = rd32(m + 0x1c), n = 0;
+    const uint32_t tab = rd32(m + 0x18), nc = rd32(m + 0x10) >> 16;   /* colour table */
+    if (tab + 4 * nc > len) return 0;
+    for (uint32_t i = 0; i < nc; i++) toy_col(m + tab + 4 * i);
+    for (int g = 0; g < 64 && a + 4 <= len; g++) {
+        const uint32_t hd = rd32(m + a), t = hd & 0xffff, c = hd >> 16;
+        if (t == 0xff || !c) return n > 0;
+        const uint32_t st = (t == 0x34 || t == 0x24 || t == 0x3c || t == 0x2c) ? 0x18 :
+                            (t == 0x30 || t == 0x20 || t == 0x28 || t == 0x38) ? 0xc : 0;
+        if (!st || a + 4 + c * st > len) return 0;
+        for (uint32_t k = 0; k < c && (t == 0x20 || t == 0x28); k++) toy_col(m + a + 4 + k * st + 8);
+        for (uint32_t k = 0; k < c && st == 0x18; k++) {
+            uint8_t *cl = m + a + 4 + k * st + 0xc + 2;
+            if ((rd16(cl) >> 6) < 256 + rows) return 0;
+            wr16(cl, (uint16_t)(rd16(cl) - rows * 64)); n++;
+        }
+        a += 4 + c * st;
+    }
+    return 0;
+}
 static int build_stairs(Set *S) {
+    const char *te = getenv("RUGRATS_LTBLTOYS");
+    const int toys = !(te && *te == '0');
     VFile *vf = S->vf;
     uint32_t cn[F_N] = { 0 }, hn = 0;
     uint8_t *lp = disc_file(hub_id[F_LP] + 11, &cn[F_LP], vf[F_LP].sub);
@@ -406,6 +444,9 @@ static int build_stairs(Set *S) {
         int done = 0;
         for (uint32_t i = 0; i < n; i++) {
             uint8_t *r = lp + 4 + 96 * i;
+            if (toys && rd32(r) == 1 && rd32(r + 4) == 956 && rd32(r + 8) == 31386 && rd32(r + 16) == 17309) {
+                wr32(r + 8, 29831); wr32(r + 16, 16930);   /* toy train: stands in the clown's place here */
+            }
             if (rd32(r) != 1 || (int32_t)rd32(r + 16) != 161) continue;
             for (int k = 0; k < 4; k++)
                 if ((int32_t)rd32(r + 8) == spot[k].x && (int32_t)rd32(r + 12) == spot[k].y && rd32(r + 4) == spot[k].from) {
@@ -420,7 +461,7 @@ static int build_stairs(Set *S) {
         const uint32_t n = rd32(cm + 4), base = 8 + 4 * n;
         NEED(base <= cn[F_MOD]);
         uint32_t rl = cn[F_MOD] - base, ne = 0;
-        recs = malloc(rl + 3 * 65536); ents = malloc(4 * (n + 3));
+        recs = malloc(rl + 6 * 65536); ents = malloc(4 * (n + 6));
         NEED(recs && ents);
         memcpy(recs, cm + base, rl);
         uint32_t o, l;
@@ -428,7 +469,7 @@ static int build_stairs(Set *S) {
         NEED(stairs_recolour(recs + (o - base), l));   /* its floating posts: hooks.c banister_posts (Minor Fixes) */
         for (uint32_t i = 0; i < n; i++) {
             const uint32_t e = rd32(cm + 8 + 4 * i);
-            for (int k = 0; k < 3; k++) NEED((e >> 21) != add[k]);
+            for (int k = 0; k < 3; k++) NEED((e >> 21) != add[k] && (e >> 21) != toy[k].bank);
             ents[ne++] = e;
         }
         while (rl & 3) recs[rl++] = 0;
@@ -437,6 +478,14 @@ static int build_stairs(Set *S) {
             memcpy(recs + rl, hm + o, l);
             NEED(stairs_recolour(recs + rl, l));
             ents[ne++] = add[k] << 21 | rl;
+            rl += l;
+            while (rl & 3) recs[rl++] = 0;
+        }
+        for (int k = 0; k < 3 && toys; k++) {
+            NEED(bank_rec(hm, hn, toy[k].bank, &o, &l) && l <= 65536);
+            memcpy(recs + rl, hm + o, l);
+            NEED(toy_night(recs + rl, l, toy[k].rows));
+            ents[ne++] = toy[k].bank << 21 | rl;
             rl += l;
             while (rl & 3) recs[rl++] = 0;
         }
