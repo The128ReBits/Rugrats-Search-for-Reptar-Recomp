@@ -626,6 +626,8 @@ logs every list packet with its layer and each frame's room point count.
   `RUGRATS_TESTBTN=<hex>` steer the test input; `RUGRATS_PADLOG=1` logs unusual pad exchanges.
 - `RUGRATS_MENU=<frame>` (test mode): opens the options menu at that frame, steps through it, writes
   `shots/menuN.bmp`. Tests never write the ini unless `RUGRATS_MENU_SAVE=1`.
+- `RUGRATS_XINTEST=<from>:<to>:<hex>,...` (test mode, Windows): replaces the controllers for the menu code: XInput
+  buttons `<hex>` (80 = R3, 40 = L3, 400 = PS, 2000 = B) held from read `<from>` up to read `<to>`, one read per frame.
 - `RUGRATS_PACED=1` (test mode): keep real-time pacing and vsync instead of running unpaced.
 - `RUGRATS_SWITCH=<t60>:<internal>:<renderer>,...` (test mode): change internal resolution / renderer live, like the
   F1 rows (e.g. `7200:4:1,7300:1:0` = 4x GPU, then 1x CPU).

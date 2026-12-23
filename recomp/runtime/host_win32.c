@@ -2276,9 +2276,34 @@ static void menu_save(void) {
 
 /* controller: either stick click opens/closes; d-pad or left stick navigates with key repeat */
 static int pad_inject = -1;  /* menu pad test (RUGRATS_MENU_PADTEST): >= 0 replaces the real controllers */
+/* RUGRATS_XINTEST=<from>:<to>:<hex>,... (test mode): replaces the controllers; buttons <hex> are held from read <from>
+   up to read <to>. One read per presented frame, in play and in the menu (opening / closing the menu reads once more). */
+static int xin_test(WORD *out) {
+    static int n = -1, from[16], to[16], reads;
+    static unsigned hex[16];
+    if (n < 0) {
+        const char *e = test_frames ? getenv("RUGRATS_XINTEST") : NULL;
+        n = 0;
+        while (e && *e && n < 16) {
+            int used = 0;
+            if (sscanf(e, "%d:%d:%x%n", &from[n], &to[n], &hex[n], &used) < 3 || !used) break;
+            n++; e += used;
+            if (*e == ',') e++;
+        }
+    }
+    if (!n) return 0;
+    static WORD last;
+    WORD w = 0;
+    for (int i = 0; i < n; i++) if (reads >= from[i] && reads < to[i]) w |= (WORD)hex[i];
+    if (w != last) rt_logf("xin test: read %d buttons %04x\n", reads, w);
+    last = w; reads++;
+    *out = w;
+    return 1;
+}
 static WORD xin_buttons(void) {
     XINPUT_STATE st;
     WORD w = 0;
+    if (xin_test(&w)) return w;
     if (pad_inject >= 0) return (WORD)pad_inject;
     if (xget && xget(0, &st) == ERROR_SUCCESS) {
         w = st.Gamepad.wButtons;
@@ -2305,16 +2330,22 @@ static WORD xin_buttons(void) {
 static WORD xin_prev_game;
 static int menu_test_frame = -1;
 
+static WORD menu_pad_prev;
+static DWORD menu_pad_rep;
+/* menu opening: what is held now is not a new press (the stick click that opened the menu closed it again at once) */
+static void menu_pad_sync(void) {
+    menu_pad_prev = xin_buttons();
+    menu_pad_rep = GetTickCount() + 350;
+}
+
 static void menu_pad(void) {
-    static WORD prev;
-    static DWORD next_rep;
-    WORD w = xin_buttons(), down = w & ~prev;
+    WORD w = xin_buttons(), down = w & ~menu_pad_prev;
     const WORD dirs = XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_LEFT |
                       XINPUT_GAMEPAD_DPAD_RIGHT;
     DWORD now = GetTickCount();
-    if (down & dirs) next_rep = now + 350;
-    else if ((w & dirs) && now >= next_rep) { down |= w & dirs; next_rep = now + 90; }
-    prev = w;
+    if (down & dirs) menu_pad_rep = now + 350;
+    else if ((w & dirs) && now >= menu_pad_rep) { down |= w & dirs; menu_pad_rep = now + 90; }
+    menu_pad_prev = w;
     if (confirm_quit) {
         if (down & dirs) confirm_sel = !confirm_sel;
         if (down & XINPUT_GAMEPAD_A) confirm_close(confirm_sel);
@@ -2382,6 +2413,7 @@ static void write_bmp(const char *name, const uint32_t *px, int w, int h) {
 /* RUGRATS_MENU=<frame>: in test mode, open the menu at that frame, step through it and dump shots */
 static int shot_pad_n(void) { static int n = 100; return n++; }
 static void menu_test_step(int step) {
+    if (getenv("RUGRATS_XINTEST")) return;   /* the injected controller drives the menu */
     /* RUGRATS_MENU_PADTEST=1: controller navigation through menu_pad (injected states, press + release), plus a
        WM_MOUSEMOVE that repeats the last position (no real move) which must not change the selection */
     if (getenv("RUGRATS_MENU_PADTEST")) {
@@ -2531,6 +2563,7 @@ static void menu_run(void) {
     bnd_open = 0;
     bnd_wait = 0;
     menu_build();
+    menu_pad_sync();
     if (wo) waveOutPause(wo);
     update_title();
     rt_logf("menu open\n");
